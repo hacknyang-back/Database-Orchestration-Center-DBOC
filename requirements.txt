@@ -1,0 +1,8 @@
+fastapi==0.162.5
+uvicorn[standard]==0.54.0
+asyncssh==2.24.2
+PyMySQL==1.2.4
+cryptography==51.0.1
+# test
+pytest==9.2.0
+httpx==0.29.0

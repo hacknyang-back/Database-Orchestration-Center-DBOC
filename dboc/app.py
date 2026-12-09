@@ -1,0 +1,1267 @@
+"""FastAPI application: REST API + static Web UI."""
+
+import logging
+import mimetypes
+import re
+import time
+import warnings
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+warnings.filterwarnings("ignore", message=".*DSA.*", category=DeprecationWarning)
+try:  # asyncssh imports DSA types; silence cryptography's deprecation noise
+    from cryptography.utils import CryptographyDeprecationWarning
+    warnings.filterwarnings("ignore", category=CryptographyDeprecationWarning)
+except ImportError:
+    pass
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import GZipMiddleware
+from pydantic import BaseModel, Field
+
+from . import sqlexec
+from .auth import CHANGE_ROLES, AuthService, validate_new_password
+from .collector import Collector
+from .config import Settings, settings as default_settings
+from .db import Database, jloads
+from .inventory import STATE_LABELS, generate_credential, import_credential, public_host, set_host_state
+from .jobs import JobEngine, PlanBlocked
+from .hostops import HOST_IDENTITY
+from .mariadb.backup import BACKUP, BACKUP_VERIFY, RESTORE
+from .mariadb.replication import ADD_REPLICA, FAILOVER, REJOIN, REPL_APPLY, REPL_CHECK, SWITCHOVER
+from .mariadb.deploy import DEPLOY_STANDALONE
+from .mariadb.importer import IMPORT_OBSERVE
+from .mariadb.service import SERVICE_CONTROL
+from .mariadb.galera import JOBS as GALERA_JOBS
+from .proxysql.jobs import JOBS as PROXY_JOBS
+from .proxysql import adapter as pxa
+from .scheduler import Scheduler
+from .preflight import PREFLIGHT
+from .secrets import SecretStore
+from .ssh import SSHError, SSHManager, known_hosts_match, scan_host_key
+from .topology import valid_name, validate as validate_topology
+
+log = logging.getLogger("dboc")
+STATIC = Path(__file__).resolve().parent / "static"
+COOKIE = "dboc_session"
+
+
+@dataclass
+class Services:
+    settings: Settings
+    db: Database
+    secrets: SecretStore
+    auth: AuthService
+    ssh: SSHManager
+    jobs: JobEngine
+    collector: Collector
+    scheduler: Scheduler
+
+
+def build_services(s: Settings) -> Services:
+    db = Database(s.db_path)
+    secrets = SecretStore(db, s.master_key_path)
+    auth = AuthService(db, s.session_hours)
+    ssh = SSHManager(db, secrets, s.ssh_max_concurrency, s.ssh_connect_timeout)
+    jobs = JobEngine(db, secrets, ssh)
+    for d in (PREFLIGHT, DEPLOY_STANDALONE, SERVICE_CONTROL, IMPORT_OBSERVE, HOST_IDENTITY, ADD_REPLICA, REPL_CHECK, REPL_APPLY, SWITCHOVER, FAILOVER, REJOIN, BACKUP, BACKUP_VERIFY, RESTORE, *GALERA_JOBS, *PROXY_JOBS):
+        jobs.register(d)
+    collector = Collector(db, secrets, ssh, s.collect_sql_interval, s.collect_os_interval, s.metrics_retention_hours)
+    return Services(s, db, secrets, auth, ssh, jobs, collector, Scheduler(db, jobs))
+
+
+def create_app(s: Settings | None = None, start_background: bool = True) -> FastAPI:
+    s = s or default_settings
+    svc = build_services(s)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        n = svc.jobs.recover_after_restart()
+        if n:
+            log.warning("%d job(s) marked interrupted after restart", n)
+        if start_background:
+            svc.collector.start()
+            svc.scheduler.start()
+        yield
+        if start_background:
+            await svc.collector.stop()
+            await svc.scheduler.stop()
+
+    app = FastAPI(title="HackNyang DBOC", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.svc = svc
+
+    # ---- security middleware ----------------------------------------------
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if request.url.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
+            # CSRF defence in depth (cookie is also SameSite=Strict): API writes need a custom header,
+            # which a cross-site form/navigation cannot send.
+            if request.headers.get("x-dboc") != "1":
+                return JSONResponse({"detail": "missing X-DBOC header"}, status_code=403)
+        resp = await call_next(request)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        resp.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
+        path = request.url.path
+        if path.startswith("/api/"):
+            resp.headers["Cache-Control"] = "no-store"
+        elif path.startswith("/static/") and request.query_params.get("v"):
+            # URLs carry a content hash (see index()), so the browser may keep them indefinitely.
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        else:
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+    def user(request: Request) -> dict:
+        u = svc.auth.session_user(request.cookies.get(COOKIE))
+        if not u:
+            raise HTTPException(401, "로그인이 필요합니다")
+        return u
+
+    def changer(u: dict = Depends(user)) -> dict:
+        if u["role"] not in CHANGE_ROLES:
+            raise HTTPException(403, "변경 권한이 없습니다 (관리자/운영자 전용)")
+        return u
+
+    def admin(u: dict = Depends(user)) -> dict:
+        if u["role"] != "admin":
+            raise HTTPException(403, "관리자 전용")
+        return u
+
+    def host_or_404(host_id: int) -> dict:
+        h = svc.db.one("SELECT * FROM hosts WHERE id=?", (host_id,))
+        if not h:
+            raise HTTPException(404, "호스트 없음")
+        return h
+
+    async def create_job(job_type: str, params: dict, actor: str) -> dict:
+        try:
+            jid = await svc.jobs.create(job_type, params, actor)
+        except PlanBlocked as e:
+            raise HTTPException(409, {"message": str(e), "reasons": e.reasons})
+        except SSHError as e:
+            raise HTTPException(502, {"message": f"계획 수립 중 SSH 오류({e.kind}): {e}", "reasons": []})
+        return job_detail(jid)
+
+    def job_detail(jid: int) -> dict:
+        j = svc.db.one("SELECT j.*, h.name AS host_name FROM jobs j LEFT JOIN hosts h ON h.id=j.host_id WHERE j.id=?", (jid,))
+        if not j:
+            raise HTTPException(404, "작업 없음")
+        j["params"] = jloads(j.pop("params_json"), {})
+        j["plan"] = jloads(j.pop("plan_json"), {})
+        j["result"] = jloads(j.pop("result_json"), {})
+        j["steps"] = svc.db.all("SELECT seq, key, title, status, outcome, started_at, finished_at, detail FROM job_steps "
+                                "WHERE job_id=? ORDER BY seq", (jid,))
+        return j
+
+    # ---- setup / auth ---------------------------------------------------------
+    class Cred(BaseModel):
+        username: str = Field(min_length=3, max_length=64)
+        password: str = Field(min_length=1, max_length=256)
+
+    @app.get("/api/setup")
+    def setup_status():
+        return {"needs_setup": not svc.auth.has_users()}
+
+    @app.post("/api/setup")
+    def setup(c: Cred, request: Request):
+        if not re.match(r"^[A-Za-z0-9_.-]+$", c.username):
+            raise HTTPException(400, "사용자 이름 형식 오류")
+        err = validate_new_password(c.password)
+        if err:
+            raise HTTPException(400, err)
+        try:
+            svc.auth.create_first_admin(c.username, c.password)
+        except PermissionError:
+            raise HTTPException(409, "초기 설정이 이미 완료되었습니다")
+        svc.db.audit(c.username, "setup.first-admin", c.username, {"ip": request.client.host if request.client else None})
+        return {"ok": True}
+
+    @app.post("/api/login")
+    def login(c: Cred, response: Response, request: Request):
+        token = svc.auth.login(c.username, c.password)
+        ip = request.client.host if request.client else None
+        if not token:
+            svc.db.audit(c.username, "auth.login-failed", None, {"ip": ip})
+            time.sleep(0.5)
+            raise HTTPException(401, "사용자 이름 또는 비밀번호가 올바르지 않습니다")
+        svc.db.audit(c.username, "auth.login", None, {"ip": ip})
+        response.set_cookie(COOKIE, token, httponly=True, secure=True, samesite="strict", max_age=s.session_hours * 3600, path="/")
+        return {"ok": True}
+
+    @app.post("/api/logout")
+    def logout(request: Request, response: Response):
+        t = request.cookies.get(COOKIE)
+        if t:
+            svc.auth.logout(t)
+        response.delete_cookie(COOKIE, path="/")
+        return {"ok": True}
+
+    @app.get("/api/me")
+    def me(u: dict = Depends(user)):
+        return u
+
+    class PwChange(BaseModel):
+        current_password: str
+        new_password: str
+
+    @app.post("/api/me/password")
+    def change_password(b: PwChange, u: dict = Depends(user)):
+        from .auth import hash_password, verify_password
+        row = svc.db.one("SELECT pw_hash FROM users WHERE id=?", (u["id"],))
+        if not verify_password(b.current_password, row["pw_hash"]):
+            raise HTTPException(403, "현재 비밀번호가 올바르지 않습니다")
+        err = validate_new_password(b.new_password)
+        if err:
+            raise HTTPException(400, err)
+        svc.db.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(b.new_password), u["id"]))
+        svc.db.execute("DELETE FROM sessions WHERE user_id=?", (u["id"],))
+        svc.db.audit(u["username"], "user.password-change", u["username"])
+        return {"ok": True}
+
+    class NewUser(BaseModel):
+        username: str
+        password: str
+        role: str
+
+    @app.get("/api/users")
+    def users(u: dict = Depends(admin)):
+        return svc.db.all("SELECT id, username, role, created_at, disabled FROM users ORDER BY id")
+
+    @app.post("/api/users")
+    def add_user(b: NewUser, u: dict = Depends(admin)):
+        err = validate_new_password(b.password)
+        if err:
+            raise HTTPException(400, err)
+        try:
+            uid = svc.auth.create_user(b.username, b.password, b.role)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except Exception:
+            raise HTTPException(409, "이미 존재하는 사용자")
+        svc.db.audit(u["username"], "user.create", b.username, {"role": b.role})
+        return {"id": uid}
+
+    # ---- credentials ------------------------------------------------------------
+    class GenKey(BaseModel):
+        name: str
+
+    class ImportKey(BaseModel):
+        name: str
+        private_key: str
+        passphrase: str | None = None
+
+    @app.get("/api/credentials")
+    def credentials(u: dict = Depends(user)):
+        return svc.db.all("SELECT id, name, key_type, public_key, fingerprint, origin, created_at FROM ssh_credentials ORDER BY id")
+
+    @app.post("/api/credentials/generate")
+    def cred_generate(b: GenKey, u: dict = Depends(admin)):
+        if not valid_name(b.name):
+            raise HTTPException(400, "이름 형식 오류")
+        cid = generate_credential(svc.db, svc.secrets, b.name)
+        svc.db.audit(u["username"], "credential.generate", b.name)
+        return svc.db.one("SELECT id, name, key_type, public_key, fingerprint, origin FROM ssh_credentials WHERE id=?", (cid,))
+
+    @app.post("/api/credentials/import")
+    def cred_import(b: ImportKey, u: dict = Depends(admin)):
+        if not valid_name(b.name):
+            raise HTTPException(400, "이름 형식 오류")
+        try:
+            cid = import_credential(svc.db, svc.secrets, b.name, b.private_key, b.passphrase)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        svc.db.audit(u["username"], "credential.import", b.name)
+        return svc.db.one("SELECT id, name, key_type, public_key, fingerprint, origin FROM ssh_credentials WHERE id=?", (cid,))
+
+    # ---- hosts ---------------------------------------------------------------------
+    class NewHost(BaseModel):
+        name: str
+        address: str
+        ssh_port: int = 22
+        ssh_user: str
+        credential_id: int
+        site: str = "default"
+        lab_safe: bool = False
+
+    @app.get("/api/hosts")
+    def hosts(u: dict = Depends(user)):
+        out = []
+        for h in svc.db.all("SELECT * FROM hosts ORDER BY id"):
+            ph = public_host(h)
+            ph["services"] = svc.db.all("SELECT id, kind, port, version, mode, cluster_id FROM services WHERE host_id=?", (h["id"],))
+            ph["observations"] = _observations(h["id"])
+            out.append(ph)
+        return out
+
+    def _observations(host_id: int) -> dict:
+        now = time.time()
+        obs = {}
+        for o in svc.db.all("SELECT * FROM observations WHERE host_id=?", (host_id,)):
+            obs[o["name"]] = {"value": jloads(o["value_json"]), "source": o["source"], "ts": o["ts"], "error": o["error"],
+                              "age_s": round(now - o["ts"], 1)}
+        return obs
+
+    @app.post("/api/hosts")
+    def add_host(b: NewHost, u: dict = Depends(changer)):
+        import ipaddress
+        if not valid_name(b.name):
+            raise HTTPException(400, "호스트 이름은 영문/숫자/./- (최대 63자)")
+        try:
+            ipaddress.ip_address(b.address)
+        except ValueError:
+            raise HTTPException(400, "주소는 IP여야 합니다 (1차 범위)")
+        if not re.match(r"^[a-z_][a-z0-9_-]{0,31}$", b.ssh_user):
+            raise HTTPException(400, "SSH 사용자 이름 형식 오류")
+        if not svc.db.one("SELECT 1 AS x FROM ssh_credentials WHERE id=?", (b.credential_id,)):
+            raise HTTPException(400, "자격 증명 없음")
+        try:
+            hid = svc.db.insert("INSERT INTO hosts(name, address, ssh_port, ssh_user, credential_id, site, lab_safe, state, "
+                                "state_changed_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                (b.name, b.address, b.ssh_port, b.ssh_user, b.credential_id, b.site, int(b.lab_safe), "registered",
+                                 time.time(), time.time()))
+        except Exception:
+            raise HTTPException(409, "이미 등록된 이름 또는 주소")
+        svc.db.insert("INSERT INTO host_events(host_id, ts, to_state, reason) VALUES (?,?,?,?)", (hid, time.time(), "registered",
+                                                                                                f"{u['username']} 등록"))
+        svc.db.audit(u["username"], "host.register", b.name, {"address": b.address})
+        return public_host(host_or_404(hid))
+
+    @app.get("/api/hosts/{host_id}")
+    def host(host_id: int, u: dict = Depends(user)):
+        h = host_or_404(host_id)
+        ph = public_host(h)
+        ph["events"] = svc.db.all("SELECT * FROM host_events WHERE host_id=? ORDER BY id DESC LIMIT 50", (host_id,))
+        ph["observations"] = _observations(host_id)
+        ph["services"] = [_service_public(x) for x in svc.db.all("SELECT * FROM services WHERE host_id=?", (host_id,))]
+        ph["jobs"] = svc.db.all("SELECT id, type, title, status, created_at, finished_at FROM jobs WHERE host_id=? ORDER BY id DESC LIMIT 20",
+                                (host_id,))
+        ph["proxies"] = []
+        for i in svc.db.all("SELECT i.id, i.layer_id, i.port, i.admin_port, i.version, i.observed_json, l.name AS layer_name FROM proxy_instances i "
+                            "JOIN proxy_layers l ON l.id=i.layer_id WHERE i.host_id=?", (host_id,)):
+            o = jloads(i.pop("observed_json"), {}) or {}
+            i["observed"] = {k: o.get(k) for k in ("level", "text", "admin_ok", "service", "qps", "ts")}
+            ph["proxies"].append(i)
+        return ph
+
+    @app.delete("/api/hosts/{host_id}")
+    def delete_host(host_id: int, u: dict = Depends(admin)):
+        h = host_or_404(host_id)
+        if svc.db.one("SELECT 1 AS x FROM services WHERE host_id=?", (host_id,)):
+            raise HTTPException(409, "서비스가 등록된 호스트는 삭제할 수 없습니다 (먼저 클러스터 등록 해제)")
+        if svc.db.one("SELECT 1 AS x FROM jobs WHERE host_id=? AND status IN ('awaiting-approval','queued','running','verifying')", (host_id,)):
+            raise HTTPException(409, "진행 중인 작업이 있습니다")
+        with svc.db.transaction() as db:
+            db.execute("UPDATE jobs SET host_id=NULL WHERE host_id=?", (host_id,))
+            db.execute("DELETE FROM observations WHERE host_id=?", (host_id,))
+            db.execute("DELETE FROM metrics WHERE host_id=?", (host_id,))
+            db.execute("DELETE FROM hosts WHERE id=?", (host_id,))
+        svc.db.audit(u["username"], "host.unregister", h["name"], "메타데이터만 삭제, 원격 서버 변경 없음")
+        return {"ok": True}
+
+    @app.post("/api/hosts/{host_id}/hostkey/scan")
+    async def hostkey_scan(host_id: int, u: dict = Depends(changer)):
+        h = host_or_404(host_id)
+        try:
+            k = await scan_host_key(h["address"], h["ssh_port"])
+        except SSHError as e:
+            raise HTTPException(502, f"{e}")
+        k["known_hosts_match"] = known_hosts_match(h["address"], h["ssh_port"], k["public"], str(Path.home() / ".ssh/known_hosts"))
+        k["trusted_fingerprint"] = h["hostkey_fingerprint"]
+        k["matches_trusted"] = h["hostkey_fingerprint"] == k["fingerprint"] if h["hostkey_fingerprint"] else None
+        return k
+
+    class Trust(BaseModel):
+        fingerprint: str
+        replace: bool = False
+
+    @app.post("/api/hosts/{host_id}/hostkey/trust")
+    async def hostkey_trust(host_id: int, b: Trust, u: dict = Depends(changer)):
+        h = host_or_404(host_id)
+        try:
+            k = await scan_host_key(h["address"], h["ssh_port"])
+        except SSHError as e:
+            raise HTTPException(502, str(e))
+        if k["fingerprint"] != b.fingerprint.strip():
+            raise HTTPException(409, "확인한 지문과 현재 서버 지문이 다릅니다. 다시 조회하세요.")
+        if h["hostkey_fingerprint"] and h["hostkey_fingerprint"] != k["fingerprint"]:
+            if not b.replace or u["role"] != "admin":
+                raise HTTPException(409, "이미 다른 호스트 키가 신뢰되어 있습니다. 키 교체는 관리자가 명시적으로 승인해야 합니다.")
+            svc.db.audit(u["username"], "host.hostkey-replace", h["name"],
+                         {"old": h["hostkey_fingerprint"], "new": k["fingerprint"]})
+        svc.db.execute("UPDATE hosts SET hostkey_type=?, hostkey_fingerprint=?, hostkey_public=?, hostkey_trusted_at=? WHERE id=?",
+                       (k["type"], k["fingerprint"], k["public"], time.time(), host_id))
+        if h["state"] == "fenced":
+            set_host_state(svc.db, host_id, "registered", "호스트 키 재신뢰 (관리자)")
+        svc.db.audit(u["username"], "host.hostkey-trust", h["name"], {"fingerprint": k["fingerprint"], "type": k["type"]})
+        return public_host(host_or_404(host_id))
+
+    @app.post("/api/hosts/{host_id}/ssh-test")
+    async def ssh_test(host_id: int, u: dict = Depends(changer)):
+        h = host_or_404(host_id)
+        lines = []
+        try:
+            async with await svc.ssh.connect(h, log=lambda lv, m: lines.append(f"[{lv}] {m}")) as c:
+                r1 = await c.run("id -un; hostname; uname -sr")
+                r2 = await c.run("true", sudo=True)
+        except SSHError as e:
+            return {"ok": False, "kind": e.kind, "error": str(e), "log": lines}
+        return {"ok": True, "user_host": r1.stdout.strip().splitlines(), "sudo_nopasswd": r2.ok, "log": lines}
+
+    @app.post("/api/hosts/{host_id}/preflight")
+    async def preflight(host_id: int, u: dict = Depends(changer)):
+        host_or_404(host_id)
+        return await create_job("preflight", {"host_id": host_id}, u["username"])
+
+    @app.get("/api/hosts/{host_id}/metrics")
+    def metrics(host_id: int, name: str, minutes: int = 60, u: dict = Depends(user)):
+        since = time.time() - minutes * 60
+        rows = svc.db.all("SELECT ts, value FROM metrics WHERE host_id=? AND name=? AND ts>=? ORDER BY ts", (host_id, name, since))
+        return {"name": name, "points": [[r["ts"], r["value"]] for r in rows]}
+
+    class ServiceAction(BaseModel):
+        action: str
+
+    @app.post("/api/hosts/{host_id}/service")
+    async def service_action(host_id: int, b: ServiceAction, u: dict = Depends(changer)):
+        host_or_404(host_id)
+        return await create_job("service-control", {"host_id": host_id, "action": b.action}, u["username"])
+
+    class LabSafe(BaseModel):
+        enabled: bool
+        confirm: str
+
+    @app.post("/api/hosts/{host_id}/lab-safe")
+    def host_lab_safe(host_id: int, b: LabSafe, u: dict = Depends(admin)):
+        """Mark a host as a lab target: only then are fault-injection jobs allowed on it (design §12.1)."""
+        h = host_or_404(host_id)
+        if b.confirm != h["name"]:
+            raise HTTPException(409, "확인을 위해 서버 이름을 정확히 입력하세요")
+        svc.db.execute("UPDATE hosts SET lab_safe=? WHERE id=?", (int(b.enabled), host_id))
+        svc.db.audit(u["username"], "host.lab-safe", h["name"], {"enabled": b.enabled})
+        return {"ok": True, "lab_safe": b.enabled}
+
+    class Identity(BaseModel):
+        new_hostname: str
+        regenerate_machine_id: bool = True
+
+    @app.post("/api/hosts/{host_id}/identity")
+    async def host_identity(host_id: int, b: Identity, u: dict = Depends(changer)):
+        host_or_404(host_id)
+        return await create_job("host-identity", {"host_id": host_id, **b.model_dump()}, u["username"])
+
+    # ---- deploy / import -----------------------------------------------------------
+    class Deploy(BaseModel):
+        host_id: int
+        cluster_name: str | None = None
+        port: int = 3306
+        series: str = "11.8"
+
+    @app.post("/api/deploy/standalone")
+    async def deploy(b: Deploy, u: dict = Depends(changer)):
+        host_or_404(b.host_id)
+        return await create_job("deploy-standalone", b.model_dump(), u["username"])
+
+    class Import(BaseModel):
+        host_id: int
+        port: int = 3306
+        db_user: str
+        db_password: str
+        cluster_name: str | None = None
+
+    @app.post("/api/import")
+    async def import_(b: Import, u: dict = Depends(changer)):
+        host_or_404(b.host_id)
+        p = b.model_dump()
+        p["secret_db_password"] = p.pop("db_password")
+        return await create_job("import-observe", p, u["username"])
+
+    # ---- jobs -------------------------------------------------------------------------
+    @app.get("/api/jobs")
+    def jobs(limit: int = 100, u: dict = Depends(user)):
+        return svc.db.all("SELECT j.id, j.type, j.title, j.status, j.risk, j.host_id, h.name AS host_name, j.created_by, j.created_at, "
+                          "j.started_at, j.finished_at, j.error FROM jobs j LEFT JOIN hosts h ON h.id=j.host_id "
+                          "ORDER BY j.id DESC LIMIT ?", (min(limit, 500),))
+
+    @app.get("/api/jobs/{job_id}")
+    def job(job_id: int, u: dict = Depends(user)):
+        return job_detail(job_id)
+
+    @app.get("/api/jobs/{job_id}/logs")
+    def job_logs(job_id: int, after: int = 0, u: dict = Depends(user)):
+        return svc.db.all("SELECT id, step_seq, ts, level, message FROM job_logs WHERE job_id=? AND id>? ORDER BY id LIMIT 2000",
+                          (job_id, after))
+
+    class Approve(BaseModel):
+        confirm: str | None = None
+
+    @app.post("/api/jobs/{job_id}/approve")
+    async def approve(job_id: int, b: Approve, u: dict = Depends(changer)):
+        try:
+            svc.jobs.approve(job_id, u["username"], b.confirm)
+        except KeyError:
+            raise HTTPException(404, "작업 없음")
+        except PlanBlocked as e:
+            raise HTTPException(409, {"message": str(e), "reasons": e.reasons})
+        return job_detail(job_id)
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    async def cancel(job_id: int, u: dict = Depends(changer)):
+        try:
+            return {"result": svc.jobs.cancel(job_id, u["username"])}
+        except KeyError:
+            raise HTTPException(404, "작업 없음")
+        except PlanBlocked as e:
+            raise HTTPException(409, {"message": str(e), "reasons": []})
+
+    class Retry(BaseModel):
+        rotate_credentials: bool = False
+
+    @app.post("/api/jobs/{job_id}/retry")
+    async def retry(job_id: int, b: Retry | None = None, u: dict = Depends(changer)):
+        j = job_detail(job_id)
+        if b and b.rotate_credentials:
+            if j["type"] != "deploy-standalone":
+                raise HTTPException(400, "비밀번호 교체는 배포 작업 재실행에서만 지원합니다")
+            j["params"]["rotate_credentials"] = True
+        if j["status"] not in ("failed", "interrupted", "cancelled") and not (j["type"] == "deploy-standalone" and j["status"] == "succeeded"):
+            raise HTTPException(409, "실패/중단/취소된 작업만 재시도할 수 있습니다 (배포는 성공 후 재적용 가능)")
+        if j["type"] == "import-observe":
+            raise HTTPException(409, "가져오기는 비밀번호를 다시 입력해 새로 실행하세요")
+        return await create_job(j["type"], j["params"], u["username"])
+
+    # ---- clusters / topology ---------------------------------------------------------
+    def _service_public(x: dict) -> dict:
+        out = {k: x[k] for k in ("id", "cluster_id", "host_id", "kind", "port", "version", "datadir", "server_id",
+                                 "gtid_domain_id", "mode", "monitor_user", "admin_user", "observed_at", "created_at")}
+        out["desired"] = jloads(x["desired_json"], {})
+        obs = jloads(x["observed_json"], {})
+        out["observed"] = {k: v for k, v in obs.items() if k != "discovery"}
+        out["discovery"] = obs.get("discovery")
+        out["stale"] = (time.time() - x["observed_at"] > 3 * s.collect_sql_interval) if x["observed_at"] else True
+        return out
+
+    @app.get("/api/clusters")
+    def clusters(u: dict = Depends(user)):
+        out = []
+        for c in svc.db.all("SELECT * FROM clusters ORDER BY id"):
+            c["desired"] = jloads(c.pop("desired_json"), {})
+            c["observed"] = jloads(c.pop("observed_json"), {})
+            c["services"] = []
+            for x in svc.db.all("SELECT s.*, h.name AS host_name, h.address, h.state AS host_state FROM services s "
+                                "JOIN hosts h ON h.id=s.host_id WHERE cluster_id=?", (c["id"],)):
+                sp = _service_public(x)
+                sp.update(host_name=x["host_name"], address=x["address"], host_state=x["host_state"],
+                          host_state_label=STATE_LABELS.get(x["host_state"]))
+                c["services"].append(sp)
+            c["links"] = svc.db.all("SELECT * FROM replication_links WHERE cluster_id=?", (c["id"],))
+            out.append(c)
+        return out
+
+    class Forget(BaseModel):
+        confirm: str
+
+    @app.post("/api/clusters/{cluster_id}/forget")
+    def forget_cluster(cluster_id: int, b: Forget, u: dict = Depends(admin)):
+        """Remove a cluster from DBOC's metadata only. Remote servers are not touched."""
+        c = svc.db.one("SELECT * FROM clusters WHERE id=?", (cluster_id,))
+        if not c:
+            raise HTTPException(404, "클러스터 없음")
+        if b.confirm != c["name"]:
+            raise HTTPException(409, "확인을 위해 클러스터 이름을 정확히 입력하세요")
+        if svc.db.one("SELECT 1 AS x FROM jobs WHERE cluster_id=? AND status IN ('awaiting-approval','queued','running','verifying')", (cluster_id,)):
+            raise HTTPException(409, "진행 중인 작업이 있습니다")
+        if svc.db.one("SELECT 1 AS x FROM proxy_layers WHERE cluster_id=?", (cluster_id,)):
+            raise HTTPException(409, "이 클러스터 앞에 접속 계층(ProxySQL)이 있습니다 — 앱 접속 경로가 걸려 있어 등록 해제하지 않습니다")
+        svcs = svc.db.all("SELECT * FROM services WHERE cluster_id=?", (cluster_id,))
+        with svc.db.transaction() as db:
+            for x in svcs:
+                for ref in (x["monitor_secret_ref"], x["admin_secret_ref"]):
+                    if ref:
+                        db.execute("DELETE FROM secrets WHERE ref=?", (ref,))
+                db.execute("DELETE FROM observations WHERE host_id=?", (x["host_id"],))
+            db.execute("UPDATE jobs SET cluster_id=NULL WHERE cluster_id=?", (cluster_id,))
+            db.execute("DELETE FROM services WHERE cluster_id=?", (cluster_id,))
+            db.execute("DELETE FROM clusters WHERE id=?", (cluster_id,))
+        for x in svcs:
+            set_host_state(svc.db, x["host_id"], "registered", f"클러스터 '{c['name']}' 등록 해제 (원격 변경 없음)")
+        svc.db.audit(u["username"], "cluster.forget", c["name"],
+                     "메타데이터·저장된 DB 자격 증명 삭제. 원격 MariaDB·계정·데이터는 변경하지 않음")
+        return {"ok": True}
+
+    # ---- replication (phase 2) ------------------------------------------------------
+    def cluster_or_404(cluster_id: int) -> dict:
+        c = svc.db.one("SELECT * FROM clusters WHERE id=?", (cluster_id,))
+        if not c:
+            raise HTTPException(404, "클러스터 없음")
+        return c
+
+    class AddReplica(BaseModel):
+        host_id: int
+        port: int = 3306
+
+    @app.post("/api/clusters/{cluster_id}/replicas")
+    async def add_replica(cluster_id: int, b: AddReplica, u: dict = Depends(changer)):
+        cluster_or_404(cluster_id); host_or_404(b.host_id)
+        return await create_job("add-replica", {"cluster_id": cluster_id, "host_id": b.host_id, "port": b.port}, u["username"])
+
+    @app.post("/api/clusters/{cluster_id}/check")
+    async def repl_check(cluster_id: int, u: dict = Depends(changer)):
+        # CHECKSUM TABLE loads every member: operators only, one at a time per cluster
+        cluster_or_404(cluster_id)
+        busy = svc.db.one("SELECT id FROM jobs WHERE cluster_id=? AND type='repl-check' AND status IN "
+                          "('awaiting-approval','queued','running','verifying') ORDER BY id DESC LIMIT 1", (cluster_id,))
+        if busy:
+            raise HTTPException(409, f"이 클러스터의 복제 점검(작업 #{busy['id']})이 이미 진행 중입니다")
+        return await create_job("repl-check", {"cluster_id": cluster_id}, u["username"])
+
+    class Candidate(BaseModel):
+        candidate_service_id: int | None = None
+
+    @app.post("/api/clusters/{cluster_id}/switchover")
+    async def switchover(cluster_id: int, b: Candidate, u: dict = Depends(changer)):
+        cluster_or_404(cluster_id)
+        if not b.candidate_service_id:
+            raise HTTPException(422, "승격 후보를 선택하세요")
+        return await create_job("switchover", {"cluster_id": cluster_id, "candidate_service_id": b.candidate_service_id}, u["username"])
+
+    @app.post("/api/clusters/{cluster_id}/failover")
+    async def failover(cluster_id: int, b: Candidate, u: dict = Depends(changer)):
+        cluster_or_404(cluster_id)
+        return await create_job("failover", {"cluster_id": cluster_id, "candidate_service_id": b.candidate_service_id}, u["username"])
+
+    class Rejoin(BaseModel):
+        service_id: int
+
+    @app.post("/api/clusters/{cluster_id}/rejoin")
+    async def rejoin(cluster_id: int, b: Rejoin, u: dict = Depends(changer)):
+        cluster_or_404(cluster_id)
+        return await create_job("rejoin", {"cluster_id": cluster_id, "service_id": b.service_id}, u["username"])
+
+    @app.get("/api/clusters/{cluster_id}/replication")
+    def replication_view(cluster_id: int, u: dict = Depends(user)):
+        c = cluster_or_404(cluster_id)
+        obs = (jloads(c["observed_json"], {}) or {}).get("replication")
+        check = svc.db.one("SELECT id, status, finished_at, result_json FROM jobs WHERE cluster_id=? AND type='repl-check' "
+                           "AND status IN ('succeeded','failed') ORDER BY id DESC LIMIT 1", (cluster_id,))
+        if check:
+            r = jloads(check.pop("result_json"), {}) or {}
+            check["consistency"] = r.get("consistency")
+            check["status_snapshot"] = r.get("status")
+        roles = svc.db.all("SELECT id, type, title, status, created_at, finished_at FROM jobs WHERE cluster_id=? AND type IN "
+                           "('add-replica','switchover','failover','rejoin') ORDER BY id DESC LIMIT 10", (cluster_id,))
+        return {"cluster": {"id": c["id"], "name": c["name"], "topology": c["topology"], "desired": jloads(c["desired_json"], {})},
+                "observed": obs, "observed_age_s": (time.time() - obs["ts"]) if obs else None,
+                "last_check": check, "role_jobs": roles,
+                "interval_s": s.collect_sql_interval}
+
+    # ---- galera (phase 3) --------------------------------------------------------------
+    class GaleraConvert(BaseModel):
+        seed_service_id: int | None = None
+        galera_name: str | None = None
+
+    @app.post("/api/clusters/{cluster_id}/galera/convert")
+    async def galera_convert(cluster_id: int, b: GaleraConvert, u: dict = Depends(admin)):
+        # destructive reconfiguration of every member: administrators only, typed approval on the seed host
+        cluster_or_404(cluster_id)
+        return await create_job("galera-create", {"cluster_id": cluster_id, "seed_service_id": b.seed_service_id,
+                                                  "galera_name": b.galera_name}, u["username"])
+
+    @app.post("/api/clusters/{cluster_id}/galera/recover")
+    async def galera_recover(cluster_id: int, u: dict = Depends(admin)):
+        cluster_or_404(cluster_id)
+        return await create_job("galera-recover", {"cluster_id": cluster_id}, u["username"])
+
+    @app.post("/api/clusters/{cluster_id}/galera/revert")
+    async def galera_revert(cluster_id: int, u: dict = Depends(admin)):
+        cluster_or_404(cluster_id)
+        return await create_job("galera-revert", {"cluster_id": cluster_id}, u["username"])
+
+    class GaleraResync(BaseModel):
+        service_id: int
+
+    @app.post("/api/clusters/{cluster_id}/galera/resync")
+    async def galera_resync(cluster_id: int, b: GaleraResync, u: dict = Depends(admin)):
+        cluster_or_404(cluster_id)
+        return await create_job("galera-resync", {"cluster_id": cluster_id, "service_id": b.service_id}, u["username"])
+
+    class GaleraCheck(BaseModel):
+        conflict: bool = False
+
+    @app.post("/api/clusters/{cluster_id}/galera/check")
+    async def galera_check(cluster_id: int, b: GaleraCheck, u: dict = Depends(changer)):
+        cluster_or_404(cluster_id)
+        busy = svc.db.one("SELECT id FROM jobs WHERE cluster_id=? AND type='galera-check' AND status IN "
+                          "('awaiting-approval','queued','running','verifying') ORDER BY id DESC LIMIT 1", (cluster_id,))
+        if busy:
+            raise HTTPException(409, f"이 클러스터의 Galera 점검(작업 #{busy['id']})이 이미 진행 중입니다")
+        return await create_job("galera-check", {"cluster_id": cluster_id, "conflict": b.conflict}, u["username"])
+
+    @app.get("/api/clusters/{cluster_id}/galera")
+    def galera_view(cluster_id: int, u: dict = Depends(user)):
+        c = cluster_or_404(cluster_id)
+        d = jloads(c["desired_json"], {}) or {}
+        obs = (jloads(c["observed_json"], {}) or {}).get("galera")
+        g = dict(d.get("galera") or {})
+        members_ = svc.db.all("SELECT s.id, s.host_id, h.name AS host_name, h.address, s.port, s.server_id, s.desired_json FROM services s "
+                              "JOIN hosts h ON h.id=s.host_id WHERE s.cluster_id=? ORDER BY s.id", (cluster_id,))
+        for m in members_:
+            dj = jloads(m.pop("desired_json"), {}) or {}
+            m["role"], m["local_gtid_domain_id"] = dj.get("role"), dj.get("local_gtid_domain_id")
+        host_ids = [m["host_id"] for m in members_]
+        q_ = ",".join("?" * len(host_ids)) or "NULL"
+        jobs_ = svc.db.all(f"SELECT id, type, title, status, created_at, finished_at, host_id, params_json, result_json FROM jobs "
+                           f"WHERE (cluster_id=? AND type LIKE 'galera-%') OR (type='service-control' AND host_id IN ({q_}) "
+                           f"AND created_at >= ?) ORDER BY id DESC LIMIT 20",
+                           (cluster_id, *host_ids, g.get("created_at") or 0))
+        out_jobs = []
+        for j in jobs_:
+            prm = jloads(j.pop("params_json"), {}) or {}
+            res = jloads(j.pop("result_json"), {}) or {}
+            j["action"] = prm.get("action")
+            j["transfer"] = ((res.get("galera") or {}).get("transfer") or {}).get("kind")
+            j["decision"] = res.get("decision")
+            j["joins"] = {n: (x.get("transfer") or {}).get("kind") for n, x in (res.get("joins") or res.get("starts") or {}).items()}
+            j["conflict"] = res.get("conflict")
+            j["consistency"] = ((res.get("verified") or {}).get("consistency") or {}).get("verdict")
+            out_jobs.append(j)
+        return {"cluster": {"id": c["id"], "name": c["name"], "topology": c["topology"]},
+                "galera": {k: g.get(k) for k in ("cluster_name", "seed_service_id", "server_id", "wsrep_gtid_domain_id", "sst_method",
+                                                  "provider", "gcache", "created_job", "created_at", "state_uuid", "history")},
+                "converted_from": ((d.get("pre_galera") or {}).get("topology")),
+                "members": members_, "observed": obs, "observed_age_s": (time.time() - obs["ts"]) if obs else None,
+                "jobs": out_jobs, "interval_s": s.collect_sql_interval}
+
+    # ---- backups -------------------------------------------------------------------------
+    class BackupReq(BaseModel):
+        source_service_id: int | None = None
+        databases: list[str] | None = None
+
+    @app.post("/api/clusters/{cluster_id}/backups")
+    async def backup_create(cluster_id: int, b: BackupReq, u: dict = Depends(changer)):
+        cluster_or_404(cluster_id)
+        return await create_job("backup", {"cluster_id": cluster_id, "source_service_id": b.source_service_id,
+                                           "databases": b.databases}, u["username"])
+
+    class ReplApply(BaseModel):
+        service_id: int
+        action: str = Field(pattern="^(pause|resume)$")
+
+    @app.post("/api/clusters/{cluster_id}/repl-apply")
+    async def repl_apply(cluster_id: int, b: ReplApply, u: dict = Depends(changer)):
+        cluster_or_404(cluster_id)
+        return await create_job("repl-apply", {"cluster_id": cluster_id, "service_id": b.service_id, "action": b.action}, u["username"])
+
+    @app.get("/api/backups")
+    def backups(u: dict = Depends(user)):
+        out = []
+        for r in svc.db.all("SELECT b.*, c.name AS cluster_name FROM backups b LEFT JOIN clusters c ON c.id=b.cluster_id ORDER BY b.id DESC"):
+            m = jloads(r.pop("manifest_json"), {}) or {}
+            r["manifest"] = {k: m.get(k) for k in ("databases", "files", "tables", "consistent_point", "source_role", "version", "location", "note", "tool")}
+            r["verify_detail"] = jloads(r["verify_detail"], None) if r["verify_detail"] else None
+            out.append(r)
+        return out
+
+    class VerifyReq(BaseModel):
+        host_id: int | None = None
+
+    @app.post("/api/backups/{backup_id}/verify")
+    async def backup_verify(backup_id: int, b: VerifyReq, u: dict = Depends(changer)):
+        return await create_job("backup-verify", {"backup_id": backup_id, "host_id": b.host_id}, u["username"])
+
+    class RestoreReq(BaseModel):
+        databases: list[str] | None = None
+
+    @app.post("/api/backups/{backup_id}/restore")
+    async def backup_restore(backup_id: int, b: RestoreReq, u: dict = Depends(admin)):
+        bk = svc.db.one("SELECT cluster_id FROM backups WHERE id=?", (backup_id,))
+        if not bk:
+            raise HTTPException(404, "백업 없음")
+        return await create_job("restore", {"backup_id": backup_id, "databases": b.databases, "cluster_id": bk["cluster_id"]}, u["username"])
+
+    class Rename(BaseModel):
+        name: str
+
+    @app.post("/api/clusters/{cluster_id}/rename")
+    def rename_cluster(cluster_id: int, b: Rename, u: dict = Depends(changer)):
+        """DBOC metadata only (the deployment marker on nodes keeps the original name as history)."""
+        c = cluster_or_404(cluster_id)
+        if not valid_name(b.name):
+            raise HTTPException(422, "이름은 영문/숫자/./- 만 사용할 수 있습니다")
+        if svc.db.one("SELECT 1 AS x FROM clusters WHERE name=? AND id<>?", (b.name, cluster_id)):
+            raise HTTPException(409, "이미 있는 이름입니다")
+        svc.db.execute("UPDATE clusters SET name=? WHERE id=?", (b.name, cluster_id))
+        svc.db.audit(u["username"], "cluster.rename", c["name"], {"to": b.name})
+        return {"ok": True}
+
+    @app.get("/api/topology/validate")
+    def topo_validate(u: dict = Depends(user)):
+        return validate_topology(svc.db)
+
+    # ---- SQL console ----------------------------------------------------------------
+    class SQLReq(BaseModel):
+        service_id: int
+        sql: str = Field(max_length=20000)
+        write: bool = False
+
+    @app.post("/api/sql")
+    async def sql(b: SQLReq, u: dict = Depends(user)):
+        x = svc.db.one("SELECT s.*, h.address, h.name AS host_name FROM services s JOIN hosts h ON h.id=s.host_id WHERE s.id=?",
+                       (b.service_id,))
+        if not x:
+            raise HTTPException(404, "서비스 없음")
+        stmt = strip_sql(b.sql)
+        if not stmt:
+            raise HTTPException(400, "빈 SQL")
+        if ";" in stmt.rstrip(";"):
+            raise HTTPException(400, "한 번에 하나의 문장만 실행할 수 있습니다")
+        stmt = stmt.rstrip(";").strip()
+        read_kind = is_read_statement(stmt)
+        if b.write:
+            if u["role"] not in CHANGE_ROLES:
+                raise HTTPException(403, "쓰기 SQL은 관리자/운영자만 실행할 수 있습니다")
+            if x["mode"] != "managed" or not x["admin_secret_ref"]:
+                raise HTTPException(403, "관찰 전용 서비스에서는 쓰기 SQL을 실행하지 않습니다")
+            user_, ref = x["admin_user"], x["admin_secret_ref"]
+        else:
+            if not read_kind:
+                raise HTTPException(400, "읽기 모드에서는 SELECT/SHOW/DESCRIBE/EXPLAIN만 실행할 수 있습니다. 변경은 '쓰기 모드'를 사용하세요.")
+            # Managed: admin account inside a READ ONLY transaction so table data is readable;
+            # observe: the operator-supplied import account only.
+            if x["mode"] == "managed" and x["admin_secret_ref"] and u["role"] in CHANGE_ROLES:
+                user_, ref = x["admin_user"], x["admin_secret_ref"]
+            else:
+                user_, ref = x["monitor_user"], x["monitor_secret_ref"]
+        pw = svc.secrets.get(ref)
+        t0 = time.time()
+        model_role, is_primary = None, None
+        if b.write:
+            model_role = (jloads(x["desired_json"], {}) or {}).get("role")
+            c = svc.db.one("SELECT topology, desired_json FROM clusters WHERE id=?", (x["cluster_id"],)) if x["cluster_id"] else None
+            if c and c["topology"] == "replication":
+                is_primary = (jloads(c["desired_json"], {}) or {}).get("primary_service_id") == x["id"]
+            # model check first (no connection needed), then the live check on the node itself
+            why = sqlexec.write_block_reason(model_role=model_role, is_model_primary=is_primary, read_only=None, channels=0)
+            if why:
+                svc.db.audit(u["username"], "sql.write-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt)[:2000], "reason": why})
+                raise HTTPException(409, why)
+        try:
+            if b.write:
+                r = await sqlexec.guarded_write(x["address"], x["port"], user_, pw, stmt, model_role=model_role,
+                                                is_model_primary=is_primary, timeout=10, max_rows=1000)
+            else:
+                r = await _read_only_query(x["address"], x["port"], user_, pw, stmt)
+            err = None
+        except sqlexec.WriteRefused as e:
+            svc.db.audit(u["username"], "sql.write-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt)[:2000], "reason": str(e)})
+            raise HTTPException(409, str(e))
+        except sqlexec.SQLError as e:
+            r, err = None, str(e)
+        svc.db.audit(u["username"], "sql.write" if b.write else "sql.read", f"{x['host_name']}:{x['port']}",
+                     {"sql": redact_sql(stmt)[:2000], "as": user_, "error": err, "ms": round((time.time() - t0) * 1000)})
+        if err:
+            raise HTTPException(400, err)
+        return {"columns": r.columns, "rows": r.rows, "rowcount": r.rowcount, "truncated": r.truncated,
+                "duration_ms": round(r.duration * 1000, 1), "executed_as": user_, "host": x["host_name"]}
+
+    # ---- access layer: ProxySQL (phase 4) ------------------------------------------------
+    def layer_or_404(layer_id: int) -> dict:
+        l = svc.db.one("SELECT * FROM proxy_layers WHERE id=?", (layer_id,))
+        if not l:
+            raise HTTPException(404, "접속 계층 없음")
+        return l
+
+    def layer_public(l: dict, detail: bool = False) -> dict:
+        d = jloads(l["desired_json"], {}) or {}
+        o = jloads(l["observed_json"], {}) or {}
+        c = svc.db.one("SELECT id, name, topology FROM clusters WHERE id=?", (l["cluster_id"],))
+        ins = svc.db.all("SELECT i.id, i.host_id, i.port, i.admin_port, i.version, i.observed_at, h.name AS host_name, h.address, h.lab_safe "
+                         "FROM proxy_instances i JOIN hosts h ON h.id=i.host_id WHERE i.layer_id=? ORDER BY i.id", (l["id"],))
+        oi = o.get("instances") or {}
+        for i in ins:
+            x = oi.get(i["host_name"]) or {}
+            i["observed"] = x if detail else {k: x.get(k) for k in ("level", "text", "admin_ok", "service", "qps", "ts")}
+            i["observed_age_s"] = (time.time() - x["ts"]) if x.get("ts") else None
+        out = {"id": l["id"], "name": l["name"], "cluster": c, "status": d.get("status"), "topology": d.get("topology"),
+               "policy": {**pxa.DEFAULT_POLICY, **(d.get("policy") or {})}, "hostgroups": pxa.HG, "series": d.get("series"),
+               "users": d.get("users") or [], "drained": d.get("drained") or [], "deployed_at": d.get("deployed_at"),
+               "verdict": o.get("verdict"), "alerts": o.get("alerts") or [], "cluster_sync": o.get("cluster_sync"),
+               "expected_writer": o.get("expected_writer"), "observed_age_s": (time.time() - o["ts"]) if o.get("ts") else None,
+               "instances": ins, "stale_topology": bool(c and d.get("topology") and d.get("topology") != c["topology"]),
+               "probe_user": pxa.PROBE_USER, "app_port": pxa.APP_PORT, "writer_hint": pxa.WRITER_HINT}
+        if detail:
+            out["members"] = svc.db.all("SELECT s.id, h.name AS host_name, h.address, s.port FROM services s JOIN hosts h ON h.id=s.host_id "
+                                        "WHERE s.cluster_id=? AND s.kind='mariadb' ORDER BY s.id", (l["cluster_id"],))
+            jobs_ = svc.db.all("SELECT id, type, title, status, created_at, finished_at, error, result_json FROM jobs WHERE type LIKE 'proxy-%' "
+                               "AND (json_extract(params_json, '$.layer_id')=? OR (type='proxy-deploy' AND cluster_id=?)) ORDER BY id DESC LIMIT 30",
+                               (l["id"], l["cluster_id"]))
+            timeline_given = False
+            for j in jobs_:
+                r = jloads(j.pop("result_json"), {}) or {}
+                keys = ("attempts", "acked", "failed", "gaps", "switches", "lost_acked", "writes_by_backend")
+                j["traffic"] = {k: (r.get("traffic") or {}).get(k) for k in keys} if r.get("traffic") else None
+                if j["traffic"] and not timeline_given:      # per-second chart only for the latest traffic test
+                    j["traffic"]["timeline"] = r["traffic"].get("timeline")
+                    timeline_given = True
+                j["probes"] = {n: {k: v.get(k) for k in ("ok", "problems", "distribution", "raw", "writer", "readers", "error")} for n, v in (r.get("probes") or {}).items()} or None
+                j["client"] = r.get("client")
+                j["sync"] = r.get("sync")
+                j["recovered_s"] = r.get("recovered_s")
+            out["jobs"] = jobs_
+            out["role_jobs"] = svc.db.all("SELECT id, type, title, status, created_at, finished_at, json_extract(result_json, '$.proxy_follow') AS proxy_follow "
+                                          "FROM jobs WHERE cluster_id=? AND type IN ('switchover','failover','rejoin','galera-create','galera-revert','galera-recover') "
+                                          "ORDER BY id DESC LIMIT 10", (l["cluster_id"],))
+            for j in out["role_jobs"]:
+                j["proxy_follow"] = jloads(j["proxy_follow"], None) if j["proxy_follow"] else None
+            out["events"] = svc.db.all("SELECT * FROM events WHERE scope=? ORDER BY id DESC LIMIT 40", (f"proxy:{l['id']}",))
+            out["interval_s"] = 5
+        return out
+
+    @app.get("/api/proxies")
+    def proxies(u: dict = Depends(user)):
+        return [layer_public(l) for l in svc.db.all("SELECT * FROM proxy_layers ORDER BY id")]
+
+    @app.get("/api/proxies/{layer_id}")
+    def proxy_detail(layer_id: int, u: dict = Depends(user)):
+        return layer_public(layer_or_404(layer_id), detail=True)
+
+    class ProxyPolicy(BaseModel):
+        read_split: bool | None = None
+        reads_on_writer: bool | None = None
+        max_lag_s: int | None = Field(None, ge=0, le=3600)
+        max_writers: int | None = Field(None, ge=1, le=9)
+        max_transactions_behind: int | None = Field(None, ge=0, le=1000000)
+
+    class ProxyDeploy(BaseModel):
+        host_ids: list[int]
+        name: str | None = Field(None, max_length=41)
+        policy: ProxyPolicy | None = None
+
+    @app.post("/api/clusters/{cluster_id}/proxy")
+    async def proxy_deploy(cluster_id: int, b: ProxyDeploy, u: dict = Depends(admin)):
+        cluster_or_404(cluster_id)
+        pol = {k: v for k, v in (b.policy.model_dump() if b.policy else {}).items() if v is not None}
+        return await create_job("proxy-deploy", {"cluster_id": cluster_id, "host_ids": b.host_ids, "name": b.name, "policy": pol}, u["username"])
+
+    @app.post("/api/proxies/{layer_id}/configure")
+    async def proxy_configure(layer_id: int, b: ProxyPolicy, u: dict = Depends(admin)):
+        layer_or_404(layer_id)
+        pol = {k: v for k, v in b.model_dump().items() if v is not None}
+        return await create_job("proxy-configure", {"layer_id": layer_id, "policy": pol}, u["username"])
+
+    class ProxyBackend(BaseModel):
+        service_id: int
+        action: str = Field(pattern="^(drain|online)$")
+
+    @app.post("/api/proxies/{layer_id}/backend")
+    async def proxy_backend(layer_id: int, b: ProxyBackend, u: dict = Depends(changer)):
+        layer_or_404(layer_id)
+        return await create_job("proxy-backend", {"layer_id": layer_id, "service_id": b.service_id, "action": b.action}, u["username"])
+
+    class ProxyUser(BaseModel):
+        action: str = Field(pattern="^(add|remove)$")
+        username: str = Field(min_length=3, max_length=32)
+        database: str | None = Field(None, max_length=64)
+        privileges: str | None = Field(None, pattern="^(rw|ro)$")
+        password: str | None = Field(None, max_length=128)
+
+    @app.post("/api/proxies/{layer_id}/users")
+    async def proxy_user(layer_id: int, b: ProxyUser, u: dict = Depends(admin)):
+        layer_or_404(layer_id)
+        prm = {"layer_id": layer_id, "action": b.action, "username": b.username, "database": b.database, "privileges": b.privileges}
+        if b.action == "add":
+            prm["secret_password"] = b.password or ""
+        return await create_job("proxy-user", prm, u["username"])
+
+    class ProxyService(BaseModel):
+        action: str = Field(pattern="^(start|stop|restart|crash|crash-hold)$")
+
+    @app.post("/api/proxy-instances/{instance_id}/service")
+    async def proxy_service(instance_id: int, b: ProxyService, u: dict = Depends(changer)):
+        if not svc.db.one("SELECT 1 AS x FROM proxy_instances WHERE id=?", (instance_id,)):
+            raise HTTPException(404, "ProxySQL 인스턴스 없음")
+        return await create_job("proxy-service", {"instance_id": instance_id, "action": b.action}, u["username"])
+
+    @app.post("/api/proxies/{layer_id}/check")
+    async def proxy_check(layer_id: int, u: dict = Depends(changer)):
+        layer_or_404(layer_id)
+        busy = svc.db.one("SELECT id FROM jobs WHERE type='proxy-check' AND status IN ('queued','running','verifying') "
+                          "AND json_extract(params_json, '$.layer_id')=?", (layer_id,))
+        if busy:
+            raise HTTPException(409, f"라우팅 점검(작업 #{busy['id']})이 이미 진행 중입니다")
+        return await create_job("proxy-check", {"layer_id": layer_id}, u["username"])
+
+    class ProxyTraffic(BaseModel):
+        seconds: int = Field(60, ge=10, le=600)
+        rate: float = Field(5, ge=1, le=50)
+
+    @app.post("/api/proxies/{layer_id}/traffic")
+    async def proxy_traffic(layer_id: int, b: ProxyTraffic, u: dict = Depends(changer)):
+        layer_or_404(layer_id)
+        busy = svc.db.one("SELECT id FROM jobs WHERE type='proxy-traffic' AND status IN ('queued','running','verifying') "
+                          "AND json_extract(params_json, '$.layer_id')=?", (layer_id,))
+        if busy:
+            raise HTTPException(409, f"트래픽 시험(작업 #{busy['id']})이 이미 진행 중입니다")
+        return await create_job("proxy-traffic", {"layer_id": layer_id, "seconds": b.seconds, "rate": b.rate}, u["username"])
+
+    # ---- operations timeline ----------------------------------------------------------------
+    @app.get("/api/events")
+    def events(limit: int = 100, scope: str | None = None, since: float | None = None, u: dict = Depends(user)):
+        """One timeline: collector-observed transitions (ProxySQL, Galera, backups, scheduler), host state changes and
+        finished change jobs. Every row says where it came from."""
+        limit = max(1, min(limit, 500))
+        since = since or 0
+        out = []
+        q_scope = " AND scope=?" if scope else ""
+        for e in svc.db.all(f"SELECT * FROM events WHERE ts>=?{q_scope} ORDER BY id DESC LIMIT ?", (since, *( [scope] if scope else []), limit)):
+            out.append({"ts": e["ts"], "source": e["source"], "severity": e["severity"], "scope": e["scope"], "title": e["title"], "detail": e["detail"]})
+        if not scope or scope.startswith("host:"):
+            hq = " AND e.host_id=?" if scope else ""
+            hp = [int(scope.split(":")[1])] if scope else []
+            for e in svc.db.all(f"SELECT e.*, h.name FROM host_events e JOIN hosts h ON h.id=e.host_id WHERE e.ts>=?{hq} ORDER BY e.id DESC LIMIT ?",
+                                (since, *hp, limit)):
+                sev = "bad" if e["to_state"] in ("unreachable", "down", "blocked", "fenced") else "warn" if e["to_state"] in ("degraded", "maintenance", "configuring") else "good" if e["to_state"] in ("operational", "ready") else "info"
+                out.append({"ts": e["ts"], "source": "host", "severity": sev, "scope": f"host:{e['host_id']}",
+                            "title": f"{e['name']} 상태 {STATE_LABELS.get(e['from_state'], e['from_state'] or '-')} → {STATE_LABELS.get(e['to_state'], e['to_state'])}",
+                            "detail": e["reason"]})
+        if not scope:
+            for j in svc.db.all("SELECT id, type, title, status, finished_at, error, created_by FROM jobs WHERE finished_at>=? AND status IN "
+                                "('succeeded','failed','interrupted') AND type NOT IN ('preflight','proxy-check') ORDER BY finished_at DESC LIMIT ?",
+                                (since, limit)):
+                out.append({"ts": j["finished_at"], "source": "job", "severity": "good" if j["status"] == "succeeded" else "bad",
+                            "scope": f"job:{j['id']}", "title": f"작업 #{j['id']} {j['title']} — {j['status']}",
+                            "detail": (j["error"] or "") + (f" (실행: {j['created_by']})" if j["created_by"].startswith("scheduler") else "")})
+        out.sort(key=lambda x: x["ts"] or 0, reverse=True)
+        return out[:limit]
+
+    # ---- backup policies / storage (phase 4) -------------------------------------------------
+    class BackupPolicyReq(BaseModel):
+        interval_min: int = Field(ge=10, le=10080)
+        keep: int = Field(ge=1, le=100)
+        verify: bool = True
+        enabled: bool = True
+
+    @app.get("/api/backup-policies")
+    def backup_policies(u: dict = Depends(user)):
+        rows = svc.db.all("SELECT p.*, c.name AS cluster_name FROM backup_policies p JOIN clusters c ON c.id=p.cluster_id ORDER BY p.id")
+        for r in rows:
+            r["backups"] = svc.db.one("SELECT COUNT(*) AS n, SUM(CASE WHEN pruned_at IS NULL THEN size ELSE 0 END) AS bytes, "
+                                      "SUM(CASE WHEN pruned_at IS NOT NULL THEN 1 ELSE 0 END) AS pruned FROM backups WHERE policy_id=?", (r["id"],))
+        return rows
+
+    @app.post("/api/clusters/{cluster_id}/backup-policy")
+    def backup_policy_set(cluster_id: int, b: BackupPolicyReq, u: dict = Depends(admin)):
+        c = cluster_or_404(cluster_id)
+        if c["mode"] != "managed":
+            raise HTTPException(409, "관리 클러스터만 예약 백업을 둡니다")
+        now = time.time()
+        row = svc.db.one("SELECT * FROM backup_policies WHERE cluster_id=?", (cluster_id,))
+        if row:
+            svc.db.execute("UPDATE backup_policies SET interval_min=?, keep=?, verify=?, enabled=?, next_run_at=? WHERE id=?",
+                           (b.interval_min, b.keep, int(b.verify), int(b.enabled), (row["last_run_at"] or now) + b.interval_min * 60, row["id"]))
+            pid = row["id"]
+        else:
+            pid = svc.db.insert("INSERT INTO backup_policies(cluster_id, enabled, interval_min, keep, verify, created_by, created_at, next_run_at) "
+                                "VALUES (?,?,?,?,?,?,?,?)", (cluster_id, int(b.enabled), b.interval_min, b.keep, int(b.verify), u["username"], now,
+                                                            now + b.interval_min * 60))
+        svc.db.audit(u["username"], "backup.policy", c["name"], b.model_dump())
+        return svc.db.one("SELECT * FROM backup_policies WHERE id=?", (pid,))
+
+    @app.post("/api/backup-policies/{policy_id}/run")
+    async def backup_policy_run(policy_id: int, u: dict = Depends(changer)):
+        pol = svc.db.one("SELECT * FROM backup_policies WHERE id=?", (policy_id,))
+        if not pol:
+            raise HTTPException(404, "정책 없음")
+        if svc.db.one("SELECT id FROM jobs WHERE type IN ('backup','backup-verify') AND status IN ('awaiting-approval','queued','running','verifying') "
+                      "AND json_extract(params_json, '$.policy_id')=?", (policy_id,)):
+            raise HTTPException(409, "이 정책의 백업/검증이 이미 진행 중입니다")
+        jid = await svc.scheduler.run_now(pol, actor=u["username"])
+        if not jid:
+            raise HTTPException(409, "백업 계획이 거부되었습니다 — 이벤트에서 이유를 확인하세요")
+        return job_detail(jid)
+
+    @app.get("/api/backups/storage")
+    def backup_storage(u: dict = Depends(user)):
+        import shutil as _sh
+        from .mariadb.backup import backup_root
+        root = backup_root()
+        du = _sh.disk_usage(root)
+        on_disk = 0
+        for f in root.rglob("*"):
+            if f.is_file():
+                on_disk += f.stat().st_size
+        by = svc.db.all("SELECT c.name AS cluster, b.purpose, COUNT(*) AS n, SUM(b.size) AS bytes FROM backups b LEFT JOIN clusters c ON c.id=b.cluster_id "
+                        "WHERE b.status='ok' AND b.pruned_at IS NULL GROUP BY c.name, b.purpose ORDER BY 1, 2")
+        return {"root": str(root), "used_bytes": on_disk, "fs_total": du.total, "fs_free": du.free, "by_purpose": by,
+                "scheduler_tick": svc.scheduler.last_tick}
+
+    # ---- overview / audit -----------------------------------------------------------
+    @app.get("/api/overview")
+    def overview(u: dict = Depends(user)):
+        hosts = svc.db.all("SELECT state, COUNT(*) AS n FROM hosts GROUP BY state")
+        return {
+            "hosts": {r["state"]: r["n"] for r in hosts},
+            "state_labels": STATE_LABELS,
+            "clusters": svc.db.one("SELECT COUNT(*) AS n FROM clusters")["n"],
+            "active_jobs": svc.db.all("SELECT id, title, status FROM jobs WHERE status IN ('awaiting-approval','queued','running','verifying') ORDER BY id DESC"),
+            "recent_jobs": svc.db.all("SELECT id, title, status, finished_at FROM jobs WHERE status IN ('succeeded','failed','interrupted','cancelled') ORDER BY id DESC LIMIT 8"),
+            "collector": svc.collector.last_cycle,
+            "controller": {"ip": s.controller_ip, "port": s.listen_port},
+            "now": time.time(),
+        }
+
+    @app.get("/api/audit")
+    def audit(limit: int = 200, u: dict = Depends(admin)):
+        return svc.db.all("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (min(limit, 1000),))
+
+    # ---- static UI ---------------------------------------------------------------------
+    mimetypes.add_type("image/webp", ".webp")  # not in every distro mime table; nosniff needs the right type
+    app.mount("/static", _StaticGzip(StaticFiles(directory=STATIC)), name="static")
+
+    @app.get("/")
+    def index():
+        return Response(_versioned_index(), media_type="text/html; charset=utf-8")
+
+    return app
+
+
+_COMMENT_RE = re.compile(r"(/\*.*?\*/)|(--[^\n]*)|(#[^\n]*)", re.S)
+_READ_RE = re.compile(r"^\s*(SELECT|SHOW|DESC|DESCRIBE|EXPLAIN|WITH)\b", re.I)
+_REDACT_RE = re.compile(
+    r"((?:IDENTIFIED\s+(?:BY|VIA\s+\w+\s+(?:USING|AS))\s+(?:PASSWORD\s*)?)|(?:MASTER_PASSWORD\s*=\s*)|(?:PASSWORD\s*\(\s*)|(?:SET\s+PASSWORD\b[^=]*=\s*(?:PASSWORD\s*\(\s*)?))"
+    r"('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")", re.I)
+# statements whose every string literal is treated as secret in the audit log
+_SECRET_STMT_RE = re.compile(r"^\s*(CREATE\s+USER|ALTER\s+USER|SET\s+PASSWORD|GRANT|CHANGE\s+(MASTER|REPLICATION\s+SOURCE))\b", re.I)
+_LITERAL_RE = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
+
+
+def strip_sql(sql: str) -> str:
+    """Remove comments outside string literals is complex; we strip only leading comments and
+    reject executable comments (/*! ... */) which could hide statements."""
+    s = sql.strip()
+    if "/*!" in s or "/*M!" in s:
+        raise HTTPException(400, "실행형 주석(/*! */)은 허용하지 않습니다")
+    while True:
+        m = _COMMENT_RE.match(s)
+        if not m:
+            break
+        s = s[m.end():].lstrip()
+    return s
+
+
+def is_read_statement(stmt: str) -> bool:
+    if not _READ_RE.match(stmt):
+        return False
+    # SELECT ... INTO OUTFILE/DUMPFILE writes files on the server; SELECT ... FOR UPDATE takes locks.
+    # Conservative: reject if either the raw text or the normalized text (comments removed) matches.
+    return not any(_write_like(t) for t in (stmt.upper(), _strip_comments_outside_literals(stmt).upper()))
+
+
+def _write_like(text: str) -> bool:
+    """Linear token scan (no backtracking): an INTO before some OUTFILE/DUMPFILE, INTO @var, or a FOR before
+    some UPDATE. Deliberately broad — a false positive only refuses a read."""
+    words = re.findall(r"[A-Z_]+|@", text)
+    first_into = first_for = None
+    for i, w in enumerate(words):
+        if w == "INTO":
+            first_into = i if first_into is None else first_into
+            if i + 1 < len(words) and words[i + 1] == "@":
+                return True
+        elif w in ("OUTFILE", "DUMPFILE") and first_into is not None:
+            return True
+        elif w == "FOR":
+            first_for = i if first_for is None else first_for
+        elif w == "UPDATE" and first_for is not None:
+            return True
+    return False
+
+
+def redact_sql(stmt: str) -> str:
+    out = _REDACT_RE.sub(lambda m: m.group(1) + "'******'", stmt)
+    if re.match(r"^\s*CHANGE\s+(MASTER|REPLICATION\s+SOURCE)\b", out, re.I) or re.match(r"^\s*SET\s+PASSWORD\b", out, re.I):
+        out = _LITERAL_RE.sub(lambda m: m.group(0) if m.group(0) == "'******'" else "'…'", out)  # hide host/user literals too
+    return out
+
+
+def _strip_comments_outside_literals(stmt: str) -> str:
+    """One pass, MariaDB-like quoting: drop comments, blank '...' / "..." literals and `...` identifiers
+    (backslash escapes only inside quote literals, doubled quotes allowed). Unterminated quote -> raise."""
+    out, i, n = [], 0, len(stmt)
+    while i < n:
+        c = stmt[i]
+        if c in "'\"`":
+            j = i + 1
+            while j < n:
+                if c != "`" and stmt[j] == "\\":
+                    j += 2; continue
+                if stmt[j] == c:
+                    if j + 1 < n and stmt[j + 1] == c:  # doubled quote
+                        j += 2; continue
+                    break
+                j += 1
+            if j >= n:
+                raise HTTPException(400, "따옴표가 닫히지 않은 문장입니다")
+            out.append(c + c); i = j + 1; continue
+        if stmt.startswith("/*", i):
+            j = stmt.find("*/", i + 2); i = n if j < 0 else j + 2; out.append(" "); continue
+        if c == "#" or (stmt.startswith("--", i) and (i + 2 >= n or stmt[i + 2] in " \t\n")):
+            j = stmt.find("\n", i); i = n if j < 0 else j; out.append(" "); continue
+        out.append(c); i += 1
+    return "".join(out)
+
+
+async def _read_only_query(host, port, user, pw, stmt):
+    import asyncio
+    import pymysql
+
+    def run():
+        t0 = time.monotonic()
+        conn = sqlexec._connect(host, port, user, pw, None, 10)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SET SESSION max_statement_time=30")
+                cur.execute("START TRANSACTION READ ONLY")
+                try:
+                    cur.execute(stmt)
+                except pymysql.err.MySQLError as e:
+                    raise sqlexec.SQLError(f"SQL 오류 {e.args[0]}: {e.args[1] if len(e.args) > 1 else e}", e.args[0]) from e
+                cols = [d[0] for d in cur.description] if cur.description else []
+                fetched = cur.fetchmany(1001) if cur.description else []
+                rows = [[sqlexec._jsonable(v) for v in r] for r in fetched[:1000]]
+                rc = cur.rowcount
+                cur.execute("ROLLBACK")
+                return sqlexec.SQLResult(cols, rows, rc, time.monotonic() - t0, len(fetched) > 1000)
+        finally:
+            conn.close()
+
+    return await asyncio.to_thread(run)
+
+
+# ---- static delivery: content-hashed URLs + gzip (static only; API responses are never compressed,
+# so secrets in them can't be probed through compression side channels) ----
+_INDEX_CACHE: dict = {}
+
+
+def _versioned_index() -> str:
+    import hashlib
+    names = ("app.css", "app.js", "theme.js", "mark.svg")
+    key = tuple((STATIC / n).stat().st_mtime_ns for n in names + ("index.html",))
+    if _INDEX_CACHE.get("key") != key:
+        html = (STATIC / "index.html").read_text()
+        for n in names:
+            v = hashlib.sha256((STATIC / n).read_bytes()).hexdigest()[:12]
+            html = html.replace(f'"/static/{n}"', f'"/static/{n}?v={v}"')
+        _INDEX_CACHE.update(key=key, html=html)
+    return _INDEX_CACHE["html"]
+
+
+class _StaticGzip:
+    def __init__(self, app):
+        self.gz = GZipMiddleware(app, minimum_size=1024)
+
+    async def __call__(self, scope, receive, send):
+        await self.gz(scope, receive, send)

@@ -1,0 +1,23 @@
+[Unit]
+Description=HackNyang DBOC Maestro Controller
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=dboc
+Group=dboc
+EnvironmentFile=/etc/dboc/controller.env
+WorkingDirectory=/opt/dboc/current
+ExecStart=/opt/dboc/current/.venv/bin/python -m dboc.main
+UMask=0077
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/dboc /var/lib/dboc-key
+
+[Install]
+WantedBy=multi-user.target

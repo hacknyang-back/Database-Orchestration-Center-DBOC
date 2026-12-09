@@ -1,0 +1,26 @@
+.venv/
+var/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.key
+*.pem
+
+# Controller state, credentials, and machine-local files
+.env
+.env.*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.log
+*.sql.gz
+*.sql.zst
+*.binlog
+INITIAL_ADMIN_PASSWORD
+.claude/
+
+# Separate public release checkout
+/.release/
