@@ -275,3 +275,27 @@ def test_replication_lag_observation_dropped_when_node_is_no_longer_a_replica(tm
         db.execute("INSERT INTO observations(host_id, name, value_json, source, ts) VALUES (?,?,?,?,?)", (i, "replication_lag", "{}", "t", 0))
     assert sorted(prune_lag_observations(db)) == [1, 4]
     assert sorted(r["host_id"] for r in db.all("SELECT host_id FROM observations WHERE name='replication_lag'")) == [2, 3]
+
+
+def test_replication_pass_tolerates_unknown_server_id(tmp_path):
+    """An imported node can report server_id 0 (stored as NULL). The pass must keep going for every cluster and leave
+    heartbeat lag and errant GTIDs unmeasured, not stop with a TypeError on each 10 s cycle."""
+    import json
+    import time
+    from dboc.collector import Collector
+    from dboc.db import Database
+    db = Database(tmp_path / "c.sqlite3")
+    now = time.time()
+    for i in (1, 2):
+        db.execute("INSERT INTO hosts(name, address, ssh_user, created_at) VALUES (?,?,?,?)", (f"n{i}", f"192.0.2.{i}", "u", now))
+    db.execute("INSERT INTO clusters(name, topology, origin, mode, desired_json, created_at) VALUES ('c','replication','imported','observe',?,?)",
+               (json.dumps({"primary_service_id": 1}), now))
+    for i, role in ((1, "primary"), (2, "replica")):
+        db.execute("INSERT INTO services(cluster_id, host_id, kind, port, mode, observed_json, desired_json, created_at) "
+                   "VALUES (1,?,'mariadb',3306,'observe',?,?,?)", (i, json.dumps({"sql_ok": True}), json.dumps({"role": role}), now))
+    col = Collector(db, None, None, 10, 30, 1)
+    col._db_obs = {1: {"gtid_binlog_pos": "1-1-5", "gtid_binlog_state": "1-1-5"}, 2: {"gtid_slave_pos": "1-1-5", "gtid_binlog_state": "1-1-5"}}
+    col.replication_pass()
+    rep = json.loads(db.one("SELECT observed_json FROM clusters WHERE id=1")["observed_json"])["replication"]
+    r = rep["replicas"]["2"] if "2" in rep["replicas"] else next(iter(rep["replicas"].values()))
+    assert r["errant"] is None and r["hb_lag_s"] is None and r["gtid_behind"] == 0

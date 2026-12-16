@@ -2,9 +2,42 @@
 
 [제품 소개](../README.md) · [Controller 설치](INSTALL.md) · [3노드 구축](QUICKSTART.md)
 
-[중앙 운영](#중앙-운영) · [Replication과 Galera](#replication과-galera) · [ProxySQL과 운영 이력](#proxysql과-운영-이력) · [모니터링과 데이터 보호](#모니터링과-데이터-보호) · [Architecture Explorer](#architecture-explorer) · [첫 접속](#첫-접속)
+[1.1 화면 (합성 데이터)](#11-화면-합성-데이터) · [중앙 운영](#중앙-운영) · [Replication과 Galera](#replication과-galera) · [ProxySQL과 운영 이력](#proxysql과-운영-이력) · [모니터링과 데이터 보호](#모니터링과-데이터-보호) · [Architecture Explorer](#architecture-explorer) · [첫 접속](#첫-접속)
 
-모든 이미지는 실제 Maestro 웹 UI를 Firefox에서 캡처했습니다. 운영 장면은 Phase 검증 당시 실습 VM의 기록이며, Architecture Explorer와 첫 접속 장면은 별도 Controller에서 촬영했습니다. 실습용 사설 IP와 테스트 DB 이름은 화면에 유지했습니다. 이미지를 클릭하면 확대할 수 있습니다.
+모든 이미지는 실제 Maestro 웹 UI를 Firefox에서 캡처했습니다. **1.1 화면**은 실제 노드 없이 합성 데이터로 띄운 Controller의 캡처입니다(문서용 주소 192.0.2.0/24, 지표는 모두 미측정). 그 아래 **1.0.1 화면**의 운영 장면은 Phase 검증 당시(2026-12-09) 실습 VM의 기록이며, Architecture Explorer와 첫 접속 장면은 별도 Controller에서 촬영했습니다. 실습용 사설 IP와 테스트 DB 이름은 화면에 유지했습니다. 이미지를 클릭하면 확대할 수 있습니다.
+
+## 1.1 화면 (합성 데이터)
+
+HackNyang Admin Design System 1.0.0을 적용한 1.1 화면입니다. 서버 3대, 클러스터 1개, 접속 계층 1개는 합성 데이터이며 노드에 연결하지 않았습니다. 실제 운영 값은 아래 1.0.1 실노드 화면을 보세요.
+
+<table>
+<tr>
+<td width="50%" valign="top"><strong>로그인 (라이트)</strong><br><a href="screenshots/v1.1/login-light.webp"><img src="screenshots/v1.1/login-light.webp" alt="라이트 테마 로그인"></a></td>
+<td width="50%" valign="top"><strong>로그인 (다크)</strong><br><a href="screenshots/v1.1/login-dark.webp"><img src="screenshots/v1.1/login-dark.webp" alt="다크 테마 로그인"></a></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><strong>개요</strong> · 연결 전이라 '등록됨'과 '미측정'<br><a href="screenshots/v1.1/overview-light.webp"><img src="screenshots/v1.1/overview-light.webp" alt="합성 서버 3대의 개요, 관측값 미측정"></a></td>
+<td width="50%" valign="top"><strong>서버</strong><br><a href="screenshots/v1.1/servers-dark.webp"><img src="screenshots/v1.1/servers-dark.webp" alt="문서용 주소의 합성 서버 3대"></a></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><strong>접속 계층</strong> · 관측 전 상태<br><a href="screenshots/v1.1/access-layer-dark.webp"><img src="screenshots/v1.1/access-layer-dark.webp" alt="ProxySQL 2대의 경로 그림, 관측 전"></a></td>
+<td width="50%" valign="top"><strong>Architecture Explorer</strong> · 교육용 시뮬레이션<br><a href="screenshots/v1.1/explorer-replication-light.webp"><img src="screenshots/v1.1/explorer-replication-light.webp" alt="Primary + N Replica 구성 설명과 시뮬레이션 안내"></a></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><strong>Galera 시뮬레이션 (다크)</strong><br><a href="screenshots/v1.1/explorer-galera-dark.webp"><img src="screenshots/v1.1/explorer-galera-dark.webp" alt="Galera 3노드 구성 시뮬레이션"></a></td>
+<td width="50%" valign="top"><strong>제품 소개 › Security &amp; Trust</strong><br><a href="screenshots/v1.1/about-trust-light.webp"><img src="screenshots/v1.1/about-trust-light.webp" alt="로그인 후 제품 소개의 보안 검증 현황"></a></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><strong>로그인 전 공개 요약 /trust</strong><br><a href="screenshots/v1.1/trust-public-light.webp"><img src="screenshots/v1.1/trust-public-light.webp" alt="로그인 없이 보는 보안 검증 현황"></a></td>
+<td width="50%" valign="top"><strong>/trust 390px (다크)</strong><br><a href="screenshots/v1.1/trust-mobile-dark.webp"><img src="screenshots/v1.1/trust-mobile-dark.webp" width="260" alt="좁은 화면의 보안 검증 현황"></a></td>
+</tr>
+</table>
+
+Explorer 애니메이션의 단계 순서와 데이터 전달 경로를 공식 동작과 전수 대조하는 감수는 후속 단계로 미뤘습니다. 화면의 '학습용 시뮬레이션' 안내에도 표시합니다.
+
+---
+
+**여기부터는 1.0.1 화면입니다.** 운영 장면은 2026-12-09 실습 VM의 기록이며, 화면 디자인은 1.0.1 기준입니다.
 
 ## 중앙 운영
 

@@ -24,6 +24,8 @@ from pydantic import BaseModel, Field
 
 from . import sqlexec
 from .auth import CHANGE_ROLES, AuthService, validate_new_password
+from . import unregister as unreg
+from .unregister import Blocked
 from .collector import Collector
 from .config import Settings, settings as default_settings
 from .db import Database, jloads
@@ -105,7 +107,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "no-referrer"
-        resp.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
+        resp.headers["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+                                                   "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         path = request.url.path
         if path.startswith("/api/"):
             resp.headers["Cache-Control"] = "no-store"
@@ -137,6 +140,10 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         if not h:
             raise HTTPException(404, "호스트 없음")
         return h
+
+    # job types whose creating endpoint is admin-only; a retry must not let a lower role start them (tests keep this in sync)
+    ADMIN_JOB_TYPES = {"galera-create", "galera-recover", "galera-resync", "galera-revert", "proxy-configure", "proxy-deploy",
+                       "proxy-user", "restore"}
 
     async def create_job(job_type: str, params: dict, actor: str) -> dict:
         try:
@@ -183,12 +190,20 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
 
     @app.post("/api/login")
     def login(c: Cred, response: Response, request: Request):
-        token = svc.auth.login(c.username, c.password)
         ip = request.client.host if request.client else None
+        client = ip or "-"
+        # checked and counted in one step (concurrent guesses cannot all pass); refused before any password check
+        wait = svc.auth.throttle.begin(client, c.username)
+        if wait:
+            raise HTTPException(429, f"로그인 실패가 많아 잠시 막았습니다. {wait}초 뒤에 다시 시도하세요.", headers={"Retry-After": str(wait)})
+        token = svc.auth.login(c.username, c.password)
         if not token:
             svc.db.audit(c.username, "auth.login-failed", None, {"ip": ip})
+            if svc.auth.throttle.retry_after(client, c.username):
+                svc.db.audit(c.username, "auth.login-throttled", None, {"ip": ip})
             time.sleep(0.5)
             raise HTTPException(401, "사용자 이름 또는 비밀번호가 올바르지 않습니다")
+        svc.auth.throttle.succeeded(client, c.username)
         svc.db.audit(c.username, "auth.login", None, {"ip": ip})
         response.set_cookie(COOKIE, token, httponly=True, secure=True, samesite="strict", max_age=s.session_hours * 3600, path="/")
         return {"ok": True}
@@ -206,8 +221,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         return u
 
     class PwChange(BaseModel):
-        current_password: str
-        new_password: str
+        current_password: str = Field(max_length=256)
+        new_password: str = Field(max_length=256)
 
     @app.post("/api/me/password")
     def change_password(b: PwChange, u: dict = Depends(user)):
@@ -224,9 +239,9 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         return {"ok": True}
 
     class NewUser(BaseModel):
-        username: str
-        password: str
-        role: str
+        username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")   # same rule as first setup
+        password: str = Field(max_length=256)
+        role: str = Field(pattern="^(admin|operator|instructor|student)$")
 
     @app.get("/api/users")
     def users(u: dict = Depends(admin)):
@@ -263,7 +278,10 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
     def cred_generate(b: GenKey, u: dict = Depends(admin)):
         if not valid_name(b.name):
             raise HTTPException(400, "이름 형식 오류")
-        cid = generate_credential(svc.db, svc.secrets, b.name)
+        try:
+            cid = generate_credential(svc.db, svc.secrets, b.name)
+        except ValueError as e:
+            raise HTTPException(409, str(e))
         svc.db.audit(u["username"], "credential.generate", b.name)
         return svc.db.one("SELECT id, name, key_type, public_key, fingerprint, origin FROM ssh_credentials WHERE id=?", (cid,))
 
@@ -282,10 +300,10 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
     class NewHost(BaseModel):
         name: str
         address: str
-        ssh_port: int = 22
+        ssh_port: int = Field(22, ge=1, le=65535)
         ssh_user: str
         credential_id: int
-        site: str = "default"
+        site: str = Field("default", max_length=64)
         lab_safe: bool = False
 
     @app.get("/api/hosts")
@@ -309,6 +327,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
     @app.post("/api/hosts")
     def add_host(b: NewHost, u: dict = Depends(changer)):
         import ipaddress
+        if b.lab_safe and u["role"] != "admin":   # lab-safe allows fault injection: the same admin-only rule as /lab-safe
+            raise HTTPException(403, "장애 주입 허용(lab-safe)은 관리자만 지정할 수 있습니다")
         if not valid_name(b.name):
             raise HTTPException(400, "호스트 이름은 영문/숫자/./- (최대 63자)")
         try:
@@ -348,20 +368,28 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             ph["proxies"].append(i)
         return ph
 
-    @app.delete("/api/hosts/{host_id}")
-    def delete_host(host_id: int, u: dict = Depends(admin)):
-        h = host_or_404(host_id)
-        if svc.db.one("SELECT 1 AS x FROM services WHERE host_id=?", (host_id,)):
-            raise HTTPException(409, "서비스가 등록된 호스트는 삭제할 수 없습니다 (먼저 클러스터 등록 해제)")
-        if svc.db.one("SELECT 1 AS x FROM jobs WHERE host_id=? AND status IN ('awaiting-approval','queued','running','verifying')", (host_id,)):
-            raise HTTPException(409, "진행 중인 작업이 있습니다")
-        with svc.db.transaction() as db:
-            db.execute("UPDATE jobs SET host_id=NULL WHERE host_id=?", (host_id,))
-            db.execute("DELETE FROM observations WHERE host_id=?", (host_id,))
-            db.execute("DELETE FROM metrics WHERE host_id=?", (host_id,))
-            db.execute("DELETE FROM hosts WHERE id=?", (host_id,))
-        svc.db.audit(u["username"], "host.unregister", h["name"], "메타데이터만 삭제, 원격 서버 변경 없음")
-        return {"ok": True}
+    # ---- unregister (metadata only; order: access layer -> cluster -> server; see dboc/unregister.py) ----
+    class Forget(BaseModel):
+        confirm: str = Field(max_length=128)
+
+    def unregister(fn, *args):
+        try:
+            return fn(svc.db, *args)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except Blocked as e:
+            raise HTTPException(409, {"message": str(e), "reasons": e.reasons})
+
+    @app.get("/api/hosts/{host_id}/forget-impact")
+    def host_forget_impact(host_id: int, u: dict = Depends(admin)):
+        return unregister(unreg.host_impact, host_id)
+
+    @app.post("/api/hosts/{host_id}/forget")
+    def forget_host(host_id: int, b: Forget, u: dict = Depends(admin)):
+        """Remove a server from DBOC's metadata only. Refused (409) while a cluster, an access-layer instance or a job uses it."""
+        r = unregister(unreg.forget_host, host_id, b.confirm, u["username"])
+        svc.collector.drop_history([host_id])
+        return r
 
     @app.post("/api/hosts/{host_id}/hostkey/scan")
     async def hostkey_scan(host_id: int, u: dict = Depends(changer)):
@@ -532,6 +560,11 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             raise HTTPException(409, "실패/중단/취소된 작업만 재시도할 수 있습니다 (배포는 성공 후 재적용 가능)")
         if j["type"] == "import-observe":
             raise HTTPException(409, "가져오기는 비밀번호를 다시 입력해 새로 실행하세요")
+        if j["type"] in ADMIN_JOB_TYPES and u["role"] != "admin":     # the same role the endpoint that creates this type needs
+            raise HTTPException(403, "이 작업 유형은 관리자만 다시 실행할 수 있습니다")
+        why = unreg.stale_reference(svc.db, j)
+        if why:
+            raise HTTPException(409, {"message": why, "reasons": []})
         return await create_job(j["type"], j["params"], u["username"])
 
     # ---- clusters / topology ---------------------------------------------------------
@@ -562,36 +595,18 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             out.append(c)
         return out
 
-    class Forget(BaseModel):
-        confirm: str
+    @app.get("/api/clusters/{cluster_id}/forget-impact")
+    def cluster_forget_impact(cluster_id: int, u: dict = Depends(admin)):
+        return unregister(unreg.cluster_impact, cluster_id)
 
     @app.post("/api/clusters/{cluster_id}/forget")
     def forget_cluster(cluster_id: int, b: Forget, u: dict = Depends(admin)):
-        """Remove a cluster from DBOC's metadata only. Remote servers are not touched."""
-        c = svc.db.one("SELECT * FROM clusters WHERE id=?", (cluster_id,))
-        if not c:
-            raise HTTPException(404, "클러스터 없음")
-        if b.confirm != c["name"]:
-            raise HTTPException(409, "확인을 위해 클러스터 이름을 정확히 입력하세요")
-        if svc.db.one("SELECT 1 AS x FROM jobs WHERE cluster_id=? AND status IN ('awaiting-approval','queued','running','verifying')", (cluster_id,)):
-            raise HTTPException(409, "진행 중인 작업이 있습니다")
-        if svc.db.one("SELECT 1 AS x FROM proxy_layers WHERE cluster_id=?", (cluster_id,)):
-            raise HTTPException(409, "이 클러스터 앞에 접속 계층(ProxySQL)이 있습니다 — 앱 접속 경로가 걸려 있어 등록 해제하지 않습니다")
-        svcs = svc.db.all("SELECT * FROM services WHERE cluster_id=?", (cluster_id,))
-        with svc.db.transaction() as db:
-            for x in svcs:
-                for ref in (x["monitor_secret_ref"], x["admin_secret_ref"]):
-                    if ref:
-                        db.execute("DELETE FROM secrets WHERE ref=?", (ref,))
-                db.execute("DELETE FROM observations WHERE host_id=?", (x["host_id"],))
-            db.execute("UPDATE jobs SET cluster_id=NULL WHERE cluster_id=?", (cluster_id,))
-            db.execute("DELETE FROM services WHERE cluster_id=?", (cluster_id,))
-            db.execute("DELETE FROM clusters WHERE id=?", (cluster_id,))
-        for x in svcs:
-            set_host_state(svc.db, x["host_id"], "registered", f"클러스터 '{c['name']}' 등록 해제 (원격 변경 없음)")
-        svc.db.audit(u["username"], "cluster.forget", c["name"],
-                     "메타데이터·저장된 DB 자격 증명 삭제. 원격 MariaDB·계정·데이터는 변경하지 않음")
-        return {"ok": True}
+        """Remove a cluster from DBOC's metadata only. Remote servers are not touched. Refused while an access layer fronts it."""
+        r = unregister(unreg.forget_cluster, cluster_id, b.confirm, u["username"])
+        svc.collector.drop_history(r["host_ids"], r.pop("service_ids"))
+        for hid in r.pop("host_ids"):
+            set_host_state(svc.db, hid, "registered", "클러스터 등록 해제 (원격 변경 없음)")
+        return r
 
     # ---- replication (phase 2) ------------------------------------------------------
     def cluster_or_404(cluster_id: int) -> dict:
@@ -781,6 +796,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         bk = svc.db.one("SELECT cluster_id FROM backups WHERE id=?", (backup_id,))
         if not bk:
             raise HTTPException(404, "백업 없음")
+        if bk["cluster_id"] is None:
+            raise HTTPException(409, {"message": "이 백업의 클러스터는 DBOC에서 등록 해제되어 복원할 대상이 없습니다 (백업 기록과 파일은 그대로 있습니다)", "reasons": []})
         return await create_job("restore", {"backup_id": backup_id, "databases": b.databases, "cluster_id": bk["cluster_id"]}, u["username"])
 
     class Rename(BaseModel):
@@ -928,6 +945,15 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
     @app.get("/api/proxies/{layer_id}")
     def proxy_detail(layer_id: int, u: dict = Depends(user)):
         return layer_public(layer_or_404(layer_id), detail=True)
+
+    @app.get("/api/proxies/{layer_id}/forget-impact")
+    def proxy_forget_impact(layer_id: int, u: dict = Depends(admin)):
+        return unregister(unreg.layer_impact, layer_id)
+
+    @app.post("/api/proxies/{layer_id}/forget")
+    def forget_proxy(layer_id: int, b: Forget, u: dict = Depends(admin)):
+        """Remove an access layer from DBOC's metadata only. The ProxySQL servers keep running and serving applications."""
+        return unregister(unreg.forget_layer, layer_id, b.confirm, u["username"])
 
     class ProxyPolicy(BaseModel):
         read_split: bool | None = None
@@ -1120,11 +1146,17 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
 
     # ---- static UI ---------------------------------------------------------------------
     mimetypes.add_type("image/webp", ".webp")  # not in every distro mime table; nosniff needs the right type
+    mimetypes.add_type("font/woff2", ".woff2")  # HADS fonts (Pretendard, JetBrains Mono)
     app.mount("/static", _StaticGzip(StaticFiles(directory=STATIC)), name="static")
 
     @app.get("/")
     def index():
         return Response(_versioned_index(), media_type="text/html; charset=utf-8")
+
+    # Public Security & Trust summary (read-only, no session): the static record that 제품 소개 shows after sign-in.
+    @app.get("/trust")
+    def trust_page():
+        return Response(_versioned_index("trust.html"), media_type="text/html; charset=utf-8")
 
     return app
 
@@ -1246,17 +1278,19 @@ async def _read_only_query(host, port, user, pw, stmt):
 _INDEX_CACHE: dict = {}
 
 
-def _versioned_index() -> str:
+def _versioned_index(page: str = "index.html") -> str:
     import hashlib
-    names = ("app.css", "app.js", "theme.js", "mark.svg")
-    key = tuple((STATIC / n).stat().st_mtime_ns for n in names + ("index.html",))
-    if _INDEX_CACHE.get("key") != key:
-        html = (STATIC / "index.html").read_text()
+    names = ("app.css", "app.js", "theme.js", "mark.svg", "hn/js/hn-theme.js", "hn/css/hn-fonts.css", "hn/css/hn-tokens.css",
+             "hn/css/brands/dboc.css", "hn/css/hn-components.css", "trust-public.js")
+    key = tuple((STATIC / n).stat().st_mtime_ns for n in names + (page,))
+    cached = _INDEX_CACHE.get(page)
+    if not cached or cached[0] != key:
+        html = (STATIC / page).read_text()
         for n in names:
             v = hashlib.sha256((STATIC / n).read_bytes()).hexdigest()[:12]
             html = html.replace(f'"/static/{n}"', f'"/static/{n}?v={v}"')
-        _INDEX_CACHE.update(key=key, html=html)
-    return _INDEX_CACHE["html"]
+        cached = _INDEX_CACHE[page] = (key, html)
+    return cached[1]
 
 
 class _StaticGzip:

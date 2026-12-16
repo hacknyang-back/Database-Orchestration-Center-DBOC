@@ -69,6 +69,16 @@ class Collector:
         self._wsrep: dict[int, dict] = {}       # service_id -> wsrep status of the last good cycle (only wsrep_on=ON)
         self.hb_errors: dict[int, str] = {}
 
+    def drop_history(self, host_ids=(), service_ids=()) -> None:
+        """Forget the previous samples of unregistered servers / database services. SQLite hands a freed id to the next
+        row, whose first interval must not be computed against the old object's counters or observations."""
+        for hid in host_ids:
+            for table in (self._prev_sql, self._prev_cpu, self._ssh_fail, self._sql_fail):
+                table.pop(hid, None)
+        for sid in service_ids:
+            for table in (self._hb, self._db_obs, self._wsrep, self.hb_errors):
+                table.pop(sid, None)
+
     # ---- storage -------------------------------------------------------
     def _observe(self, host_id: int, name: str, value, source: str, error: str | None = None, ts: float | None = None):
         self.db.execute("INSERT INTO observations(host_id, name, value_json, source, ts, error) VALUES (?,?,?,?,?,?) "
@@ -372,7 +382,9 @@ def _repl_pass(self):
         if not prim:
             continue
         p_obs = self._db_obs.get(prim["id"]) if (jloads(prim["observed_json"], {}) or {}).get("sql_ok") else None
-        p_sid = int(prim["server_id"])
+        # server_id can be unknown (an imported Primary reporting 0/none): heartbeat rows are keyed by it, so lag stays
+        # unmeasured instead of one cluster stopping the pass for every cluster.
+        p_sid = int(prim["server_id"]) if prim["server_id"] is not None else None
         reps, alerts = {}, []
         for s in svcs:
             if s["id"] == pid:
@@ -396,7 +408,7 @@ def _repl_pass(self):
                 item.update(gtid_slave_pos=ob.get("gtid_slave_pos"), read_only=ob.get("read_only"))
                 item["gtid_behind"] = adapter.gtid_behind(p_obs.get("gtid_binlog_pos"), ob.get("gtid_slave_pos")) if p_obs else None
                 item["errant"] = adapter.errant_gtids(ob.get("gtid_binlog_state"), int(s["server_id"]),
-                                                      p_obs.get("gtid_binlog_state")) if p_obs else None
+                                                      p_obs.get("gtid_binlog_state")) if p_obs and s["server_id"] is not None else None
             if item["sql_ok"] and ob:
                 item.update(replica_lag(p_sid, self._hb.get(pid), self._hb.get(s["id"])))
             else:

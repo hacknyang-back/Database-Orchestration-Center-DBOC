@@ -1,0 +1,10 @@
+HackNyang LAC (Linux Administration Center)
+Copyright 2026 HackNyang
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Bundled third-party components keep their own licenses:
+- xterm.js and xterm-addon-fit (MIT)      lac/static/vendor/LICENSE.xterm
+- CodeMirror 6 and Lezer (MIT)            lac/static/vendor/codemirror/LICENSE
+- JetBrains Mono font (SIL OFL 1.1)       lac/static/vendor/fonts/LICENSE.JetBrainsMono.txt
+- Pretendard font (SIL OFL 1.1)           lac/static/vendor/fonts/LICENSE.Pretendard.txt

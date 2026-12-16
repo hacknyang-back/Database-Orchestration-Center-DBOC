@@ -1,0 +1,36 @@
+{
+ "tool": "Semgrep 1.189.0",
+ "rulesets": [
+  "p/python",
+  "p/javascript",
+  "p/secrets",
+  "p/security-audit"
+ ],
+ "errors": 1,
+ "findings": [
+  {
+   "rule": "insufficient-ec-key-size",
+   "file": "dboc/main.py",
+   "line": 27,
+   "triage": "오탐: SECP256R1(P-256)은 자체 서명 TLS 키로 충분한 곡선"
+  },
+  {
+   "rule": "insecure-hash-algorithm-sha1",
+   "file": "dboc/mariadb/adapter.py",
+   "line": 194,
+   "triage": "프로토콜 요구(Bandit B324와 같은 줄): mysql_native_password"
+  },
+  {
+   "rule": "insecure-hash-algorithm-sha1",
+   "file": "dboc/mariadb/adapter.py",
+   "line": 194,
+   "triage": "프로토콜 요구(Bandit B324와 같은 줄): mysql_native_password"
+  },
+  {
+   "rule": "python-logger-credential-disclosure",
+   "file": "dboc/proxysql/observe.py",
+   "line": 103,
+   "triage": "오탐: 로그에 남는 것은 비밀 참조 이름이며 비밀 값이 아님"
+  }
+ ]
+}

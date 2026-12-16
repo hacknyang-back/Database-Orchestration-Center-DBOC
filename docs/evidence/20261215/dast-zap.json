@@ -1,0 +1,791 @@
+{
+ "tool": "OWASP ZAP 2.17.1 (자동화 프레임워크) + Temurin JRE 17.0.21.1",
+ "target_commit": "5cdbf53 (after) / 0ae3c7b+미커밋 수정 전 (before)",
+ "environment": "사용자 네임스페이스의 별도 네트워크(외부 경로 없음), 빈 데이터 폴더·임시 마스터 키·합성 데이터(문서용 주소 192.0.2.0/24의 서버 3대, 계정 3개). 수집기·스케줄러는 운영과 같이 켬",
+ "method": "관리자 세션 쿠키와 X-DBOC 헤더를 모든 요청에 넣고 OpenAPI(71개 작업) 가져오기 → 스파이더 → 수동 스캔 → 능동 스캔(최대 30분). 로그아웃·비밀번호 변경은 제외",
+ "before": {
+  "alerts": [
+   {
+    "plugin": "40018",
+    "alert": "SQL Injection",
+    "risk": "High (Medium)",
+    "count": 1,
+    "instances": [
+     {
+      "method": "POST",
+      "uri": "/api/login",
+      "param": "username",
+      "evidence": ""
+     }
+    ]
+   },
+   {
+    "plugin": "10055",
+    "alert": "CSP: Failure to Define Directive with No Fallback",
+    "risk": "Medium (High)",
+    "count": 3,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "",
+      "param": "content-security-policy",
+      "evidence": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
+     },
+     {
+      "method": "GET",
+      "uri": "/",
+      "param": "content-security-policy",
+      "evidence": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
+     },
+     {
+      "method": "GET",
+      "uri": "/trust",
+      "param": "content-security-policy",
+      "evidence": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
+     }
+    ]
+   },
+   {
+    "plugin": "2",
+    "alert": "Private IP Disclosure",
+    "risk": "Low (Medium)",
+    "count": 1,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/api/overview",
+      "param": "",
+      "evidence": "<namespace-address>"
+     }
+    ]
+   },
+   {
+    "plugin": "10035",
+    "alert": "Strict-Transport-Security Header Not Set",
+    "risk": "Low (High)",
+    "count": 5,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/api/me",
+      "param": "",
+      "evidence": ""
+     },
+     {
+      "method": "GET",
+      "uri": "/api/setup",
+      "param": "",
+      "evidence": ""
+     },
+     {
+      "method": "GET",
+      "uri": "/api/users",
+      "param": "",
+      "evidence": ""
+     },
+     {
+      "method": "POST",
+      "uri": "/api/login",
+      "param": "",
+      "evidence": ""
+     },
+     {
+      "method": "POST",
+      "uri": "/api/setup",
+      "param": "",
+      "evidence": ""
+     }
+    ]
+   },
+   {
+    "plugin": "10096",
+    "alert": "Timestamp Disclosure - Unix",
+    "risk": "Low (Low)",
+    "count": 5,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/api/credentials",
+      "param": "",
+      "evidence": "1797315548"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/hosts",
+      "param": "",
+      "evidence": "1797315548"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/hosts",
+      "param": "",
+      "evidence": "1797315628"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/users",
+      "param": "",
+      "evidence": "1797315547"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/users",
+      "param": "",
+      "evidence": "1797315548"
+     }
+    ]
+   },
+   {
+    "plugin": "10111",
+    "alert": "Authentication Request Identified",
+    "risk": "Informational (Low)",
+    "count": 3,
+    "instances": [
+     {
+      "method": "POST",
+      "uri": "/api/import",
+      "param": "db_user",
+      "evidence": "db_password"
+     },
+     {
+      "method": "POST",
+      "uri": "/api/setup",
+      "param": "username",
+      "evidence": "password"
+     },
+     {
+      "method": "POST",
+      "uri": "/api/users",
+      "param": "username",
+      "evidence": "password"
+     }
+    ]
+   },
+   {
+    "plugin": "10027",
+    "alert": "Information Disclosure - Suspicious Comments",
+    "risk": "Informational (Medium)",
+    "count": 5,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/static/app.js?v=c9353c5916ac",
+      "param": "",
+      "evidence": " would accept them (admin account bypasses re"
+     },
+     {
+      "method": "GET",
+      "uri": "/static/app.js?v=c9353c5916ac",
+      "param": "",
+      "evidence": "hing rendered comes from the API (real obser"
+     },
+     {
+      "method": "GET",
+      "uri": "/static/app.js?v=c9353c5916ac",
+      "param": "",
+      "evidence": "must not follow the user into the app"
+     },
+     {
+      "method": "GET",
+      "uri": "/static/app.js?v=c9353c5916ac",
+      "param": "",
+      "evidence": "s as text, the form DB tools use */"
+     },
+     {
+      "method": "GET",
+      "uri": "/static/hn/js/hn-theme.js?v=2af88c69d058",
+      "param": "",
+      "evidence": "/* HackNyang Admin Design System — the"
+     }
+    ]
+   },
+   {
+    "plugin": "10015",
+    "alert": "Re-examine Cache-control Directives",
+    "risk": "Informational (Low)",
+    "count": 5,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/api/credentials",
+      "param": "cache-control",
+      "evidence": "no-store"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/hosts",
+      "param": "cache-control",
+      "evidence": "no-store"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/me",
+      "param": "cache-control",
+      "evidence": "no-store"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/setup",
+      "param": "cache-control",
+      "evidence": "no-store"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/users",
+      "param": "cache-control",
+      "evidence": "no-store"
+     }
+    ]
+   },
+   {
+    "plugin": "10104",
+    "alert": "User Agent Fuzzer",
+    "risk": "Informational (Medium)",
+    "count": 3,
+    "instances": [
+     {
+      "method": "POST",
+      "uri": "/api/credentials/generate",
+      "param": "Header User-Agent",
+      "evidence": ""
+     },
+     {
+      "method": "POST",
+      "uri": "/api/credentials/generate",
+      "param": "Header User-Agent",
+      "evidence": ""
+     },
+     {
+      "method": "POST",
+      "uri": "/api/credentials/generate",
+      "param": "Header User-Agent",
+      "evidence": ""
+     }
+    ]
+   }
+  ],
+  "http_status": {
+   "200": 3047,
+   "304": 4,
+   "307": 144,
+   "400": 1980,
+   "401": 41,
+   "404": 7348,
+   "405": 952,
+   "409": 23,
+   "422": 13836,
+   "429": 329,
+   "500": 20
+  },
+  "server_500": 20,
+  "server_tracebacks": 119,
+  "login_401": 40,
+  "login_429": 329
+ },
+ "after": {
+  "alerts": [
+   {
+    "plugin": "40018",
+    "alert": "SQL Injection",
+    "risk": "High (Medium)",
+    "count": 1,
+    "instances": [
+     {
+      "method": "POST",
+      "uri": "/api/login",
+      "param": "password",
+      "evidence": ""
+     }
+    ]
+   },
+   {
+    "plugin": "2",
+    "alert": "Private IP Disclosure",
+    "risk": "Low (Medium)",
+    "count": 1,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/api/overview",
+      "param": "",
+      "evidence": "<namespace-address>"
+     }
+    ]
+   },
+   {
+    "plugin": "10035",
+    "alert": "Strict-Transport-Security Header Not Set",
+    "risk": "Low (High)",
+    "count": 5,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/api/me",
+      "param": "",
+      "evidence": ""
+     },
+     {
+      "method": "GET",
+      "uri": "/api/setup",
+      "param": "",
+      "evidence": ""
+     },
+     {
+      "method": "GET",
+      "uri": "/api/users",
+      "param": "",
+      "evidence": ""
+     },
+     {
+      "method": "POST",
+      "uri": "/api/login",
+      "param": "",
+      "evidence": ""
+     },
+     {
+      "method": "POST",
+      "uri": "/api/setup",
+      "param": "",
+      "evidence": ""
+     }
+    ]
+   },
+   {
+    "plugin": "10096",
+    "alert": "Timestamp Disclosure - Unix",
+    "risk": "Low (Low)",
+    "count": 5,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/api/credentials",
+      "param": "",
+      "evidence": "1797316697"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/hosts",
+      "param": "",
+      "evidence": "1797316697"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/hosts",
+      "param": "",
+      "evidence": "1797316787"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/users",
+      "param": "",
+      "evidence": "1797316696"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/users",
+      "param": "",
+      "evidence": "1797316697"
+     }
+    ]
+   },
+   {
+    "plugin": "10111",
+    "alert": "Authentication Request Identified",
+    "risk": "Informational (Low)",
+    "count": 3,
+    "instances": [
+     {
+      "method": "POST",
+      "uri": "/api/import",
+      "param": "db_user",
+      "evidence": "db_password"
+     },
+     {
+      "method": "POST",
+      "uri": "/api/users",
+      "param": "username",
+      "evidence": "password"
+     },
+     {
+      "method": "POST",
+      "uri": "/api/login",
+      "param": "username",
+      "evidence": "password"
+     }
+    ]
+   },
+   {
+    "plugin": "10027",
+    "alert": "Information Disclosure - Suspicious Comments",
+    "risk": "Informational (Medium)",
+    "count": 5,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/static/app.js?v=c9353c5916ac",
+      "param": "",
+      "evidence": " would accept them (admin account bypasses re"
+     },
+     {
+      "method": "GET",
+      "uri": "/static/app.js?v=c9353c5916ac",
+      "param": "",
+      "evidence": "hing rendered comes from the API (real obser"
+     },
+     {
+      "method": "GET",
+      "uri": "/static/app.js?v=c9353c5916ac",
+      "param": "",
+      "evidence": "must not follow the user into the app"
+     },
+     {
+      "method": "GET",
+      "uri": "/static/app.js?v=c9353c5916ac",
+      "param": "",
+      "evidence": "s as text, the form DB tools use */"
+     },
+     {
+      "method": "GET",
+      "uri": "/static/hn/js/hn-theme.js?v=2af88c69d058",
+      "param": "",
+      "evidence": "/* HackNyang Admin Design System — the"
+     }
+    ]
+   },
+   {
+    "plugin": "10015",
+    "alert": "Re-examine Cache-control Directives",
+    "risk": "Informational (Low)",
+    "count": 5,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/api/credentials",
+      "param": "cache-control",
+      "evidence": "no-store"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/hosts",
+      "param": "cache-control",
+      "evidence": "no-store"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/me",
+      "param": "cache-control",
+      "evidence": "no-store"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/setup",
+      "param": "cache-control",
+      "evidence": "no-store"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/users",
+      "param": "cache-control",
+      "evidence": "no-store"
+     }
+    ]
+   },
+   {
+    "plugin": "10104",
+    "alert": "User Agent Fuzzer",
+    "risk": "Informational (Medium)",
+    "count": 3,
+    "instances": [
+     {
+      "method": "POST",
+      "uri": "/api/credentials/generate",
+      "param": "Header User-Agent",
+      "evidence": ""
+     },
+     {
+      "method": "POST",
+      "uri": "/api/credentials/generate",
+      "param": "Header User-Agent",
+      "evidence": ""
+     },
+     {
+      "method": "POST",
+      "uri": "/api/credentials/generate",
+      "param": "Header User-Agent",
+      "evidence": ""
+     }
+    ]
+   }
+  ],
+  "http_status": {
+   "200": 3048,
+   "304": 4,
+   "307": 144,
+   "400": 1982,
+   "401": 39,
+   "404": 7347,
+   "405": 952,
+   "409": 43,
+   "422": 13836,
+   "429": 334,
+   "502": 1
+  },
+  "server_500": 0,
+  "server_tracebacks": 0,
+  "login_401": 38,
+  "login_429": 334
+ },
+ "after_unregister": {
+  "alerts": [
+   {
+    "plugin": "40018",
+    "alert": "SQL Injection",
+    "risk": "High (Medium)",
+    "count": 2,
+    "instances": [
+     {
+      "method": "POST",
+      "uri": "/api/login",
+      "param": "password",
+      "evidence": ""
+     },
+     {
+      "method": "POST",
+      "uri": "/api/login",
+      "param": "username",
+      "evidence": ""
+     }
+    ]
+   },
+   {
+    "plugin": "2",
+    "alert": "Private IP Disclosure",
+    "risk": "Low (Medium)",
+    "count": 1,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/api/overview",
+      "param": "",
+      "evidence": "<namespace-address>"
+     }
+    ]
+   },
+   {
+    "plugin": "10035",
+    "alert": "Strict-Transport-Security Header Not Set",
+    "risk": "Low (High)",
+    "count": 5,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/api/me",
+      "param": "",
+      "evidence": ""
+     },
+     {
+      "method": "GET",
+      "uri": "/api/setup",
+      "param": "",
+      "evidence": ""
+     },
+     {
+      "method": "GET",
+      "uri": "/api/users",
+      "param": "",
+      "evidence": ""
+     },
+     {
+      "method": "POST",
+      "uri": "/api/login",
+      "param": "",
+      "evidence": ""
+     },
+     {
+      "method": "POST",
+      "uri": "/api/setup",
+      "param": "",
+      "evidence": ""
+     }
+    ]
+   },
+   {
+    "plugin": "10096",
+    "alert": "Timestamp Disclosure - Unix",
+    "risk": "Low (Low)",
+    "count": 5,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/api/credentials",
+      "param": "",
+      "evidence": "1797382917"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/hosts",
+      "param": "",
+      "evidence": "1797382917"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/hosts",
+      "param": "",
+      "evidence": "1797383027"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/users",
+      "param": "",
+      "evidence": "1797382916"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/users",
+      "param": "",
+      "evidence": "1797382917"
+     }
+    ]
+   },
+   {
+    "plugin": "10111",
+    "alert": "Authentication Request Identified",
+    "risk": "Informational (Low)",
+    "count": 4,
+    "instances": [
+     {
+      "method": "POST",
+      "uri": "/api/import",
+      "param": "db_user",
+      "evidence": "db_password"
+     },
+     {
+      "method": "POST",
+      "uri": "/api/setup",
+      "param": "username",
+      "evidence": "password"
+     },
+     {
+      "method": "POST",
+      "uri": "/api/users",
+      "param": "username",
+      "evidence": "password"
+     },
+     {
+      "method": "POST",
+      "uri": "/api/login",
+      "param": "username",
+      "evidence": "password"
+     }
+    ]
+   },
+   {
+    "plugin": "10027",
+    "alert": "Information Disclosure - Suspicious Comments",
+    "risk": "Informational (Medium)",
+    "count": 5,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/static/app.js?v=3e15f9c56468",
+      "param": "",
+      "evidence": " would accept them (admin account bypasses re"
+     },
+     {
+      "method": "GET",
+      "uri": "/static/app.js?v=3e15f9c56468",
+      "param": "",
+      "evidence": "hing rendered comes from the API (real obser"
+     },
+     {
+      "method": "GET",
+      "uri": "/static/app.js?v=3e15f9c56468",
+      "param": "",
+      "evidence": "must not follow the user into the app"
+     },
+     {
+      "method": "GET",
+      "uri": "/static/app.js?v=3e15f9c56468",
+      "param": "",
+      "evidence": "s as text, the form DB tools use */"
+     },
+     {
+      "method": "GET",
+      "uri": "/static/hn/js/hn-theme.js?v=2af88c69d058",
+      "param": "",
+      "evidence": "/* HackNyang Admin Design System — the"
+     }
+    ]
+   },
+   {
+    "plugin": "10015",
+    "alert": "Re-examine Cache-control Directives",
+    "risk": "Informational (Low)",
+    "count": 5,
+    "instances": [
+     {
+      "method": "GET",
+      "uri": "/api/credentials",
+      "param": "cache-control",
+      "evidence": "no-store"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/hosts",
+      "param": "cache-control",
+      "evidence": "no-store"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/me",
+      "param": "cache-control",
+      "evidence": "no-store"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/setup",
+      "param": "cache-control",
+      "evidence": "no-store"
+     },
+     {
+      "method": "GET",
+      "uri": "/api/users",
+      "param": "cache-control",
+      "evidence": "no-store"
+     }
+    ]
+   }
+  ],
+  "http_status": {
+   "200": 2161,
+   "304": 4,
+   "307": 18,
+   "400": 1786,
+   "401": 61,
+   "404": 6490,
+   "405": 352,
+   "409": 13,
+   "422": 13100,
+   "429": 257,
+   "502": 1
+  },
+  "server_500": 0,
+  "server_tracebacks": 0,
+  "login_401": 60,
+  "login_429": 257
+ },
+ "triage": {
+  "40018 SQL Injection (/api/login)": "오탐: 사용자 조회는 매개변수 쿼리. 스캔 중 로그인 시도 제한이 401→429로 바꾼 응답 차이를 참·거짓 조건 차이로 판단함. 테스트로 7개 페이로드가 같은 401을 받음을 확인",
+  "10055 CSP 지시어 누락": "수정(056b22c): base-uri 'none', form-action 'self' 추가 → after에서 사라짐",
+  "10035 HSTS 없음": "위험 수용: 자체 서명 인증서와 SSH 포워딩(localhost) 접속이 기본. localhost에 HSTS를 주면 같은 브라우저의 다른 localhost 포트까지 HTTPS가 강제됨",
+  "2 Private IP Disclosure": "의도: 로그인한 관리자에게 Controller 주소(DB 노드가 보는 주소)를 보여 주는 화면 값",
+  "10096 Timestamp Disclosure": "오탐: 관측 시각(Unix 시간) 필드",
+  "10027/10015/10111/10104": "정보성",
+  "40018 SQL Injection (/api/login) — 최종 실행 2건": "오탐: 같은 원인(SF-16). 두 인스턴스 모두 POST /api/login의 username·password. 등록 해제 경로에서는 경보 0"
+ },
+ "after_unregister_commit": "60ba270 (등록 해제 포함 최종 코드). 500 0건, Traceback 0건. 새 경로 /api/{hosts,clusters,proxies}/{id}/forget(-impact)에 퍼징 입력 약 1,500건: 응답은 404·405·422뿐, 성공(200)·409 없음, 합성 서버·클러스터·접속 계층 수 그대로, 등록 해제 감사 기록 0. 성공 경로는 DAST가 아니라 단위 테스트와 격리 UI 검증으로 확인",
+ "found_by_this_run": [
+  "같은 이름의 SSH 키 생성 시 500과 고아 암호화 개인키(SF-12) — before 500 20건, after 0건",
+  "server_id를 모르는 Primary가 복제 수집 전체를 멈춤(SF-14) — before Traceback 119건, after 0건"
+ ]
+}

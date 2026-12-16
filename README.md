@@ -2,88 +2,311 @@
 
 <div align="center">
   <p><strong>Database Operations Controller</strong><br>DB 중앙통제 · 오케스트레이션</p>
-  <img src="dboc/static/brand/hacknyang-dboc-maestro.webp" width="920" alt="HackNyang DBOC Maestro 공식 제품 이미지">
-  <p>여러 Linux 서버의 MariaDB를 웹에서 구축하고, 복제부터 장애 대응까지 한곳에서 운영하세요.</p>
+  <img src="dboc/static/brand/hacknyang-dboc-maestro.webp" width="920" alt="HackNyang DBOC Maestro 공식 제품 이미지. DB 아키텍처 학습·설계, 중앙통제·오케스트레이션, 장애 대응·복구·운영 검증.">
+  <p>여러 Linux 서버의 MariaDB를 웹 Controller 하나에서 구축하고, 복제부터 장애 대응까지 계획·승인·기록이 남는 작업으로 운영합니다.</p>
   <p>
-    <a href="docs/INSTALL.md"><img alt="Ubuntu 22.04 LTS" src="https://img.shields.io/badge/Ubuntu-22.04_LTS-E95420?style=flat-square"></a>
-    <a href="docs/QUICKSTART.md"><img alt="MariaDB 11.8 LTS" src="https://img.shields.io/badge/MariaDB-11.8_LTS-003545?style=flat-square"></a>
+    <a href="docs/INSTALL.md"><img alt="Controller Ubuntu 22.04 LTS" src="https://img.shields.io/badge/Controller-Ubuntu_22.04_LTS-E95420?style=flat-square"></a>
+    <a href="#지원-범위"><img alt="MariaDB 11.8 LTS" src="https://img.shields.io/badge/MariaDB-11.8_LTS-003545?style=flat-square"></a>
+    <a href="#지원-범위"><img alt="ProxySQL 3.0" src="https://img.shields.io/badge/ProxySQL-3.0-3766AD?style=flat-square"></a>
     <a href="docs/QUICKSTART.md"><img alt="Agentless SSH" src="https://img.shields.io/badge/Agentless-SSH-5B52CB?style=flat-square"></a>
+    <a href="docs/SECURITY_AND_TRUST.md"><img alt="Security Assurance 10 areas run" src="https://img.shields.io/badge/Security_Assurance-10%2F10_run-2E7D32?style=flat-square"></a>
   </p>
-  <p><a href="docs/INSTALL.md"><strong>설치하기</strong></a> · <a href="docs/QUICKSTART.md"><strong>3노드 Quick Start</strong></a> · <a href="docs/GALLERY.md"><strong>화면 갤러리</strong></a> · <a href="https://github.com/hacknyang-back/Database-Orchestration-Center/releases/latest">릴리스</a></p>
+  <p><a href="#빠른-시작"><strong>빠른 시작</strong></a> · <a href="docs/INSTALL.md"><strong>설치</strong></a> · <a href="docs/QUICKSTART.md"><strong>3노드 구축</strong></a> · <a href="docs/GALLERY.md"><strong>화면 갤러리</strong></a> · <a href="docs/SECURITY_AND_TRUST.md"><strong>보안 검증</strong></a> · <a href="docs/VERIFICATION.md"><strong>검증 이력</strong></a></p>
 </div>
 
-## 중앙 운영 콘솔
+Maestro는 별도로 준비한 Ubuntu 서버를 SSH로 등록하고, **Preflight → 변경 계획 → 승인 → 실행 → 검증** 순서로 MariaDB Standalone, GTID Replication, Galera Cluster, ProxySQL 접속 계층을 구성합니다. 노드에는 에이전트를 설치하지 않습니다. Architecture Explorer에서는 실제 DB를 건드리기 전에 11개 아키텍처의 구성과 장애 대응을 브라우저 시뮬레이션으로 비교할 수 있습니다.
 
-노드 상태, Primary와 Replica의 역할, SQL·OS 지표, 최근 이벤트를 한 화면에서 확인합니다. 실제 변경은 Preflight와 실행 계획을 검토하고 승인한 뒤 진행하며, 결과를 작업 이력에서 확인할 수 있습니다.
+현재 버전은 **1.1.0-maestro**입니다. 1~5차 개발에서 실습 VM 3대로 실노드 검증을 했고, 1.1에서는 공통 10개 분야 보안 검사를 격리 환경에서 실행했습니다. 기능은 5차 이후 동결 상태이며 오류·안전성 수정만 합니다.
 
-[![Maestro 운영 개요. Primary 1대와 Replica 2대의 상태, 지표, 최근 운영 이벤트.](docs/screenshots/dashboard.webp)](docs/GALLERY.md#중앙-운영)
+## 무엇이 다른가
+
+- **변경은 모두 작업(Job)으로.** 원격 변경은 계획을 먼저 보여 주고, 위험한 작업은 대상 서버 이름을 입력해야 승인됩니다. 단계별 로그와 감사 기록이 남고, 실패하면 어느 단계에서 왜 멈췄는지 보입니다.
+- **잃기 쉬운 것을 먼저 지킵니다.** SSH 호스트 키를 고정하고 불일치하면 차단합니다. DBOC가 만든 MariaDB 계정 비밀번호는 binlog·작업 로그에 평문으로 남지 않습니다. 배포 표식이 없는 MariaDB(다른 배포)는 건드리지 않고, 기존 DB는 관찰 전용으로 가져옵니다.
+- **모르는 값은 '미측정'.** 수집에 실패한 지표를 0이나 추정값으로 채우지 않습니다. 복제 지연은 하트비트·SBM·GTID 뒤처짐을 합치지 않고 따로 보여 줍니다.
+- **자동 Failover 없음(L1).** 장애 시 감지·격리·승격 계획을 운영자가 확인하고 승인합니다. 격리된 옛 Primary는 일반 시작이 아니라 재합류 작업으로만 돌아옵니다.
+- **학습과 운영을 한 도구에서.** Explorer·Academy로 구성을 비교·설계하고, 같은 화면에서 실제 클러스터 화면으로 넘어갑니다. 시뮬레이션은 쓰기 API를 호출하지 않습니다.
+- **검증 기록을 공개합니다.** 무엇을 실제로 검사했고 무엇을 고쳤는지 [Security & Trust 기록](docs/SECURITY_AND_TRUST.md) 하나를 웹 화면, 로그인 전 공개 페이지(`/trust`), 문서가 함께 씁니다. 실행하지 않은 검사는 PASS로 적지 않습니다.
+
+## 핵심 기능
+
+| 영역 | 기능 | 검증 |
+| --- | --- | --- |
+| 서버 등록 | 전용 SSH 키 생성·가져오기, 호스트 키 지문 고정, SSH 테스트, Preflight(OS·패키지·포트·시간·식별자) | 실노드 |
+| Standalone | MariaDB 11.8 공식 저장소(서명 키 고정) 설치·설정, 시작·중지·재시작, 기존 DB 관찰 전용 Import | 실노드 |
+| Replication | Replica 추가(GTID, TLS 복제), 일관성 점검(CHECKSUM), Switchover, 운영자 승인 Failover, 격리·재합류 | 실노드 |
+| Galera | 3노드 Replication → Galera 전환, 멤버십·쿼럼 관측, 쿼럼 복구(가장 앞선 노드 하나만), IST/SST 재동기화, Replication으로 되돌리기 | 실노드 |
+| ProxySQL | 접속 계층 1~2대(ProxySQL Cluster 동기화), 읽기·쓰기 분리, 지연 Replica 제외, 역할 변경 추종, 드레인, 앱 사용자 추가·제거, 라우팅 점검 | 실노드 |
+| 모니터링 | SQL 10초·OS 30초 수집, 복제 지연 신호 분리, 이벤트 타임라인, 경보(화면) | 실노드 |
+| 백업 | 논리 백업, 격리 인스턴스 복원 검증, 범위 지정 복원, 예약 정책(보관 개수·자동 검증) | 실노드 |
+| 계정 복구 | 로컬 터미널의 `python -m dboc.recovery reset-password`로 잊은 관리자 비밀번호를 재설정(기존 계정·데이터 유지, 변경 전 백업, 해시·세션·감사 1건만 변경) | L0·격리 사본 |
+| 등록 해제 | 접속 계층 → 클러스터 → 서버 순서로 Controller의 등록 정보만 제거(원격 서버·MariaDB·ProxySQL은 변경하지 않음), 영향 범위 확인과 이름 입력, 작업·감사·백업 기록 보존, 다시 등록해도 관리 모드는 복원되지 않음 | 격리 인스턴스(브라우저)·L0 |
+| 도구 | SQL 콘솔(읽기 모드 기본, Replica 직접 쓰기 차단), 작업 이력·재시도, 감사 로그, 사용자 역할 4종 | 실노드·L0 |
+| 학습 | Architecture Explorer 11개 구성, 비교·설계·Academy, 근거표(원리·운영 정책·환경 의존 구분) | 브라우저 |
+| 보안 기록 | 제품 소개 › Security & Trust, 로그인 전 `/trust` | 브라우저 |
+
+## 화면
+
+**1.1 화면 (합성 데이터).** 실제 노드 없이 문서용 주소(192.0.2.0/24)의 합성 서버 3대로 띄운 Controller입니다. 노드에 연결하지 않았으므로 지표는 모두 '미측정'으로 보입니다.
 
 <table>
 <tr>
-<td width="50%" valign="top"><strong>서버 인벤토리</strong><br>노드 상태와 SSH 연결<br><a href="docs/GALLERY.md#중앙-운영"><img src="docs/screenshots/inventory.webp" alt="실습 DB 노드 세 대와 SSH 상태"></a></td>
-<td width="50%" valign="top"><strong>복제·서버 모니터링</strong><br>적용 지연, GTID, CPU·메모리, QPS<br><a href="docs/GALLERY.md#모니터링과-데이터-보호"><img src="docs/screenshots/monitoring.webp" alt="Replica 복제 지연과 SQL·OS 지표"></a></td>
+<td width="50%" valign="top"><strong>로그인</strong><br><img src="docs/screenshots/v1.1/login-light.webp" alt="라이트 테마 로그인 화면. 왼쪽 제품 소개, 오른쪽 로그인 폼"></td>
+<td width="50%" valign="top"><strong>개요</strong><br><img src="docs/screenshots/v1.1/overview-light.webp" alt="합성 서버 3대와 접속 계층 1개가 등록된 개요. 관측값은 미측정"></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><strong>보안 검증 공개 요약 (/trust)</strong><br><img src="docs/screenshots/v1.1/trust-public-light.webp" alt="로그인 없이 보는 보안 검증 현황. 10개 분야 중 9개 PASS, DAST ACCEPTED RISK"></td>
+<td width="50%" valign="top"><strong>Architecture Explorer (교육용 시뮬레이션)</strong><br><img src="docs/screenshots/v1.1/explorer-galera-dark.webp" alt="다크 테마의 Galera 3노드 구성 시뮬레이션"></td>
 </tr>
 </table>
 
-## 클러스터와 접속 계층
-
-Ubuntu 노드에 **Standalone**을 구축한 뒤 **Replica 추가**로 GTID 복제를 구성합니다. 3노드 복제 구성은 **Galera Cluster**로 전환할 수 있습니다. 운영 중에는 복제 일관성, 역할 변경, 재합류와 Galera 멤버십을 점검합니다.
+**1.0.1 실노드 화면.** 실습 VM 3대(MariaDB 11.8.10, ProxySQL 3.0.13)를 운영하던 2026-12-09의 캡처로, 1.0.1과 함께 공개한 이미지입니다. 실습망의 사설 주소(인터넷에서 접근할 수 없음)와 시험 DB 이름이 그대로 보이고, 화면 디자인은 1.0.1 기준입니다.
 
 <table>
 <tr>
-<td width="50%" valign="top"><strong>Primary / Replica</strong><br>복제 경로, IO·SQL 스레드, 지연과 GTID<br><a href="docs/GALLERY.md#replication과-galera"><img src="docs/screenshots/replication.webp" alt="Primary에서 두 Replica로 이어지는 실제 복제 흐름"></a></td>
-<td width="50%" valign="top"><strong>Galera Cluster</strong><br>Primary Component, 멤버 상태, 쿼럼<br><a href="docs/GALLERY.md#replication과-galera"><img src="docs/screenshots/galera.webp" alt="Primary Component에 합류한 Synced 노드 세 대"></a></td>
+<td width="50%" valign="top"><strong>Primary / Replica</strong><br><img src="docs/screenshots/replication.webp" alt="Primary에서 두 Replica로 이어지는 복제 경로와 Replica별 지연·GTID·TLS 상태"></td>
+<td width="50%" valign="top"><strong>Galera Cluster</strong><br><img src="docs/screenshots/galera.webp" alt="Primary Component에 합류한 Synced 노드 세 대"></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><strong>ProxySQL 접속 계층</strong><br><img src="docs/screenshots/proxysql.webp" alt="두 ProxySQL 인스턴스의 애플리케이션 접속 경로와 Writer·Reader 백엔드"></td>
+<td width="50%" valign="top"><strong>복제·서버 모니터링</strong><br><img src="docs/screenshots/monitoring.webp" alt="Replica 복제 지연과 SQL·OS 지표"></td>
 </tr>
 </table>
 
-### ProxySQL 라우팅
+[전체 화면 갤러리와 촬영 범위](docs/GALLERY.md)
 
-ProxySQL 접속 계층에서 애플리케이션의 읽기·쓰기 경로와 Replica 상태를 확인합니다. 두 Proxy 인스턴스의 설정 동기화와 앱의 재연결은 각각 구성합니다.
-
-[![두 ProxySQL 인스턴스의 애플리케이션 접속 경로와 Writer·Reader 백엔드.](docs/screenshots/proxysql.webp)](docs/GALLERY.md#proxysql과-운영-이력)
-
-**[실노드 장애·쿼럼 화면](docs/GALLERY.md#replication과-galera)** · **[백업·복원 화면](docs/GALLERY.md#모니터링과-데이터-보호)** · **[배포 지원과 제약](docs/RELEASE.md)**
-
-## Architecture Explorer
-
-11개 아키텍처의 구성, 읽기·쓰기 경로, 운영 정책을 비교합니다. 브라우저 실험에서 장애를 재생하거나 노드를 직접 끄고 켜며 쿼럼과 요청 결과를 살펴볼 수 있습니다. 시뮬레이션은 등록된 서버에 변경을 적용하지 않습니다.
-
-[![Galera 브라우저 실험의 구성원 장애와 쿼럼 상실.](docs/screenshots/failure-simulation.webp)](docs/GALLERY.md#장애와-복귀-실험)
-
-**[아키텍처 목록과 비교](docs/GALLERY.md#architecture-explorer)** · **[장애와 복귀 실험](docs/GALLERY.md#장애와-복귀-실험)**
-
-## 시작하기
-
-| 문서 | 다루는 내용 |
-| --- | --- |
-| [Controller 설치 및 운영](docs/INSTALL.md) | Ubuntu 22.04, HTTPS, 최초 관리자, 서비스 운영 |
-| [3노드 Quick Start](docs/QUICKSTART.md) | SSH 등록, Preflight, Replication·Galera 구축, ProxySQL 연결 |
-| [릴리스 검증](docs/RELEASE.md) | 실노드 검증과 학습 범위, 지원 버전, 설치 검증 결과와 제약 |
-
-<details>
-<summary>Controller와 DB 노드의 통신 구성</summary>
+## 시스템 아키텍처
 
 ```mermaid
 flowchart LR
-  Admin["운영자 브라우저"] -->|"HTTPS · SSH 터널"| UI
-  subgraph Controller["Maestro Controller · Ubuntu"]
-    UI["웹 UI · API"] --> Jobs["작업 엔진 · 상태 수집"]
-    UI --> Explorer["Architecture Explorer"]
-    Jobs --> Meta["SQLite 메타데이터 · 별도 마스터 키"]
+  Admin["관리자 브라우저"]
+  App["애플리케이션"]
+  subgraph Controller["Ubuntu Controller"]
+    Web["HTTPS UI · FastAPI · CSRF·CSP"]
+    Engine["Job Engine · 수집기 · 스케줄러"]
+    State["SQLite 운영 메타데이터"]
+    Key["별도 마스터 키 (Fernet)"]
+    Explorer["Architecture Explorer (브라우저)"]
+    Web --> Engine
+    Web --> Explorer
+    Engine --> State
+    Key --> Engine
   end
-  subgraph DBNet["DB 네트워크"]
-    Proxy["선택 · ProxySQL"]
-    DB["MariaDB · Linux DB 노드"]
-    Proxy -->|"읽기·쓰기 라우팅"| DB
+  subgraph Nodes["사설 관리·DB 네트워크"]
+    N1["DB-01 · MariaDB"]
+    N2["DB-02 · MariaDB"]
+    N3["DB-03 · MariaDB"]
+    Proxy["선택 · ProxySQL 1~2대"]
+    N1 --- N2
+    N1 --- N3
+    Proxy --> N1
+    Proxy --> N2
+    Proxy --> N3
   end
-  Jobs -->|"SSH 관리 · SQL 관측"| DB
-  Jobs -.->|"관리 · TCP 6032"| Proxy
-  App["애플리케이션"] -->|"TCP 6033"| Proxy
-  App -.->|"직접 접속 · TCP 3306"| DB
+  Admin -->|"HTTPS · 기본은 SSH 터널"| Web
+  Engine -->|"SSH 22 · 고정 명령 템플릿"| N1
+  Engine -->|"SQL 3306 · 관측·검증"| N2
+  Engine -->|"SSH · SQL"| N3
+  Engine -.->|"관리 6032"| Proxy
+  App -->|"데이터 6033"| Proxy
 ```
 
-</details>
+- **Controller**: FastAPI 서버 하나가 웹 UI(빌드 없는 SPA), REST API, Job Engine, 수집기(SQL 10초·OS 30초), 예약 백업 스케줄러를 실행합니다. 상태는 SQLite에, SSH 개인키·DB 비밀번호는 별도 파일의 마스터 키로 암호화해 저장합니다. 기본 바인딩은 `127.0.0.1:8004`(HTTPS, 자체 서명 인증서)이고 SSH 포워딩으로 접속합니다.
+- **SSH**: asyncssh로 접속하며 호스트 키 검증을 끄지 않습니다. 원격 명령은 고정 템플릿과 인용(`shlex.quote`)으로 만들고, 비밀은 명령줄이 아니라 표준 입력으로 보냅니다. 노드 계정에는 sudo 권한이 필요합니다.
+- **MariaDB**: 공식 저장소 11.8 LTS를 노드에 직접 설치합니다(Docker 미사용). DBOC 관리 계정은 Controller에서 계산한 해시로 `sql_log_bin=0` 세션에서 만듭니다. 배포 표식 `/etc/dboc/deployment.json`이 없는 MariaDB는 변경하지 않습니다.
+- **ProxySQL**: 3.0.x를 DB 노드에 1~2대 함께 배치하고 ProxySQL Cluster로 설정을 맞춥니다. DBOC는 자기 규칙(rule_id 100–299)만 소유합니다. VIP가 없으므로 앱이 두 Proxy 주소를 직접 사용합니다.
+
+## 개발 단계별 성과
+
+| 단계 | 성과 | 검증 |
+| --- | --- | --- |
+| 1차 · Controller·Standalone | Job Engine, 호스트 키 고정, Preflight, MariaDB 원격 설치(14단계), 서비스 관리, 수집기, SQL 콘솔, 관찰 전용 Import | 실노드 회귀 20/20 |
+| 2차 · Replication | GTID 복제, 일관성 점검, Switchover 3회, Failover·격리·재합류, 장애 주입, 백업·복원 검증 | 확인된 쓰기 손실 0 |
+| 3차 · Galera | 전환, 충돌·단일·다중·전체 장애와 복구, 강제 SST, 되돌리기 | 손실 0, 위험 작업 거부 409 |
+| 4차 · ProxySQL | 접속 계층 구축, 라우팅, 부하 중 Switchover(중단 4.3초)·Failover·Proxy 장애(0.2초 재연결), Galera 연동, 예약 백업 | 확인된 쓰기 손실 0 |
+| 5차 · 감수·Maestro | 11개 아키텍처 설명 문장 공식 문서 대조, 운영 정책 비교, Maestro 브랜딩 | 실노드·브라우저 회귀 |
+| 1.1 · 디자인·보안 | HADS 화면, 공개 보안 요약, 공통 10개 분야 보안 검사와 수정, 설치 시 pip·setuptools 교체 | 격리 환경 |
+
+세부 수치와 등급은 [검증 이력](docs/VERIFICATION.md)에 있습니다.
+
+## 검증 결과
+
+| 구분 | 결과 | 등급 |
+| --- | --- | --- |
+| 단위·API 테스트 (`pytest tests`) | 139 / 139 (최종 코드 `7a73590`: 등록 해제 35, 계정 복구 9 포함) | L0 테스트만 |
+| 브라우저 화면 회귀 | 등록 해제 41/41, 디자인(라이트·다크 × 1440/1024/390) 145/145, 정책 46/46, Explorer 64/64, 화면 이동 경합 10/10, 공개 요약 38/38, 접속 계층 34/35 | 격리 인스턴스 |
+| 설치 스크립트 | 일회용 Ubuntu 22.04 컨테이너에서 29 / 29 | 격리 컨테이너 |
+| 실노드 회귀 | 20 / 20 (2026-12-09, 5차) | 실노드 검증됨 |
+| 1.1 변경분의 실노드 검증 | 하지 않음(DB 노드 꺼짐) | 미검증 |
+
+접속 계층 1건은 관측기가 없는 격리 인스턴스라 '미측정'으로 나온 결과입니다. 기본 UI 흐름 검사는 실제 SSH 시험 단계에서 멈춥니다(노드 필요).
+
+## 보안 검증 (Security & Trust)
+
+HackNyang Suite 공통 Security Assurance 기준의 10개 분야를 2026-12-15에 실제로 실행했습니다. 동적 검사는 외부 경로가 없는 별도 네트워크에서 합성 데이터로 했습니다. 전체 기록은 [보안 검증 보고서](docs/SECURITY_AND_TRUST.md), 도구 출력 요약은 [증거 요약](docs/evidence/20261215/)에 있습니다.
+
+| 분야 | 결과 | 도구 |
+| --- | --- | --- |
+| 01 SAST | PASS | Bandit 1.9.4, Semgrep 1.189.0, ShellCheck 0.11.0 |
+| 02 SCA | PASS | pip-audit 2.10.1 |
+| 03 Secret Scanning | PASS | Gitleaks 8.30.1 |
+| 04 DAST | **ACCEPTED RISK** | OWASP ZAP 2.17.1 |
+| 05 Malware Scanning | PASS | ClamAV 1.5.5 |
+| 06 Network Analysis | PASS | 패킷 캡처, strace, Playwright |
+| 07 Behavior Analysis | PASS | strace 5.16 |
+| 08 Integrity Check | PASS | sha256sum, GnuPG |
+| 09 Input Validation | PASS | pytest, ZAP |
+| 10 Access Control | PASS | pytest (API·역할 행렬) |
+
+- **찾아서 고친 문제 (1.1)**: 로그인 시도 제한 없음, 없는 계정의 응답 시간 차이, API 입력 검증 누락, 운영자의 장애 주입 허용 지정, 가상환경의 오래된 pip·setuptools, 같은 이름 SSH 키의 500 오류와 고아 비밀, CSP 지시어 누락, 복제 수집 중단, 로그인 제한의 동시 요청 경합 (SF-07~SF-15). 미해결 중대 위험은 없습니다.
+- **DAST가 ACCEPTED RISK인 이유**: HSTS 헤더를 보내지 않는 Low 경보를 수용했습니다. 기본 접속이 SSH 포워딩으로 연 localhost라, HSTS를 주면 같은 브라우저의 다른 localhost 포트까지 HTTPS가 강제됩니다. 수용한 위험은 통과가 아닙니다.
+- **남은 위험**: 자체 서명 인증서, 실습용 NOPASSWD sudo, ProxySQL 6032 무암호화 LAN 노출, 백업 단일 위치, mysql_native_password(SHA1 형식), 메모리 기반 로그인 제한, 1.1 변경분 실노드 미검증, 되돌릴 수 없는 등록 해제, 복구 CLI의 권한 모델 등 15개(R1~R15).
+- **하지 않은 것**: 실제 DB 노드 대상 보안 검사, 수동 침투 테스트, 외부 감사, 코드 서명.
+
+## 빠른 시작
+
+Controller는 Ubuntu 22.04 LTS amd64 한 대입니다. DB 노드에서 보이는 Controller의 고정 IPv4 주소를 준비하세요.
+
+### 1. 받기
+
+```bash
+sudo apt-get update
+sudo apt-get install -y git ca-certificates python3 python3-venv curl
+git clone https://github.com/hacknyang-back/Database-Orchestration-Center.git dboc-maestro
+cd dboc-maestro
+git switch --detach v1.1.0-maestro        # 이 릴리스로 고정 (선택)
+```
+
+### 2-A. 소스 체크아웃에서 실행 (개발·실습)
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install "$(grep -m1 '^pip==' requirements.txt)"   # Ubuntu 기본 pip 22.0.2를 먼저 교체
+.venv/bin/python -m pip install -r requirements.txt
+./scripts/run-dboc.sh config <Controller-IPv4>   # ~/.config/dboc/run.env (0600)에 저장
+./scripts/run-dboc.sh check                      # 가상환경·경로·키·포트 점검 (아무것도 시작하지 않음)
+./scripts/run-dboc.sh start                      # 백그라운드 실행. 포그라운드는 인자 없이 ./scripts/run-dboc.sh
+```
+
+`scripts/run-dboc.sh`는 로그인한 사용자로 이 체크아웃의 Controller를 실행합니다.
+
+| 명령 | 동작 |
+| --- | --- |
+| (없음) | 포그라운드 실행, Ctrl+C로 종료 |
+| `start` | 백그라운드 실행 (로그 `var/dboc.log`, PID `var/dboc.pid`) |
+| `stop [--force]`, `restart [--force]` | 중지·재시작. 진행 중인 작업이 있으면 `--force` 없이는 거부 |
+| `status` | 프로세스, 리스너, 경로, HTTPS 응답 |
+| `check` | 가상환경, 경로, 데이터·키 짝, 포트만 점검 |
+| `config [IPv4]` | DB 노드에서 보이는 Controller 주소 저장. 루프백은 거부 |
+
+설정 우선순위는 환경 변수 > `~/.config/dboc/run.env` > 기본값입니다. 데이터는 `<체크아웃>/var`, 마스터 키는 `~/.config/dboc/master.key`(분리 보관)이며, 데이터는 있는데 키가 없으면 새 키를 만들지 않고 시작을 거부합니다. 스크립트는 데이터·키·인증서를 지우거나 옮기지 않습니다.
+
+### 2-B. systemd 서비스로 설치 (새 Ubuntu Controller)
+
+```bash
+sudo bash scripts/install-controller.sh <Controller-IPv4>
+sudo systemctl status dboc.service --no-pager
+```
+
+설치 스크립트는 체크아웃에 소스 실행 데이터(`var/dboc.sqlite3`)가 있거나 포트 8004가 사용 중이면 아무것도 바꾸기 전에 멈춥니다. 그다음 APT로 필요한 패키지를 설치하고 다음을 만듭니다: 로그인할 수 없는 `dboc` 시스템 계정, `/opt/dboc/releases/<새 릴리스>`(코드·가상환경, pip를 고정 버전으로 먼저 교체), `/etc/dboc/controller.env`(root 전용), `/var/lib/dboc`(SQLite·TLS), `/var/lib/dboc-key`(마스터 키), `dboc.service`(샌드박스 옵션 포함). 끝나면 HTTPS 응답과 인증서 지문을 보여 줍니다. 다시 실행하면 설정·데이터·키를 그대로 두고 새 릴리스로 교체합니다. 두 방식은 데이터·키 경로가 달라 서로의 데이터를 읽거나 옮기지 않으며, 같은 클러스터를 두 Controller가 관리하면 안 됩니다. 실제 VM에서의 systemd 설치·재부팅은 아직 검증하지 않았습니다(격리 컨테이너 검증만).
+
+### 3. 웹에서 시작
+
+1. 관리자 PC에서 `ssh -N -L 8004:127.0.0.1:8004 <사용자>@<Controller>`로 포워딩하고 `https://localhost:8004`를 엽니다. 인증서 지문은 Controller 콘솔에서 확인합니다.
+2. **초기 설정**에서 관리자 계정을 만듭니다(비밀번호 10자 이상).
+3. **서버**에서 SSH 키를 만들고 공개키를 DB 노드 3대에 설치한 뒤, 콘솔에서 확인한 지문으로 호스트 키를 신뢰하고 SSH 테스트·Preflight를 실행합니다.
+4. **구축**에서 첫 노드를 Standalone으로 계획·승인하고, **클러스터 → Replica 추가**를 두 번 실행합니다. Galera가 필요하면 3노드 Replication에서 **Galera로 전환**을 실행합니다.
+5. **복제·일관성 점검** 또는 **Galera 점검**으로 확인하고, 필요하면 **접속 계층**에서 ProxySQL을 계획합니다.
+
+상세 절차: [Controller 설치와 운영](docs/INSTALL.md) · [SSH 노드 등록과 3노드 구축](docs/QUICKSTART.md)
+
+## 지원 범위
+
+| 구성 | Maestro에서 할 수 있는 작업 | 검증 |
+| --- | --- | --- |
+| Standalone | MariaDB 11.8 설치·설정, 시작·중지·재시작. 기존 DB는 관찰 전용 Import | 1차 실노드 |
+| Primary + Replica | GTID 복제·일관성 점검, Switchover, 운영자 승인 Failover·재합류 | 2차 실노드 |
+| Galera 3노드 | 3노드 Replication에서 전환, 멤버십·쿼럼 관측, 복구·재동기화·되돌리기 | 3·4·5차 실노드 |
+| Replication / Galera + ProxySQL | 1~2개 인스턴스, 읽기/쓰기 라우팅, Replica 지연 대응, 역할 변경 추종, 라우팅 점검 | 4·5차 실노드, ProxySQL 3.0.13 |
+| 모니터링·백업 | SQL·OS 지표, 작업 이력, 논리 백업, 정책 보관, 복원 검증과 범위 지정 복원 | 1~4차 실노드 |
+| Architecture Explorer · Academy | 11개 아키텍처의 비교·설계, 단계별 장애 재생, 자유 실험, 근거표 | 브라우저 |
+| Semi-Sync, 지연 Replica, 양방향 복제, VIP/Keepalived, HAProxy | Explorer 학습·시뮬레이션만 | 자동 구축 미지원 |
+
+### 장애 대응과 운영 제약
+
+- **Replication.** 계획된 교대는 Switchover를 씁니다. 장애 시에는 감지·격리·승격 계획을 운영자가 승인합니다. 비동기 복제는 장애 시 미반영 트랜잭션을 잃을 수 있습니다.
+- **Galera.** 복구는 모든 구성원을 관측할 수 있고 Primary Component가 없을 때만, 가장 앞선 노드 하나에서 합니다. 빈 노드에서 바로 시작하는 Galera 프리셋, 네트워크 분할 실노드 시험, Galera 전송·SST 암호화 자동 구성은 범위 밖입니다.
+- **ProxySQL.** Cluster 기능은 설정을 동기화합니다. 앱이 두 Proxy 주소 전환과 재연결을 처리해야 합니다(VIP 없음). MariaDB GTID 기반 인과 읽기(binlog reader)는 자동 구성하지 않습니다. [ProxySQL Cluster](https://proxysql.com/documentation/proxysql-cluster) · [인과 읽기](https://www.proxysql.com/documentation/mariadb-causal-reads)
+- **운영 보호.** 관리 포트와 DB 통신을 사설망으로 제한하고, TLS 개인키·마스터 키를 보호하세요. 시험에서 관찰한 장애·복구 시간은 실습 환경의 실측이며 SLA 근거가 아닙니다.
+
+## 로드맵
+
+5차 이후 기능 동결 상태입니다. 아래 **계획**과 **보류**는 일정이 정해지지 않았습니다.
+
+### 완료
+
+| 영역 | 기능 | 근거 |
+| --- | --- | --- |
+| Controller | 서버 등록, 호스트 키 고정, Preflight, Job Engine, 감사 로그, SQL 콘솔, SQL·OS 수집, 공개 보안 요약 | 1차 실노드, 1.1 L0·브라우저 |
+| Standalone · Replication · Galera · ProxySQL | 위 [지원 범위](#지원-범위) | 1~5차 실노드 |
+| 백업 | 논리 백업, 복원 검증, 범위 지정 복원, 예약 정책 | 2·4차 실노드 |
+| Controller 백업 | `scripts/controller_backup.py`: 수동 백업(SQLite 온라인 사본·TLS·SHA-256 목록, 키는 별도)·검증·복원 | 1차 |
+| 계정 복구 | `python -m dboc.recovery reset-password`: 로컬 터미널에서 관리자 비밀번호 재설정(기존 계정·데이터 유지, 사전 백업, 해시만 교체, 감사 1건). [설치 및 운영](docs/INSTALL.md) | L0·격리 사본 |
+| 설치 | systemd 설치 스크립트, 소스 체크아웃 실행 스크립트 | 격리 컨테이너 |
+| 학습 | Architecture Explorer 11개 구성, 비교·설계·Academy | 브라우저 |
+| 보안 | 공통 10개 분야 보안 검사 1회차와 수정 | [보안 검증 보고서](docs/SECURITY_AND_TRUST.md) |
+
+### 계획 (미구현)
+
+| 영역 | 계획한 기능 | 현재 상태 |
+| --- | --- | --- |
+| 운영 관리 | 관리 모드 전환(관찰 중인 DB를 관리 대상으로), L2 자동 재시작 정책 | 데이터 모델에 자리만 있음. 관리 수준 L1 |
+| 경보 | 경보 규칙 편집, 외부 알림(메일·메신저) | 화면 경보만 |
+| 구성 관리 | 설정 드리프트 감지 | 미구현 |
+| 계정 | 사용자·권한 관리 화면 | 관리자용 API만 |
+| Controller | 예약(자동) Controller 백업, 외부 인증(SSO·MFA) | 수동 백업 스크립트만 |
+| Replication | 반동기 복제, 지연 Replica, 양방향 복제 | Explorer 학습만 |
+| 백업·복구 | binlog 시점 복구(PITR), 물리 백업(mariabackup), 외부 보관·암호화 | Controller 디스크의 논리 백업만 |
+| Galera | 빈 서버에서 바로 구축, 5노드 이상·노드 추가/제거, garbd, 복제·SST TLS 자동 구성, 롤링 재시작 | 3노드 전환 경로만 |
+| 앱 접속 | Keepalived VIP, HAProxy, ProxySQL 전용 서버 | Explorer 학습만 |
+| ProxySQL | 6032 TLS·접근 제한, 앱 사용자 비밀번호 변경, 인과 읽기 | 앱 사용자 추가·삭제만 |
+| 인증 | 더 강한 MariaDB 인증 플러그인(ed25519 등) | mysql_native_password |
+| 배포 | OS 패키지(.deb), 서명된 릴리스 | 소스 묶음과 SHA-256 목록 |
+
+### 보류 (다음 단계로 미룬 검증)
+
+| 항목 | 사유 |
+| --- | --- |
+| Architecture Explorer 애니메이션 전수 감수(GTID·binlog·relay log·IO/SQL 스레드·지연, 반동기, Galera 인증·쿼럼·복구, ProxySQL 라우팅의 단계 순서와 데이터 경로) | 5차는 설명 문장만 공식 문서와 대조. 화면의 시뮬레이션 안내에 한계 표시 |
+| 1.1 변경분의 실노드 회귀 | 이번 단계에 DB 노드가 꺼져 있었음 |
+| 실제 VM에서 systemd 설치·서비스 계정 전환·재부팅 | 격리 컨테이너 검증만(D7) |
+| Galera 네트워크 분할(iptables) 시험 | 사용자 결정으로 제외 |
+| 실제 노드 대상 보안 검사, 수동 침투 테스트 | 1.1은 격리 환경·합성 데이터 기준 |
+
+## 알려진 한계
+
+- Controller와 DB 노드는 Ubuntu 22.04 amd64, MariaDB 11.8 LTS, ProxySQL 3.0.x에서 검증했습니다. 다른 배포판·버전은 확인하지 않았습니다.
+- DB 노드 계정에는 sudo가 필요합니다. 실습 환경의 NOPASSWD 전체 sudo는 운영 보안 모델이 아닙니다.
+- HTTPS는 자체 서명 인증서입니다. 여러 사람이 쓰는 환경에서는 기관 인증서로 바꾸세요.
+- 논리 백업은 Controller 디스크 한 곳에 보관합니다. Controller 데이터 폴더와 마스터 키가 함께 있어야 비밀을 복호화할 수 있으므로 둘 다 따로 백업하세요.
+- 등록 해제는 되돌릴 수 없습니다. 삭제된 DB 계정·ProxySQL 비밀의 사본은 해제 전 Controller 백업에서만 복원할 수 있고, 다시 등록해도 관리 모드는 자동으로 복원되지 않습니다. 해제한 대상을 가리키던 끝난 작업은 다시 실행할 수 없습니다. 자세한 내용은 [설치 및 운영 §5](docs/INSTALL.md#5-서버클러스터접속-계층-등록-해제)입니다.
+- Explorer는 교육용 시뮬레이션입니다. 노드 이름과 값은 예시이고, 애니메이션의 전수 감수는 보류 상태입니다.
+
+## 문서
+
+| 문서 | 내용 |
+| --- | --- |
+| [Controller 설치와 운영](docs/INSTALL.md) | 두 실행 방식, 설정, HTTPS·초기 계정, 백업·업그레이드·제거 |
+| [SSH 노드 등록과 3노드 구축](docs/QUICKSTART.md) | SSH 계정·키·지문, Preflight, Replication·Galera, ProxySQL |
+| [화면 갤러리](docs/GALLERY.md) | 1.0.1 실노드 캡처와 1.1 합성 데이터 캡처 |
+| [검증 이력](docs/VERIFICATION.md) | 1~5차 실노드 검증과 1.1 검증 요약 |
+| [보안 검증 보고서](docs/SECURITY_AND_TRUST.md) | 공통 10개 분야, DBOC 특화 검증, 발견·수정 이력, 남은 위험 |
+| [증거 요약](docs/evidence/20261215/) | 보안 도구 출력의 공개 요약과 SHA-256 |
+| [릴리스 기록](docs/RELEASE.md) | 버전별 변경, 검증 등급, 검증 코드와 릴리스의 관계 |
+
+레퍼런스: [MariaDB GTID](https://mariadb.com/docs/server/ha-and-performance/standard-replication/gtid) · [Galera 쿼럼 및 복구](https://mariadb.com/docs/galera-cluster/high-availability/understanding-quorum-monitoring-and-recovery) · [ProxySQL Cluster](https://proxysql.com/documentation/proxysql-cluster)
+
+릴리스 파일의 SHA-256은 저장소 루트 `SHA256SUMS`에 있습니다(`sha256sum -c SHA256SUMS`).
 
 ### 라이선스
 
-프로젝트와 Maestro 제품 이미지에 대한 별도 오픈소스 라이선스는 지정되지 않았습니다. 종속 패키지에는 각 프로젝트의 라이선스가 적용됩니다.
+프로젝트와 Maestro 제품 이미지에 대한 별도 오픈소스 라이선스는 지정되지 않았습니다. 재배포·수정 권한은 권리자에게 확인하세요. 종속 패키지에는 각 프로젝트의 라이선스가 적용됩니다. 웹 UI에 포함한 HackNyang Admin Design System(Apache-2.0)과 Pretendard·JetBrains Mono 글꼴(SIL OFL 1.1)의 고지는 [NOTICE](NOTICE)와 `dboc/static/hn/`에 있습니다.

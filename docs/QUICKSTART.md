@@ -105,3 +105,5 @@ sudo mariadb -e "SHOW GLOBAL STATUS WHERE Variable_name IN ('wsrep_cluster_statu
 ProxySQL 두 대의 설정은 동기화할 수 있습니다. 앱은 두 주소 재연결 또는 별도 검증된 접속 계층이 필요합니다. Keepalived VIP는 미구현입니다. DBOC의 읽기 분산은 MariaDB GTID 기반 인과 읽기를 자동 구성하지 않습니다. 직전 쓰기 가시성이 필요한 요청은 쓰기 노드 라우팅 등 앱 정책으로 처리하세요. [ProxySQL Cluster](https://proxysql.com/documentation/proxysql-cluster) · [MariaDB causal reads](https://www.proxysql.com/documentation/mariadb-causal-reads)
 
 마지막으로 **모니터**, **백업**, **작업**에서 수집된 상태, 백업과 복원 검증, 승인·결과를 확인합니다. 실패한 변경 작업은 실패한 단계와 이미 적용된 변경을 검토한 뒤 재시도합니다. 운영 서비스의 중지·전환·복원은 영향 범위와 백업을 확인하고 승인합니다.
+
+서버를 목록에서 빼려면 [서버·클러스터·접속 계층 등록 해제](INSTALL.md#5-서버클러스터접속-계층-등록-해제)를 보세요. 원격 서버는 바꾸지 않고 DBOC의 메타데이터만 지우며, 순서(접속 계층 → 클러스터 → 서버)와 영향 범위 확인이 필요합니다.

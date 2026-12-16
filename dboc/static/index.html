@@ -3,10 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="light dark">
+<script src="/static/hn/js/hn-theme.js"></script>
 <script src="/static/theme.js"></script>
 <title>HackNyang DBOC Maestro</title>
 <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+<link rel="preload" href="/static/hn/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/hn/css/hn-fonts.css">
+<link rel="stylesheet" href="/static/hn/css/hn-tokens.css">
+<link rel="stylesheet" href="/static/hn/css/brands/dboc.css">
+<link rel="stylesheet" href="/static/hn/css/hn-components.css">
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -14,11 +20,11 @@
   <aside class="rail" id="rail">
     <a class="brand" href="#/overview" aria-label="DBOC Maestro 개요로 이동">
       <span class="m-ava" aria-hidden="true"><img src="/static/brand/hacknyang-dboc-maestro.webp" alt="" width="1774" height="887" decoding="async"></span>
-      <span class="brand-t"><small class="brand-pre">HackNyang DBOC</small><b>Maestro</b><small class="brand-ko">마에스트로</small></span>
+      <span class="brand-t"><small class="brand-pre">HackNyang <i>DBOC</i></small><b>Maestro</b><small class="brand-ko">마에스트로</small></span>
       <small class="brand-tag">DB 중앙통제 · 오케스트레이션</small>
     </a>
     <nav id="navlinks" aria-label="주 메뉴"></nav>
-    <div class="rail-foot"><a href="#/about" data-r="about">제품 소개</a><a href="#/roadmap" data-r="roadmap">향후 기능 (미구현 목록)</a></div>
+    <div class="rail-foot"><a href="#/about" data-r="about">제품 소개 · 보안 검증</a></div>
   </aside>
   <div class="main">
     <header class="topbar">
@@ -26,12 +32,13 @@
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
       </button>
       <a class="top-brand" href="#/overview" aria-label="DBOC Maestro 개요로 이동"><span class="m-ava sm" aria-hidden="true"><img src="/static/brand/hacknyang-dboc-maestro.webp" alt="" width="1774" height="887" decoding="async"></span><b>Maestro</b></a>
+      <nav class="crumb" id="crumb" aria-label="현재 위치"></nav>
       <div class="pulse" id="pulse" aria-live="polite"></div>
       <div class="usermenu">
         <span id="me" class="who"></span>
-        <button id="themebtn" class="ghost small-btn theme-btn" data-theme-toggle></button>
-        <button id="chpw" class="ghost small-btn">비밀번호 변경</button>
-        <button id="logout" class="ghost small-btn">로그아웃</button>
+        <button id="themebtn" type="button" class="ghost small-btn theme-btn" data-theme-toggle data-hn-theme-toggle></button>
+        <button id="chpw" type="button" class="ghost small-btn">비밀번호 변경</button>
+        <button id="logout" type="button" class="ghost small-btn">로그아웃</button>
       </div>
     </header>
     <main id="view" class="view" tabindex="-1"></main>

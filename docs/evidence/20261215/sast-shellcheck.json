@@ -1,0 +1,40 @@
+{
+ "tool": "ShellCheck 0.11.0",
+ "files": [
+  "scripts/install-controller.sh",
+  "scripts/run-dboc.sh"
+ ],
+ "findings": [
+  {
+   "code": "SC2015",
+   "level": "info",
+   "file": "scripts/run-dboc.sh",
+   "line": 52
+  },
+  {
+   "code": "SC2001",
+   "level": "style",
+   "file": "scripts/run-dboc.sh",
+   "line": 240
+  },
+  {
+   "code": "SC2001",
+   "level": "style",
+   "file": "scripts/run-dboc.sh",
+   "line": 267
+  },
+  {
+   "code": "SC2015",
+   "level": "info",
+   "file": "scripts/run-dboc.sh",
+   "line": 278
+  },
+  {
+   "code": "SC1091",
+   "level": "info",
+   "file": "scripts/install-controller.sh",
+   "line": 33
+  }
+ ],
+ "triage": "info/style만: SC2015(A && B || C 의도), SC2001(sed 치환 의도), SC1091(실행 시 읽는 /etc/os-release). 경고·오류 0"
+}

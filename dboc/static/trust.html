@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<script src="/static/hn/js/hn-theme.js"></script>
+<script src="/static/theme.js"></script>
+<title>보안 검증 현황 — HackNyang DBOC Maestro</title>
+<link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+<link rel="preload" href="/static/hn/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/hn/css/hn-fonts.css">
+<link rel="stylesheet" href="/static/hn/css/hn-tokens.css">
+<link rel="stylesheet" href="/static/hn/css/brands/dboc.css">
+<link rel="stylesheet" href="/static/hn/css/hn-components.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<!-- Public, read-only summary of the Security & Trust record. No session, no API call: it reads the same static
+     file as the signed-in 제품 소개 page (static/trust/security-trust.json) through the same renderer (trust.js). -->
+<body class="tp">
+<header class="tp-bar">
+  <a class="brand tp-brand" href="/" aria-label="DBOC Maestro 로그인 화면으로 이동">
+    <span class="m-ava sm" aria-hidden="true"><img src="/static/brand/hacknyang-dboc-maestro.webp" alt="" width="1774" height="887" decoding="async"></span>
+    <span class="brand-t"><small class="brand-pre">HackNyang <i>DBOC</i></small><b>Maestro</b></span>
+  </a>
+  <span class="tp-spacer"></span>
+  <button type="button" class="ghost small-btn theme-btn" data-theme-toggle data-hn-theme-toggle></button>
+  <a class="btn small-btn tp-login" href="/">로그인</a>
+</header>
+<main class="tp-main" id="tp">
+  <div class="pagehead"><div><div class="title"><h1>보안 검증 현황</h1></div>
+    <p>HackNyang DBOC Maestro가 무엇을 실제로 검사했고, 무엇을 고쳤고, 무엇을 아직 검사하지 않았는지 적은 공개 기록입니다. 로그인 없이 볼 수 있으며 운영 데이터는 싣지 않습니다.</p></div></div>
+  <div id="trustbox"><div class="panel"><p class="muted">보안 검증 기록을 불러오는 중입니다…</p></div></div>
+</main>
+<script type="module" src="/static/trust-public.js"></script>
+</body>
+</html>

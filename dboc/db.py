@@ -269,6 +269,11 @@ CREATE TABLE IF NOT EXISTS backup_policies (
   next_run_at REAL
 );
 
+CREATE TABLE IF NOT EXISTS retired_deployments (
+  deployment_uuid TEXT PRIMARY KEY,
+  retired_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY,
   ts REAL NOT NULL,

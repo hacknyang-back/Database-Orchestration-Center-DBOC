@@ -248,7 +248,7 @@ function legendHTML(a) {
 
 /* ---------- shared fragments ---------- */
 const badge = (a, big) => { const s = SUPPORT[a.support.level]; return `<span class="st ${s.cls}${big ? " big" : ""} x-sup x-sup-${a.support.level}"><i aria-hidden="true">${s.glyph}</i>${e(s.label)}</span>`; };
-const SIMNOTE = `<div class="x-simbar" role="note"><b>학습용 시뮬레이션</b><span>실제 서버와 연결되지 않습니다 · 노드 이름과 값은 예시입니다 · 실제 상태는 <a href="#/topology">클러스터</a>·<a href="#/monitor">모니터</a>(실측)에서 봅니다</span></div>`;
+const SIMNOTE = `<div class="x-simbar" role="note"><b>학습용 시뮬레이션</b><span>실제 서버와 연결되지 않습니다 · 노드 이름과 값은 예시입니다 · 실제 상태는 <a href="#/topology">클러스터</a>·<a href="#/monitor">모니터</a>(실측)에서 봅니다 · 애니메이션의 단계 순서와 데이터 전달 경로는 공식 동작과 전수 대조하기 전입니다(후속 감수 예정)</span></div>`;
 const fam = (id) => (FAMILIES.find((f) => f[0] === id) || [id, id])[1];
 const pill = (lv) => ({ good: "good", warn: "warn", bad: "bad", info: "info" }[lv] || "info");
 const FITW = { y: ["good", "✓", "충족"], p: ["warn", "◐", "조건부"], n: ["none", "✕", "아님"] };

@@ -70,7 +70,13 @@ def import_credential(db: Database, secrets, name: str, private_key_text: str, p
 
 def _store_credential(db: Database, secrets, name: str, key: asyncssh.SSHKey, origin: str) -> int:
     algo, pub, fp = _describe_key(key)
+    if db.one("SELECT 1 FROM ssh_credentials WHERE name=?", (name,)):
+        raise ValueError(f"같은 이름의 SSH 자격 증명이 이미 있습니다: {name}")
     ref = f"sshkey:{uuid.uuid4()}"
     secrets.put(ref, "ssh_private_key", key.export_private_key("openssh").decode())
-    return db.insert("INSERT INTO ssh_credentials(name, key_type, public_key, fingerprint, secret_ref, origin, created_at) "
-                     "VALUES (?,?,?,?,?,?,?)", (name, algo, pub, fp, ref, origin, time.time()))
+    try:
+        return db.insert("INSERT INTO ssh_credentials(name, key_type, public_key, fingerprint, secret_ref, origin, created_at) "
+                         "VALUES (?,?,?,?,?,?,?)", (name, algo, pub, fp, ref, origin, time.time()))
+    except Exception:
+        secrets.delete(ref)     # never leave an encrypted private key that no credential points to
+        raise

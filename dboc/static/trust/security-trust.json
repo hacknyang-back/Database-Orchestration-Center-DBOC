@@ -1,0 +1,1173 @@
+{
+  "schema": "hn-security-assurance/1",
+  "product": "HackNyang DBOC Maestro",
+  "version": "1.1.0-maestro",
+  "record": {
+    "date": "2026-12-16",
+    "basis_commit": "60ba270e4ebd964b30f3e55b83e3cc69ea52eae9",
+    "basis_commit_date": "2026-12-16T10:01:35+09:00",
+    "note": "공통 10개 분야 보안 검사를 2026-12-15에 실행하고, 찾은 문제를 고친 뒤 다시 검사한 기록입니다. 2026-12-16에 '서버·클러스터·접속 계층 등록 해제' 기능을 추가·보강한 뒤, 정적 분석(01)·의존성(02)·비밀 탐지(03)·악성코드(05)·동적 검사(04)·네트워크(06)·행위(07)·단위·API 시험(09·10)을 기준 커밋 60ba270에서 다시 실행했습니다. 기준 커밋 60ba270은 검사한 코드의 마지막 커밋이며, 릴리스 커밋과 그 사이 차이는 문서·검증 기록·화면 이미지·VERSION·릴리스 도구뿐입니다. 디자인 시스템 무결성(08)과 제품 검증 항목 일부는 4d7afc8·5cdbf53 결과를 유지하고, 각 항목의 '커밋'에 검사한 커밋을 적었습니다. 이번 단계에서 실제 DB 노드 검증은 하지 않았습니다(노드 꺼짐). 이후 7a73590에서 독립 CLI 모듈 dboc/recovery.py(관리자 비밀번호 복구)만 코드에 추가했습니다. 웹 경로·기존 모듈은 바뀌지 않아 DAST·네트워크·행위 결과는 60ba270 그대로이고, 새 모듈은 Bandit·Semgrep과 단위 시험(9개)·격리 사본 실행으로 확인했습니다."
+  },
+  "stage": {
+    "status": "ACCEPTED RISK",
+    "text": "공통 10개 분야를 모두 실제로 실행했습니다. 9개 분야는 정의한 범위에서 PASS이고, DAST는 남은 낮은 위험(HSTS 미전송 등)을 평가 후 수용해 ACCEPTED RISK입니다. 수용한 위험은 통과가 아닙니다. 검사는 격리된 환경과 합성 데이터에서 했고, 실제 DB 노드를 대상으로 한 보안 검사와 수동 침투 테스트는 하지 않았습니다."
+  },
+  "valid_days": 90,
+  "repository": {
+    "url": "https://github.com/hacknyang-back/Database-Orchestration-Center",
+    "branch": "main",
+    "report": "docs/SECURITY_AND_TRUST.md",
+    "data": "dboc/static/trust/security-trust.json",
+    "published": false,
+    "note": "1.1.0-maestro 릴리스와 함께 공개합니다. 공개 저장소에는 개발용 차수 보고서 대신 공개 요약(docs/VERIFICATION.md)과 증거 요약(docs/evidence/)을 둡니다."
+  },
+  "scope": "대상은 Controller(FastAPI 서버, 웹 UI, Job Engine, 원격 작업 템플릿), 설치·실행 스크립트, Python 의존성입니다. MariaDB·ProxySQL 자체, 운영체제 패키지, 사용자가 만든 DB 계정·데이터는 대상이 아닙니다. 1.1 보안 검사는 실제 노드 없이 했습니다: 동적 검사는 사용자 네임스페이스의 별도 네트워크(외부 경로 없음)에서 빈 데이터 폴더·임시 마스터 키·합성 데이터(문서용 주소 192.0.2.0/24)로, 설치 시험은 일회용 Ubuntu 22.04 컨테이너로, 화면 회귀는 Controller DB 사본으로 띄운 격리 인스턴스로 했습니다. 실노드 근거(DBOC 특화 검증 D1~D4)는 1~5차(2026-12-07~09) 기록입니다.",
+  "statuses": [
+    {
+      "id": "PASS",
+      "meaning": "정의한 범위에서 검증 기준을 충족함"
+    },
+    {
+      "id": "FAIL",
+      "meaning": "검증 기준을 충족하지 못함"
+    },
+    {
+      "id": "NOT TESTED",
+      "meaning": "검사를 수행하지 않음"
+    },
+    {
+      "id": "N/A",
+      "meaning": "이 제품에 해당하지 않음(사유를 적음)"
+    },
+    {
+      "id": "BLOCKED",
+      "meaning": "환경·자원 문제로 검사할 수 없음"
+    },
+    {
+      "id": "RETEST REQUIRED",
+      "meaning": "수정했으나 다시 검사해야 함"
+    },
+    {
+      "id": "DEFERRED",
+      "meaning": "다음 검사로 미룸"
+    },
+    {
+      "id": "MITIGATED",
+      "meaning": "대체 방어가 효과 있음을 확인함"
+    },
+    {
+      "id": "ACCEPTED RISK",
+      "meaning": "평가 후 남은 위험을 수용함. 통과가 아님"
+    }
+  ],
+  "checks": [
+    {
+      "id": "01",
+      "key": "sast",
+      "area": "SAST",
+      "name": "정적 소스 분석",
+      "status": "PASS",
+      "date": "2026-12-16",
+      "commit": "60ba270",
+      "kind": "소스",
+      "tools": [
+        {
+          "name": "Bandit",
+          "version": "1.9.4"
+        },
+        {
+          "name": "Semgrep",
+          "version": "1.189.0"
+        },
+        {
+          "name": "ShellCheck",
+          "version": "0.11.0"
+        }
+      ],
+      "scope": "dboc 패키지와 scripts의 Python 전체(약 10,600줄), 웹 UI JavaScript(Semgrep p/javascript), 설치·실행 셸 스크립트. Semgrep 규칙: p/python, p/javascript, p/secrets, p/security-audit.",
+      "result": "최종 코드(등록 해제 포함, 11,084줄) Bandit 68건: SQL 문자열 조립 45건은 상수·인용 함수·검증된 이름·'?' 자리표시자만 쓰는 오탐(등록 해제에서 새로 생긴 3건도 같음), SHA1 2건은 mysql_native_password 형식 요구(R9), 나머지는 저위험·오탐. Semgrep 4건(같은 SHA1 줄 2건, P-256 키 크기 오탐, 비밀 참조 이름 로그 오탐)으로 변화 없음. ShellCheck는 설치·실행 스크립트가 바뀌지 않아 4d7afc8 결과(경고·오류 0)를 유지. 고칠 실제 결함 0.",
+      "gap": "Semgrep은 bash 파서 한계로 설치 스크립트 일부 줄을 분석하지 못해 ShellCheck로 보완했습니다. 정적 분석은 실행 경로의 논리 결함(권한 판단 등)을 찾지 못하므로 수동 검토(SF-07~SF-10)와 API 시험으로 보완했습니다.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/sast-bandit-after.json"
+        },
+        {
+          "doc": "docs/evidence/20261215/sast-semgrep-after.json"
+        },
+        {
+          "doc": "docs/evidence/20261215/sast-shellcheck.json"
+        }
+      ],
+      "related": []
+    },
+    {
+      "id": "02",
+      "key": "sca",
+      "area": "SCA",
+      "name": "의존성 취약점",
+      "status": "PASS",
+      "date": "2026-12-16",
+      "commit": "60ba270",
+      "kind": "의존성",
+      "tools": [
+        {
+          "name": "pip-audit",
+          "version": "2.10.1"
+        }
+      ],
+      "scope": "requirements.txt 고정 패키지, 개발 가상환경, 설치 스크립트가 격리 컨테이너에 만든 서비스 가상환경. 웹 UI는 외부 JavaScript 패키지·CDN이 없습니다.",
+      "result": "런타임 의존성 알려진 취약점 0. 가상환경 생성 때 들어오는 Ubuntu 기본 setuptools 59.6.0·pip 22.0.2의 공개 권고를 찾아 고정 버전으로 교체(SF-11). requirements 35개를 최종 코드에서 2026-12-16에 다시 확인해 0건(requirements·설치 스크립트는 4d7afc8 이후 변경 없음). 서비스 가상환경 37개 패키지 0건은 4d7afc8 기준.",
+      "gap": "OS 패키지(Python 3.10, OpenSSL, MariaDB, ProxySQL)는 대상 밖이며 설치 환경의 업데이트에 달려 있습니다. 해시 고정(--require-hashes)은 하지 않았습니다.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/sca-pip-audit.json"
+        }
+      ]
+    },
+    {
+      "id": "03",
+      "key": "secret",
+      "area": "Secret Scanning",
+      "name": "비밀정보 노출",
+      "status": "PASS",
+      "date": "2026-12-16",
+      "commit": "60ba270",
+      "kind": "저장소",
+      "tools": [
+        {
+          "name": "Gitleaks",
+          "version": "8.30.1"
+        }
+      ],
+      "scope": "개발 저장소 Git 이력 전체(모든 ref), 공개 저장소 Git 이력, 작업 트리. 공개 릴리스 트리는 릴리스 직전에 다시 검사합니다.",
+      "result": "Git 이력(모든 참조)의 실제 비밀 0. 탐지 5건은 모두 오탐: MariaDB·ProxySQL 공식 패키지 서명 키의 공개 지문 4건(코드 2·증거 파일 2)과 릴리스 검사기를 시험하는 합성 문자열 1건. 작업 트리의 추가 탐지는 git에서 제외된 로컬 Controller 데이터 폴더(자체 서명 TLS 키, 배포 확인용 무작위 표식)로 저장소·공개 대상이 아닙니다.",
+      "gap": "패턴 기반 탐지입니다. 사람이 만든 형식이 특이한 비밀은 놓칠 수 있어, 알려진 값 대조(D3)와 릴리스 파일 허용 목록·누출 검사(scripts/make_release.py)를 함께 씁니다.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/secret-gitleaks.json"
+        }
+      ]
+    },
+    {
+      "id": "04",
+      "key": "dast",
+      "area": "DAST",
+      "name": "실행 중 웹·API 검사",
+      "status": "ACCEPTED RISK",
+      "date": "2026-12-16",
+      "commit": "60ba270",
+      "kind": "격리 네트워크·합성 데이터",
+      "tools": [
+        {
+          "name": "OWASP ZAP",
+          "version": "2.17.1"
+        },
+        {
+          "name": "Temurin JRE",
+          "version": "17.0.21.1"
+        },
+        {
+          "name": "Playwright",
+          "version": "1.66.0"
+        },
+        {
+          "name": "Firefox",
+          "version": "162.0"
+        }
+      ],
+      "scope": "합성 데이터 Controller(수집기·스케줄러 켬)를 별도 네트워크에서 실행하고, 관리자 세션으로 OpenAPI 71개 작업 가져오기 → 스파이더 → 수동·능동 스캔(최대 30분). 수정 전·후와 등록 해제 포함 최종 코드까지 세 번 실행(OpenAPI 75개 작업).",
+      "result": "수정 전: 같은 이름 SSH 키 생성 500 20건(SF-12), CSP 지시어 누락(SF-13), 복제 수집 예외 119건(SF-14) → 모두 수정, 수정 후 500·예외 0. 등록 해제를 포함한 최종 코드(60ba270)에서 세 번째로 실행해 500 0건·예외 0건. 남은 경보: 로그인 SQL 주입 High는 시도 제한 응답 차이로 생긴 오탐(SF-16, 이번에는 같은 /api/login의 2곳), HSTS 미전송 Low는 위험 수용(R8), 사설 IP 표시·타임스탬프는 의도·오탐. 새 등록 해제 경로(/api/{hosts,clusters,proxies}/{id}/forget, forget-impact)에는 퍼징 입력이 약 1,500건 들어갔고 응답은 404·405·422뿐이며 성공한 등록 해제·합성 데이터 변경은 0.",
+      "gap": "실제 노드가 있어야 하는 작업 흐름(배포·백업·복원)은 서버 접속 실패에서 멈춰 끝까지 스캔되지 않았습니다. 등록 해제의 성공 경로는 대상 이름 확인이 필요해 자동 스캔이 도달하지 못했고, 단위 테스트와 격리 화면 검증으로 확인했습니다. 인증 우회·권한 상승 같은 논리 결함은 자동 스캔보다 API 시험(10)이 근거입니다. 수동 침투 테스트는 하지 않았습니다.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/dast-zap.json"
+        }
+      ]
+    },
+    {
+      "id": "05",
+      "key": "malware",
+      "area": "Malware Scanning",
+      "name": "악성코드 검사",
+      "status": "PASS",
+      "date": "2026-12-16",
+      "commit": "60ba270",
+      "kind": "파일",
+      "tools": [
+        {
+          "name": "ClamAV",
+          "version": "1.5.5 (daily 28211)"
+        }
+      ],
+      "scope": "개발 트리와 가상환경(Controller 데이터 폴더 제외), 격리 컨테이너에 설치된 서비스 트리(/opt/dboc, 코드·가상환경 포함).",
+      "result": "최종 코드: 개발 트리(코드·스크립트·시험·문서)와 개발 가상환경 4,450개 파일 감염 0(시그니처 2026-12-14). 이전 실행(4d7afc8)의 9,492개·8,504개 파일도 모두 0.",
+      "gap": "서명 기반 검사입니다. 알려지지 않은 악성코드는 행위 분석(07)과 의존성 검사(02)로 보완합니다. 공개 릴리스 트리는 릴리스 직전에 다시 검사합니다.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/malware-clamav.json"
+        }
+      ]
+    },
+    {
+      "id": "06",
+      "key": "network",
+      "area": "Network Analysis",
+      "name": "네트워크 통신 분석",
+      "status": "PASS",
+      "date": "2026-12-16",
+      "commit": "60ba270",
+      "kind": "격리 네트워크",
+      "tools": [
+        {
+          "name": "AF_PACKET 캡처",
+          "version": "Python 3.10 표준 라이브러리"
+        },
+        {
+          "name": "strace",
+          "version": "5.16"
+        },
+        {
+          "name": "Playwright",
+          "version": "1.66.0"
+        }
+      ],
+      "scope": "별도 네트워크에서 Controller가 실행되는 동안(수집기·스케줄러, 화면 23개 열기, SSH 호스트 키 조회·SSH 테스트, ZAP 능동 스캔) 모든 인터페이스의 패킷과 connect 호출, 브라우저 요청을 기록.",
+      "result": "밖으로 나간 연결은 등록한 합성 서버의 SSH 22번뿐(일부러 실행한 호스트 키 조회). DNS·외부 HTTP·텔레메트리 0. 웹 UI가 다른 출처로 보낸 요청 0(81개 요청 모두 같은 Controller). 등록 해제 포함 최종 코드의 실행에서도 같은 결과이고, 등록 해제는 원격에 접속하지 않으며 새 연결을 만들지 않습니다.",
+      "gap": "실제 노드의 MariaDB 3306·ProxySQL 6032 연결과 배포 작업이 노드에서 여는 공식 저장소 연결은 노드가 없어 관찰하지 못했습니다(4차 실노드 기록에는 있음).",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/network.json"
+        },
+        {
+          "doc": "docs/evidence/20261215/network-final.json"
+        }
+      ]
+    },
+    {
+      "id": "07",
+      "key": "behavior",
+      "area": "Behavior Analysis",
+      "name": "프로세스·파일 행위 분석",
+      "status": "PASS",
+      "date": "2026-12-16",
+      "commit": "60ba270",
+      "kind": "격리 네트워크",
+      "tools": [
+        {
+          "name": "strace",
+          "version": "5.16"
+        }
+      ],
+      "scope": "Controller 서버와 하위 프로세스의 프로세스 실행, 파일 쓰기·이름 변경·삭제·권한 변경, 소켓 연결(DAST 실행 전 구간).",
+      "result": "실행한 프로그램은 서버 자신과, asyncssh가 선택적 암호 라이브러리를 찾는 ldconfig·gcc(가져올 때 5회)뿐. 파일 쓰기는 데이터 폴더·마스터 키·/dev/null·gcc 임시 파일뿐. 등록 해제 포함 최종 코드의 실행에서도 같습니다.",
+      "gap": "SSH로 노드에서 실행되는 원격 명령과 백업·복원 파일 쓰기는 노드가 없어 관찰하지 못했습니다. 원격 명령은 고정 템플릿과 인용을 단위 테스트로 확인합니다.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/behavior.json"
+        },
+        {
+          "doc": "docs/evidence/20261215/behavior-final.json"
+        }
+      ]
+    },
+    {
+      "id": "08",
+      "key": "integrity",
+      "area": "Integrity Check",
+      "name": "무결성 검사",
+      "status": "PASS",
+      "date": "2026-12-15",
+      "commit": "4d7afc8",
+      "kind": "파일",
+      "tools": [
+        {
+          "name": "sha256sum",
+          "version": "GNU coreutils 8.32"
+        },
+        {
+          "name": "GnuPG",
+          "version": "2.2.27"
+        }
+      ],
+      "scope": "웹 UI에 포함한 디자인 시스템 파일(SHA256SUMS), MariaDB·ProxySQL 패키지 서명 키링과 코드에 고정한 서명 키 지문, 공개 릴리스 파일 전체의 SHA-256 목록.",
+      "result": "디자인 시스템 16개 파일 일치. 두 키링 모두 코드에 고정한 서명 키를 포함. 릴리스 파일 목록(SHA256SUMS)은 릴리스 커밋의 파일로 만들어 새로 받은 저장소에서 대조합니다.",
+      "gap": "코드 서명(서명된 태그·릴리스)은 하지 않았습니다. SHA-256 목록은 저장소와 같은 곳에서 받으므로 변조 탐지가 아니라 전송·복사 오류 확인용입니다.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/integrity.json"
+        }
+      ]
+    },
+    {
+      "id": "09",
+      "key": "input",
+      "area": "Input Validation",
+      "name": "입력·명령·경로 검증",
+      "status": "PASS",
+      "date": "2026-12-16",
+      "commit": "60ba270",
+      "kind": "API 시험",
+      "tools": [
+        {
+          "name": "pytest",
+          "version": "9.2.0"
+        },
+        {
+          "name": "FastAPI TestClient",
+          "version": "0.162.5"
+        },
+        {
+          "name": "OWASP ZAP",
+          "version": "2.17.1"
+        }
+      ],
+      "scope": "API 요청 모델(사용자·비밀번호·서버 등록·포트), SQL 콘솔 문장 검사(다중 문장, 닫히지 않은 따옴표, INTO OUTFILE, 실행형 주석, 읽기 모드 쓰기), 식별자·이름, 정적 파일 경로, 로그인 SQL 페이로드, ZAP 퍼징.",
+      "result": "입력 검증 누락을 찾아 고침(SF-09). 수정 후 API 경계 시험 통과, ZAP 능동 스캔 동안 서버 오류(500) 0(최종 코드 포함 세 번). 등록 해제 API는 이름 확인 누락·불일치(422·409), 없는 대상(404), 막힌 상태(409)를 시험하고, 처리되지 않은 DB 제약 오류(500)가 나지 않음을 확인(SF-17~SF-19). 로그인 SQL 주입 경보는 오탐으로 확인(SF-16).",
+      "gap": "원격 명령 템플릿 인자와 백업 경로는 단위 테스트로만 확인했고 실제 노드에서 주입 시험을 하지 않았습니다.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        },
+        {
+          "doc": "docs/evidence/20261215/dast-zap.json"
+        }
+      ]
+    },
+    {
+      "id": "10",
+      "key": "access",
+      "area": "Access Control",
+      "name": "인증·인가·권한 통제",
+      "status": "PASS",
+      "date": "2026-12-16",
+      "commit": "60ba270",
+      "kind": "API 시험",
+      "tools": [
+        {
+          "name": "pytest",
+          "version": "9.2.0"
+        },
+        {
+          "name": "FastAPI TestClient",
+          "version": "0.162.5"
+        }
+      ],
+      "scope": "모든 API 경로를 로그인 없이(401), X-DBOC 헤더 없이(403), 역할별(관리자·운영자·강사·학습자) 호출하는 행렬, 세션 쿠키 속성, 로그아웃·비밀번호 변경 후 세션 폐기, 최초 설정 1회, 로그인 시도 제한, 미등록 계정 해시 비용.",
+      "result": "찾아서 고친 문제: 로그인 시도 제한 없음(SF-07), 미등록 계정 응답 시간 차이(SF-08), 운영자의 장애 주입 허용 지정(SF-10), 시도 제한의 동시 요청 경합(SF-15), 작업 재시도가 관리자 전용 작업의 역할 검사를 우회(SF-21). 등록 해제는 관리자 전용이고 비관리자는 모든 새 경로에서 403. 수정 후 접근 통제 시험 23개 포함 전체 130개 통과.",
+      "gap": "시도 제한은 Controller 메모리에 있어 재시작하면 초기화되고, SSH 포워딩으로 접속하면 모든 사용자가 같은 주소로 보입니다(R10). 외부 인증(SSO·MFA)은 없습니다.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    }
+  ],
+  "product_checks": [
+    {
+      "id": "D1",
+      "name": "SSH 호스트 키 고정과 불일치 차단",
+      "status": "PASS",
+      "date": "2026-12-07",
+      "commit": "b2a209b",
+      "kind": "실노드",
+      "tools": [
+        {
+          "name": "asyncssh",
+          "version": "2.24.2"
+        },
+        {
+          "name": "scripts/regression_phase1.py",
+          "version": ""
+        }
+      ],
+      "scope": "신뢰 전 연결 거부, 지문 대조 후 신뢰, 위조 키를 고정했을 때 연결 차단(hostkey_mismatch).",
+      "result": "DBOC 지문이 노드의 호스트 키 지문·Controller known_hosts와 일치했고, 위조 키 고정 시 연결이 차단됐습니다.",
+      "gap": "2·3차에 추가한 노드도 같은 절차로 신뢰했지만 위조 키 차단을 다시 시험하지는 않았습니다.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md",
+          "section": "1차 — Controller와 Standalone"
+        }
+      ]
+    },
+    {
+      "id": "D2",
+      "name": "DB 계정 비밀번호가 binlog·작업 로그에 평문으로 남지 않음",
+      "status": "PASS",
+      "date": "2026-12-09",
+      "commit": "3c589cc",
+      "kind": "실노드",
+      "tools": [
+        {
+          "name": "binlog 내용 검색",
+          "version": "MariaDB 11.8.10"
+        }
+      ],
+      "scope": "DBOC가 만드는 계정(관리·모니터·복제·ProxySQL)의 생성·변경 문장, 작업 로그의 SHOW GRANTS 출력.",
+      "result": "세 노드의 최근 binlog에 평문 IDENTIFIED BY 0건. 계정 문장은 sql_log_bin=0과 Controller에서 계산한 해시로만 실행됩니다.",
+      "gap": "SQL 콘솔 쓰기 모드로 사람이 직접 실행한 문장은 MariaDB 특성상 binlog에 그대로 남습니다(R6).",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md",
+          "section": "5차 — 기술 감수와 Maestro 통합"
+        },
+        {
+          "doc": "docs/VERIFICATION.md",
+          "section": "1차 — Controller와 Standalone"
+        }
+      ]
+    },
+    {
+      "id": "D3",
+      "name": "비밀정보 비노출 (로그·감사·작업 파라미터·DB)",
+      "status": "PASS",
+      "date": "2026-12-09",
+      "commit": "3c589cc",
+      "kind": "실노드",
+      "tools": [
+        {
+          "name": "알려진 값 대조 검색",
+          "version": ""
+        }
+      ],
+      "scope": "저장소(추적·미추적), Controller 로그, SQLite 전 테이블, 작업 파라미터.",
+      "result": "관리자 비밀번호·개인키 문자열 0건, 작업 파라미터에 secret_*·password 키 0건.",
+      "gap": "알려진 값을 찾는 방식입니다. 패턴 기반 비밀 탐지는 공통 03(Gitleaks)에서 따로 했습니다.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md",
+          "section": "5차 — 기술 감수와 Maestro 통합"
+        }
+      ]
+    },
+    {
+      "id": "D4",
+      "name": "작업 승인·파괴적 작업의 사람 확인",
+      "status": "PASS",
+      "date": "2026-12-07",
+      "commit": "b2a209b",
+      "kind": "실노드",
+      "tools": [
+        {
+          "name": "scripts/regression_phase1.py",
+          "version": ""
+        }
+      ],
+      "scope": "원격 변경은 계획 → 승인 → 실행 순서이며, 중간·높은 위험 작업은 대상 서버 이름을 입력해야 승인됩니다.",
+      "result": "1차 실노드 회귀 20/20에서 잘못된 서버 이름으로는 승인이 거부되고 올바른 이름으로만 실행됨을 확인했습니다. 5차(2026-12-09) 같은 회귀에서도 20/20.",
+      "gap": "역할별 승인 권한은 1.1에서 API 시험으로 확인했습니다(공통 10). 실노드에서 역할별로 다시 시험하지는 않았습니다.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md",
+          "section": "1차 — Controller와 Standalone"
+        },
+        {
+          "doc": "docs/VERIFICATION.md",
+          "section": "5차 — 기술 감수와 Maestro 통합"
+        }
+      ]
+    },
+    {
+      "id": "D5",
+      "name": "설치 스크립트를 root로 실행할 때 외부 Python 모듈을 불러오지 않음",
+      "status": "PASS",
+      "date": "2026-12-15",
+      "commit": "4d7afc8",
+      "kind": "격리 컨테이너",
+      "tools": [
+        {
+          "name": "util-linux unshare",
+          "version": "2.37.2"
+        },
+        {
+          "name": "ubuntu-base",
+          "version": "22.04.5"
+        }
+      ],
+      "scope": "악성 모듈 15개를 둔 디렉터리에서 root로 설치·업그레이드(sudo -E로 PYTHONPATH가 그 디렉터리를 가리키는 경우 포함). 대조 실험으로 이전 스크립트(281906f)를 같은 조건에서 실행.",
+      "result": "모든 단계에서 심은 모듈 0건 로드(29/29). 이전 스크립트는 심은 모듈을 불러와 시험이 결함을 잡는 것을 확인(2/2). 1.1(pip·setuptools 고정, 4d7afc8)에서 같은 시나리오를 다시 실행해 29/29, 서비스 가상환경 pip 26.3·setuptools 84.2.1.",
+      "gap": "컨테이너는 VM과 다릅니다. systemd 대역을 썼고 서비스 계정 전환·재부팅은 시험하지 않았습니다(D7).",
+      "evidence": [
+        {
+          "doc": "docs/RELEASE.md",
+          "section": "설치 스크립트 격리 컨테이너 검증"
+        }
+      ]
+    },
+    {
+      "id": "D6",
+      "name": "화면 이동 경합: 늦게 끝난 화면이 다른 작업의 승인 버튼에 연결되지 않음",
+      "status": "PASS",
+      "date": "2026-12-15",
+      "commit": "b0b95b1",
+      "kind": "브라우저",
+      "tools": [
+        {
+          "name": "Playwright",
+          "version": "1.66.0"
+        },
+        {
+          "name": "Firefox",
+          "version": "162.0"
+        },
+        {
+          "name": "scripts/nav_race_verify.py",
+          "version": ""
+        }
+      ],
+      "scope": "작업 A의 응답을 붙잡아 둔 채 작업 B로 이동한 뒤 A를 풀어 줌. 개요 → SQL 콘솔도 같은 방식.",
+      "result": "10/10. B가 그대로 남고 B의 버튼마다 처리기 1개, A의 폴링 중단. 수정 전 코드에서는 같은 검사가 실패(버튼 하나에 처리기 2개).",
+      "gap": "Controller DB 사본으로 띄운 격리 인스턴스에서 확인했습니다. Firefox 외 브라우저는 시험하지 않았습니다.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md",
+          "section": "1.1.0 준비 — 화면·설치·보안 검증"
+        }
+      ]
+    },
+    {
+      "id": "D7",
+      "name": "실제 VM에서 systemd 설치·서비스 계정 전환·재부팅",
+      "status": "NOT TESTED",
+      "date": null,
+      "commit": null,
+      "kind": "",
+      "tools": [],
+      "scope": "User=dboc 실행, 파일 소유권, NoNewPrivileges, 재시작 정책, 부팅 후 자동 시작.",
+      "result": "",
+      "gap": "새 Ubuntu 22.04 VM이 필요합니다. 운영 중인 Controller VM에서는 설치 스크립트를 실행하지 않습니다.",
+      "evidence": []
+    },
+    {
+      "id": "P8",
+      "name": "등록 해제: 원격을 바꾸지 않고, 영향 범위·이름 확인·이력 보존을 지킴",
+      "status": "PASS",
+      "date": "2026-12-16",
+      "commit": "60ba270",
+      "kind": "단위 테스트·격리 인스턴스",
+      "tools": [
+        {
+          "name": "pytest",
+          "version": "9.2.0"
+        },
+        {
+          "name": "Playwright",
+          "version": "1.66.0"
+        },
+        {
+          "name": "Firefox",
+          "version": "162.0"
+        }
+      ],
+      "scope": "asyncssh·PyMySQL 접속을 막은 상태에서 세 단계(접속 계층·클러스터·서버) 해제가 원격에 접속하지 않는지, 관리자만 실행되는지, 이름이 틀리면 거부되는지, 해제 뒤 작업·감사·이벤트·백업 기록이 남는지, 번호가 재사용되어도 이전 비밀·계획이 넘어가지 않는지.",
+      "result": "35개 단위 테스트와 격리 화면 41/41 통과. 원격 접속 0, 비관리자 403, 이름 불일치 거부.",
+      "gap": "실제 노드가 등록된 Controller에서는 실행하지 않았습니다(운영 데이터 보호).",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    },
+    {
+      "id": "P9",
+      "name": "계정 복구: 로컬 터미널에서 비밀번호만 교체하고 다른 데이터·비밀을 건드리지 않음",
+      "status": "PASS",
+      "date": "2026-12-16",
+      "commit": "7a73590",
+      "kind": "단위 테스트·격리 사본",
+      "tools": [
+        {
+          "name": "pytest",
+          "version": "9.2.0"
+        },
+        {
+          "name": "Bandit",
+          "version": "1.9.4"
+        },
+        {
+          "name": "Semgrep",
+          "version": "1.189.0"
+        }
+      ],
+      "scope": "python -m dboc.recovery reset-password: 터미널 없으면 거부, 비밀번호는 getpass 두 번만(인수·파이프 불가), 변경 전 무결성 검사와 소유자 전용 백업, 한 트랜잭션에서 해시·그 계정 세션·감사 1건만 변경하고 다른 모든 테이블의 지문이 같지 않으면 취소, 손상된 DB·없는 계정·비활성 계정, 출력·감사·백업에 비밀번호 원문 없음. 검증된 Controller 백업의 사본에서도 실행해 다른 테이블 변경 0 확인.",
+      "result": "9개 단위 테스트 통과(전체 139개). Bandit B608 1건은 오탐(SQLite 자신의 테이블 이름), Semgrep 0건.",
+      "gap": "운영 Controller에서의 실행은 사용자가 로컬 터미널에서 직접 합니다(비밀번호 입력 필요). 이 도구는 데이터 폴더에 쓸 수 있는 사람이면 누구나 실행할 수 있어 폴더·마스터 키의 파일 권한이 곧 복구 권한입니다(R15).",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        },
+        {
+          "doc": "docs/evidence/20261215/sast-bandit-final.json"
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "SF-01",
+      "title": "계정 생성 문장의 비밀번호가 binlog에 평문으로 기록됨",
+      "severity": "High",
+      "found_on": "2026-12-07",
+      "found_by": "1차 실노드 검증",
+      "state": "fixed",
+      "fixed_in": "b2a209b",
+      "risk": "binlog를 읽을 수 있는 사람과, 처음부터 binlog를 따라오는 Replica에 DBOC 관리 계정 비밀번호가 노출될 수 있었음.",
+      "fix": "노드 로컬 계정 문장에 sql_log_bin=0, 비밀번호는 Controller에서 계산한 해시로 전달(IDENTIFIED BY PASSWORD). 노출된 비밀번호는 교체.",
+      "retest": "새 비밀번호·해시의 binlog 기록 0건, 옛 비밀번호 인증 거부. 5차에서 세 노드 binlog 평문 0건.",
+      "residual": "수정 전 binlog 파일에 옛(무효화된) 비밀번호가 남아 있어 자동 만료에 맡겼습니다(R5).",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md",
+          "section": "1차 — Controller와 Standalone"
+        }
+      ]
+    },
+    {
+      "id": "SF-02",
+      "title": "작업 로그에 비밀번호 해시가 기록됨",
+      "severity": "Medium",
+      "found_on": "2026-12-07",
+      "found_by": "1차 실노드 검증",
+      "state": "fixed",
+      "fixed_in": "b2a209b",
+      "risk": "SHOW GRANTS 출력의 비밀번호 해시가 로그에 남아 오프라인 대입 공격 재료가 될 수 있었음.",
+      "fix": "로그 마스킹 규칙 추가, 이미 기록된 1줄은 감사 기록을 남기고 소급 마스킹.",
+      "retest": "작업 로그에 해시 0건. 마스킹 단위 테스트 추가.",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md",
+          "section": "1차 — Controller와 Standalone"
+        }
+      ]
+    },
+    {
+      "id": "SF-03",
+      "title": "비밀번호 변경 입력이 화면에 평문으로 보임",
+      "severity": "Low",
+      "found_on": "2026-12-07",
+      "found_by": "1차 웹 UI 검증",
+      "state": "fixed",
+      "fixed_in": "b2a209b",
+      "risk": "브라우저 prompt()로 받아 입력한 새 비밀번호가 어깨너머로 보일 수 있었음.",
+      "fix": "type=password 입력과 확인 입력이 있는 폼으로 교체. 이후 모든 비밀번호 입력은 같은 규칙을 따름.",
+      "retest": "임시 계정으로 UI 흐름 검증(변경 후 기존 비밀번호 401, 새 비밀번호 200, 기존 세션 폐기). 브라우저 검사(proxy_ui_verify)가 비밀번호 입력이 모두 type=password인지 확인.",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md",
+          "section": "1차 — Controller와 Standalone"
+        }
+      ]
+    },
+    {
+      "id": "SF-04",
+      "title": "스크립트의 Python 보조 명령이 실행한 디렉터리의 모듈을 불러옴 (CWE-427)",
+      "severity": "Medium",
+      "found_on": "2026-12-15",
+      "found_by": "커밋 후 자동 보안 검토",
+      "state": "fixed",
+      "fixed_in": "3c60774",
+      "risk": "설치 스크립트를 root로 실행한 디렉터리에 같은 이름의 Python 파일이 있으면 root 권한으로 실행될 수 있었음.",
+      "fix": "설치·실행 스크립트의 모든 Python 보조 명령을 격리 모드(-I)로 실행.",
+      "retest": "정적 테스트(보조 명령의 -I 여부) 추가, 격리 컨테이너에서 악성 모듈 0건 로드(D5).",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/RELEASE.md",
+          "section": "1.1.0-maestro"
+        }
+      ]
+    },
+    {
+      "id": "SF-05",
+      "title": "설치 업그레이드 경로가 PYTHONPATH의 모듈을 불러옴",
+      "severity": "Medium",
+      "found_on": "2026-12-15",
+      "found_by": "격리 컨테이너 설치 검증",
+      "state": "fixed",
+      "fixed_in": "1875277",
+      "risk": "sudo -E처럼 환경을 유지한 채 설치를 실행하면, 릴리스 import 확인 단계가 PYTHONPATH가 가리키는 모듈을 서비스 계정으로 불러왔음.",
+      "fix": "해당 단계를 python -E -s로 실행해 환경 변수와 사용자 site 경로를 무시.",
+      "retest": "같은 컨테이너 시나리오에서 sudo -E 재설치 포함 29/29, 심은 모듈 0건.",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/RELEASE.md",
+          "section": "설치 스크립트 격리 컨테이너 검증"
+        }
+      ]
+    },
+    {
+      "id": "SF-06",
+      "title": "늦게 끝난 화면이 현재 화면의 승인·재시도 버튼에 처리기를 붙임",
+      "severity": "Medium",
+      "found_on": "2026-12-15",
+      "found_by": "커밋 후 자동 보안 검토",
+      "state": "fixed",
+      "fixed_in": "b0b95b1",
+      "risk": "작업 A를 열었다가 바로 작업 B로 옮기면, A의 응답이 늦게 도착할 때 A의 처리기가 B의 버튼에 붙어 사용자가 보는 것과 다른 작업에 요청이 갈 수 있었음.",
+      "fix": "모든 화면이 자기 컨테이너 안에서만 요소를 찾고, 화면의 타이머는 컨테이너가 사라지면 멈춤.",
+      "retest": "nav_race_verify 10/10(수정 전 실패 재현), 정적 테스트가 문서 전체 조회를 금지(D6).",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md",
+          "section": "1.1.0 준비 — 화면·설치·보안 검증"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-15",
+      "id": "SF-07",
+      "title": "로그인 시도 제한이 없고 비밀번호 해시 계산이 동시에 무제한 실행됨",
+      "severity": "Medium",
+      "found_by": "Security Assurance 수동 코드 검토(접근 통제)",
+      "state": "fixed",
+      "fixed_in": "056b22c",
+      "risk": "관리자 비밀번호를 빠르게 대입할 수 있었고, 동시 로그인 요청마다 scrypt(약 64 MB·수십 ms)가 돌아 서버 자원을 소모시킬 수 있었음.",
+      "fix": "클라이언트 주소별 20회, 주소+계정별 5회 실패(10분 창)를 넘으면 비밀번호 확인 전에 429와 Retry-After로 거부하고 감사 로그(auth.login-throttled)를 남김. scrypt 동시 실행 4개로 제한.",
+      "retest": "API 시험: 5회 실패 후 429, Retry-After, 감사 기록, 다른 주소·다른 계정 분리. 브라우저에서 로그인 화면에 남은 대기 시간 안내 표시.",
+      "residual": "R10.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-15",
+      "id": "SF-08",
+      "title": "없는 계정 이름에 대한 로그인 응답이 더 빨라 계정 존재 여부가 드러남",
+      "severity": "Low",
+      "found_by": "Security Assurance 수동 코드 검토(접근 통제)",
+      "state": "fixed",
+      "fixed_in": "056b22c",
+      "risk": "없는 이름은 해시 계산 없이 바로 거부되어, 응답 시간으로 관리자 계정 이름을 추측할 수 있었음.",
+      "fix": "없는 계정도 미리 만든 대체 해시로 같은 scrypt 계산을 한 번 수행.",
+      "retest": "API 시험: 있는 계정·없는 계정 모두 scrypt 1회.",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-15",
+      "id": "SF-09",
+      "title": "사용자·비밀번호·서버 등록 API의 입력 형식 검증 누락",
+      "severity": "Low",
+      "found_by": "Security Assurance API 시험(입력 검증)",
+      "state": "fixed",
+      "fixed_in": "056b22c",
+      "risk": "관리자 화면 밖에서 임의 문자·길이의 사용자 이름, 정해지지 않은 역할 값, 매우 긴 비밀번호(해시 비용), 범위 밖 SSH 포트가 저장될 수 있었음.",
+      "fix": "사용자 이름 형식·길이, 역할 목록, 비밀번호 256자, 포트 1~65535, 사이트 이름 길이를 요청 모델에서 검사(422).",
+      "retest": "API 경계 시험 통과, ZAP 퍼징 중 500 0.",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-15",
+      "id": "SF-10",
+      "title": "운영자가 서버를 등록하면서 장애 주입 허용(lab-safe)을 켤 수 있음",
+      "severity": "Medium",
+      "found_by": "Security Assurance 수동 코드 검토(접근 통제)",
+      "state": "fixed",
+      "fixed_in": "056b22c",
+      "risk": "lab-safe는 프로세스 강제 종료 같은 장애 주입을 허용하는 관리자 전용 표시인데, 등록 API에서는 운영자도 지정할 수 있었음.",
+      "fix": "등록 때 lab-safe 지정도 관리자만 가능(403).",
+      "retest": "API 시험: 운영자 403, 관리자 허용.",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-15",
+      "id": "SF-11",
+      "title": "가상환경에 공개 권고가 있는 기본 패키징 도구(setuptools 59.6.0, pip 22.0.2)가 남음",
+      "severity": "Medium",
+      "found_by": "pip-audit(SCA)",
+      "state": "fixed",
+      "fixed_in": "4d7afc8",
+      "risk": "Ubuntu 22.04의 python3 -m venv가 넣는 도구입니다. 실행 중에는 쓰지 않지만, 설치 중 오래된 pip가 패키지를 내려받아 풀 때 경로·압축 처리 권고에 노출됨.",
+      "fix": "requirements.txt에 setuptools 84.2.1(056b22c)과 pip 26.3(4d7afc8)을 고정하고, 설치 스크립트·실행 스크립트·설치 문서가 pip를 먼저 단독으로 교체한 뒤 나머지를 설치.",
+      "retest": "개발·서비스 가상환경 pip-audit 0건. 격리 컨테이너 설치 29/29, 서비스 가상환경 pip 26.3·setuptools 84.2.1. 순서는 테스트가 검사.",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/sca-pip-audit.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-15",
+      "id": "SF-12",
+      "title": "같은 이름의 SSH 키를 만들면 서버 오류(500)와 함께 참조 없는 암호화 개인키가 남음",
+      "severity": "Low",
+      "found_by": "OWASP ZAP 능동 스캔(DAST)",
+      "state": "fixed",
+      "fixed_in": "056b22c",
+      "risk": "키는 마스터 키로 암호화돼 있지만, 어떤 자격 증명도 가리키지 않는 개인키가 저장소에 쌓였음.",
+      "fix": "이름 중복을 먼저 확인해 409/400으로 거부하고, 저장이 실패하면 방금 넣은 비밀을 지움.",
+      "retest": "수정 후 ZAP 실행에서 500 0건(전 20건). API 시험이 비밀 수 불변을 확인.",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/dast-zap.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-15",
+      "id": "SF-13",
+      "title": "CSP에 기본값으로 대체되지 않는 지시어(base-uri, form-action)가 없음",
+      "severity": "Low",
+      "found_by": "OWASP ZAP 수동 스캔(DAST)",
+      "state": "fixed",
+      "fixed_in": "056b22c",
+      "risk": "주입된 base 태그나 폼이 다른 주소로 요청을 보내는 것을 CSP가 막지 못했음(인라인 스크립트·스타일 금지는 이미 적용).",
+      "fix": "base-uri 'none', form-action 'self' 추가.",
+      "retest": "수정 후 ZAP 실행에서 경보 사라짐. 헤더 시험이 페이지·API·정적 파일에서 확인.",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/dast-zap.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-15",
+      "id": "SF-14",
+      "title": "server_id를 모르는 Primary 하나가 모든 클러스터의 복제 수집을 멈춤",
+      "severity": "Low",
+      "found_by": "DAST 격리 인스턴스 서버 로그",
+      "state": "fixed",
+      "fixed_in": "5cdbf53",
+      "risk": "가져오기(Import)한 노드가 server_id 0을 보고하면 10초마다 예외가 나서 다른 클러스터의 복제 지연·경보까지 갱신되지 않았음(모니터링 가용성).",
+      "fix": "그 노드의 하트비트 지연과 errant GTID 판정만 '미측정'으로 두고 수집을 계속함.",
+      "retest": "회귀 테스트 추가(수정 전 실패 확인). 수정 후 DAST 실행에서 예외 0건(전 119건).",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/dast-zap.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-15",
+      "id": "SF-15",
+      "title": "로그인 시도 제한의 확인과 기록이 분리돼 동시 요청이 한도를 넘을 수 있음",
+      "severity": "Medium",
+      "found_by": "커밋 후 자동 보안 검토(056b22c)",
+      "state": "fixed",
+      "fixed_in": "74c8b79",
+      "risk": "SF-07 첫 수정에서 한도 확인과 실패 기록 사이에 해시 계산이 있어, 동시에 보낸 추측이 모두 확인을 통과할 수 있었고, 조회만으로도 기록 표가 커졌음.",
+      "fix": "확인과 예약을 한 잠금 안에서 처리(성공하면 예약 반환), 조회는 읽기 전용, 표 크기 상한에서 오래된 항목부터 제거.",
+      "retest": "50개 동시 추측 중 정확히 5개만 통과, 조회 3만 회 후 표 크기 불변, 상한 유지.",
+      "residual": "R10.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-15",
+      "id": "SF-16",
+      "title": "로그인 API SQL 주입 경보 (ZAP, High)",
+      "severity": "High",
+      "found_by": "OWASP ZAP 능동 스캔(DAST)",
+      "state": "false_positive",
+      "risk": "ZAP이 사용자 이름에 참·거짓 조건을 넣었을 때 응답이 달라졌다고 보고함.",
+      "fix": "해당 없음: 사용자 조회는 매개변수 쿼리입니다. 스캔 중 로그인 시도 제한이 401을 429로 바꿔 생긴 차이였습니다(401 40건 뒤 429 329건).",
+      "retest": "시도 제한을 비운 상태에서 SQL 페이로드 7종이 모두 같은 401을 받고 로그인되지 않음을 시험으로 확인.",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/dast-zap.json"
+        },
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-15",
+      "id": "SF-17",
+      "title": "클러스터 등록 해제가 복제 구성에서 500으로 실패하고 저장된 비밀이 남음",
+      "severity": "Medium",
+      "found_by": "코드 검토·기능 시험 (등록 해제 분석)",
+      "state": "fixed",
+      "fixed_in": "763a47d",
+      "risk": "복제 링크가 서비스를 가리키는 외래 키 때문에 DB가 삭제를 거부해 500이 났습니다. 일부 경로에서는 클러스터·서비스 계정의 암호화된 비밀이 고아로 남을 수 있었습니다.",
+      "fix": "클러스터 해제를 한 트랜잭션으로 묶어 접속 계층 → 링크 → 서비스 → 클러스터 순서로 지우고, 다른 서비스가 쓰지 않는 비밀만 같은 트랜잭션에서 삭제합니다. 막힌 상태는 사유와 함께 409로 응답하고 아무것도 지우지 않습니다.",
+      "retest": "tests/test_unregister.py: 복제 3노드 합성 클러스터의 해제 순서, 외래 키 거부 시 전체 되돌림, 공유 비밀 보존, 비밀 값이 응답에 나오지 않음.",
+      "residual": "없음(R13).",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-15",
+      "id": "SF-18",
+      "title": "서버 삭제가 이름 확인 없이 실행되고 참조가 있으면 500",
+      "severity": "Medium",
+      "found_by": "코드 검토·기능 시험 (등록 해제 분석)",
+      "state": "fixed",
+      "fixed_in": "763a47d",
+      "risk": "DELETE /api/hosts/{id}는 확인 입력이 없었고, 서비스·접속 계층 인스턴스가 참조하는 서버는 DB 제약 오류가 처리되지 않아 500이 났습니다.",
+      "fix": "DELETE를 없애고 영향 범위 조회(forget-impact)와 대상 이름 확인이 필요한 POST forget으로 바꿨습니다. 서비스·인스턴스·진행 중 작업이 있으면 409와 사유를 돌려줍니다. 관리자 전용.",
+      "retest": "tests/test_unregister.py와 tests/test_security_api.py의 접근 통제 표(비관리자 403), 격리 화면 검증 41/41.",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-15",
+      "id": "SF-19",
+      "title": "클러스터 없는 백업의 복원 요청이 500",
+      "severity": "Low",
+      "found_by": "코드 검토·기능 시험 (등록 해제 분석)",
+      "state": "fixed",
+      "fixed_in": "763a47d",
+      "risk": "클러스터 등록을 해제한 뒤 남은 백업을 복원하면 cluster_id가 비어 처리되지 않은 예외로 500이 났습니다.",
+      "fix": "클러스터가 없는 백업의 복원·검증은 409와 안내로 거부합니다(파일은 그대로 보존).",
+      "retest": "tests/test_unregister.py: 클러스터 없는 백업 복원 → 409.",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-16",
+      "id": "SF-20",
+      "title": "등록 해제 뒤 번호(id) 재사용으로 이전 대상의 비밀·계획·재시도가 다른 대상에 적용될 위험",
+      "severity": "High",
+      "found_by": "설계 검토와 자동 보안 검토(여러 차례)",
+      "state": "fixed",
+      "fixed_in": "60ba270",
+      "risk": "SQLite는 지운 행의 번호를 다음 행에 줍니다. 번호로 이름을 짓는 비밀(proxy:<번호>:*), 번호로 가리키는 이벤트·백업 정책·승인 대기 계획·끝난 작업의 재시도·수집기 상태·배포 uuid가 새로 등록한 다른 서버·클러스터에 붙거나 적용될 수 있었습니다.",
+      "fix": "등록 해제는 진행·승인 대기 작업이 하나라도 있으면 거부합니다. 비밀은 같은 트랜잭션에서 삭제하고, 이벤트는 retired:*로 옮기고, 백업은 정책 연결을 끊고 정리 대상에서 뺍니다(정리 쿼리도 정책의 클러스터로 한정). 작업 생성·승인·재시도 때 가리키는 대상이 아직 있고 더 새롭지 않은지 확인합니다. 해제한 배포의 uuid는 기록해 다시 적용을 거부하고, service-control은 계획한 서비스를 기억해 실행 직전에 다시 확인합니다. 수집기 상태도 지웁니다.",
+      "retest": "tests/test_unregister.py(id 재사용 시나리오, 계획 중 해제, 승인·재시도 거부, 배포 uuid, service-control 재확인, 수집기 상태): 35개 통과.",
+      "residual": "이전 버전이 해제한 배포는 기록이 없어 상태로만 판단(R13).",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-16",
+      "id": "SF-21",
+      "title": "작업 재시도가 관리자 전용 작업 유형의 역할 검사를 우회",
+      "severity": "Medium",
+      "found_by": "자동 보안 검토 (등록 해제 검토 중)",
+      "state": "fixed",
+      "fixed_in": "e59205d",
+      "risk": "POST /api/jobs/{id}/retry는 운영자 권한이면 호출할 수 있고, 저장된 파라미터로 작업을 다시 만들기 때문에 관리자만 만들 수 있는 유형(restore, galera-*, proxy-deploy·configure·user)을 운영자가 시작할 수 있었습니다.",
+      "fix": "관리자 전용 유형 목록(ADMIN_JOB_TYPES)을 두고 재시도에도 같은 역할을 요구합니다. 목록은 관리자 전용 경로가 만드는 작업 유형과 일치하는지 테스트가 비교합니다.",
+      "retest": "tests/test_security_api.py: 운영자가 restore·proxy-deploy·galera-create 재시도 시 403, 목록과 경로 동기화.",
+      "residual": "없음.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    }
+  ],
+  "residual_risks": [
+    {
+      "id": "R1",
+      "text": "HTTPS 인증서는 설치 때 만든 자체 서명 인증서입니다. 브라우저 경고에 익숙해지면 가짜 인증서를 받아들일 위험이 있으므로, 여러 사람이 쓰는 환경에서는 기관 인증서로 교체해야 합니다.",
+      "doc": "docs/INSTALL.md"
+    },
+    {
+      "id": "R2",
+      "text": "실습 환경은 DB 노드에 NOPASSWD 전체 sudo를 씁니다. 운영 보안 모델이 아니며 Preflight가 경고로 표시합니다. 운영에서는 sudo 범위를 줄여야 합니다.",
+      "doc": "docs/QUICKSTART.md"
+    },
+    {
+      "id": "R3",
+      "text": "ProxySQL 관리 포트 6032는 Controller와 피어 접속을 위해 LAN에 열리고 TLS가 없습니다(무작위 자격 증명). DBOC는 SSH가 끊길 수 있는 방화벽 변경을 하지 않으므로, 운영자가 방화벽으로 Controller와 피어 주소만 허용해야 합니다.",
+      "doc": "docs/VERIFICATION.md"
+    },
+    {
+      "id": "R4",
+      "text": "논리 백업은 Controller 디스크 한 곳에만 보관합니다. 외부 보관(오프사이트)과 백업 암호화는 구현하지 않았습니다.",
+      "doc": "docs/VERIFICATION.md"
+    },
+    {
+      "id": "R5",
+      "text": "SF-01 수정 전 binlog 파일에 옛 관리 계정 비밀번호(교체되어 무효)가 남아 있었습니다. 사용자 결정으로 수동 삭제 없이 7일 자동 만료에 맡겼고, 실제 삭제는 확인하지 않았습니다.",
+      "doc": "docs/VERIFICATION.md"
+    },
+    {
+      "id": "R6",
+      "text": "SQL 콘솔 쓰기 모드로 실행한 문장은 MariaDB 특성상 binlog에 그대로 남습니다. 콘솔은 감사 기록의 비밀번호 리터럴만 가립니다. 계정 관리에는 콘솔 대신 DBOC 작업을 써야 합니다.",
+      "doc": "docs/VERIFICATION.md"
+    },
+    {
+      "id": "R7",
+      "text": "Galera 복제·SST 전송 암호화와 ProxySQL 관리 인터페이스 TLS는 자동 구성하지 않습니다. 노드 사이 통신은 신뢰할 수 있는 사설망을 전제로 합니다.",
+      "doc": "README.md"
+    },
+    {
+      "id": "R8",
+      "text": "HSTS 헤더를 보내지 않습니다(ZAP Low, 위험 수용). 기본 접속은 SSH 포워딩으로 연 localhost이며, localhost에 HSTS를 주면 같은 브라우저의 다른 localhost 포트까지 HTTPS가 강제됩니다. 관리망에 직접 열 때는 앞단 프록시에서 HSTS를 설정하세요.",
+      "doc": "docs/evidence/20261215/dast-zap.json"
+    },
+    {
+      "id": "R9",
+      "text": "DBOC가 만드는 MariaDB 계정은 mysql_native_password(SHA1 기반 형식)를 씁니다. 평문을 binlog에 남기지 않으려고 Controller에서 해시를 계산하는 방식이며, 더 강한 인증 플러그인(ed25519 등)으로의 전환은 하지 않았습니다.",
+      "doc": "docs/evidence/20261215/sast-bandit-after.json"
+    },
+    {
+      "id": "R10",
+      "text": "로그인 시도 제한은 Controller 메모리에 있어 재시작하면 초기화됩니다. 기본 접속인 SSH 포워딩에서는 모든 사용자가 같은 주소(127.0.0.1)로 보입니다. 그래서 한 계정 이름으로 5번 실패하면 그 계정이, 어떤 이름으로든 10분 안에 20번 실패하면 포워딩으로 들어오는 모든 사용자의 로그인이 최대 10분 막힙니다(서비스 거부 위험). 풀려면 기다리거나 Controller를 재시작합니다. 여러 사람이 쓰는 환경에서는 사용자별 접속 경로를 나누거나 외부 인증을 두는 것이 좋습니다.",
+      "doc": "docs/evidence/20261215/tests.json"
+    },
+    {
+      "id": "R11",
+      "text": "1.1에서 바뀐 코드(로그인 시도 제한, 입력 검증, 자격 증명 이름 중복, 수집기 예외 처리, 설치 시 pip 교체, 서버·클러스터·접속 계층 등록 해제)는 실제 DB 노드에서 다시 검증하지 않았습니다. 단위·API 테스트, 격리 인스턴스, 격리 컨테이너로만 확인했습니다.",
+      "doc": "docs/VERIFICATION.md"
+    },
+    {
+      "id": "R12",
+      "text": "Architecture Explorer 애니메이션의 단계 순서와 데이터 전달 경로를 공식 동작과 전수 대조하는 감수는 후속 단계로 미뤘습니다. 교육용 시뮬레이션이며 화면에도 이 한계를 표시합니다.",
+      "doc": "docs/VERIFICATION.md"
+    },
+    {
+      "id": "R13",
+      "text": "서버·클러스터·접속 계층 등록 해제는 되돌릴 수 없습니다. DBOC의 메타데이터만 지우고 원격은 바꾸지 않지만, 삭제된 DB 계정·ProxySQL 비밀의 사본은 해제 전 Controller 백업에서만 복원할 수 있고, 다시 등록해도 관리 모드는 자동으로 복원되지 않습니다. 해제한 대상을 가리키던 끝난 작업은 다시 실행할 수 없습니다. 이전 버전이 해제한 배포는 기록(retired_deployments)이 없어 '성공한 배포의 클러스터가 없을 때'로만 판단합니다.",
+      "doc": "docs/INSTALL.md"
+    },
+    {
+      "id": "R14",
+      "text": "등록 해제의 성공 경로는 자동 DAST가 도달하지 못했고(대상 이름 확인 필요), 격리 인스턴스·단위 테스트로만 확인했습니다. 실제 노드가 등록된 Controller에서는 실행하지 않았습니다.",
+      "doc": "docs/VERIFICATION.md"
+    },
+    {
+      "id": "R15",
+      "text": "계정 복구 CLI는 기존 비밀번호 없이 관리자 비밀번호를 바꿉니다. Controller의 데이터 폴더에 쓸 수 있는 사람(같은 OS 사용자 또는 root)만 실행할 수 있으며, 그 사람은 이미 DB 파일을 직접 고칠 수 있습니다. 데이터 폴더와 마스터 키의 권한(0700/0600)을 지키고, 감사 로그의 user.password-reset 기록을 확인하세요.",
+      "doc": "docs/INSTALL.md"
+    }
+  ],
+  "functional_tests": [
+    {
+      "id": "T1",
+      "name": "단위·API 테스트 (L0)",
+      "kind": "L0",
+      "date": "2026-12-16",
+      "commit": "7a73590",
+      "tools": "pytest 9.2.0, Python 3.10.12",
+      "result": "139 / 139 통과 (최종 코드). 4d7afc8 기준 90 / 90에서 늘어난 49개는 릴리스 도구 3개, 등록 해제 35개, 계정 복구 9개, 접근 통제 1개, 화면 자산 1개",
+      "scope": "Job Engine, 원격 명령·SQL 인용, SQL 콘솔 판별, 비밀 저장소, 감사 로그, 디자인 자산 무결성, 스크립트 가드, API 접근 통제·입력 검증(23개), 서버·클러스터·접속 계층 등록 해제(35개: 순서, 이력 보존, id 재사용, 취소·재등록, 원격 접속 없음). 실노드와 무관.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    },
+    {
+      "id": "T2",
+      "name": "브라우저 화면 회귀",
+      "kind": "격리 인스턴스",
+      "date": "2026-12-15",
+      "commit": "5cdbf53",
+      "tools": "Playwright 1.66.0, Firefox 162.0 (헤드리스)",
+      "result": "디자인(라이트·다크 × 1440/1024/390) 145/145, 브랜드·정책 46/46, Architecture Explorer 64/64, 화면 이동 경합 10/10, 공개 보안 요약 38/38, 접속 계층 34/35(1건은 관측기가 없는 격리 인스턴스라 '미측정'), 기본 UI 흐름 12개 통과 후 SSH 시험 단계에서 중단(노드 필요, 미검증)",
+      "scope": "Controller DB 사본으로 띄운 격리 인스턴스(수집기·스케줄러 끔). 실제 DB 노드에는 요청하지 않음.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md",
+          "section": "1.1.0 준비 — 화면·설치·보안 검증"
+        }
+      ]
+    },
+    {
+      "id": "T3",
+      "name": "실노드 회귀 (Standalone 기능·인증·CSRF·Job Engine)",
+      "kind": "실노드",
+      "date": "2026-12-09",
+      "commit": "3c589cc",
+      "tools": "scripts/regression_phase1.py (개발용)",
+      "result": "20 / 20 통과, 사용자 데이터 체크섬 불변. 1.1 단계에서는 다시 실행하지 않음(노드 꺼짐)",
+      "scope": "MariaDB 재시작 1회 포함, 데이터는 읽기만.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md",
+          "section": "5차 — 기술 감수와 Maestro 통합"
+        }
+      ]
+    },
+    {
+      "id": "T4",
+      "name": "구성별 실노드 기능 검증 (1~4차)",
+      "kind": "실노드",
+      "date": "2026-12-07 ~ 2026-12-09",
+      "commit": "",
+      "tools": "DBOC Job Engine, MariaDB 11.8.10, ProxySQL 3.0.13",
+      "result": "Standalone 구축, GTID 복제·Switchover·Failover·재합류, Galera 전환·복구, ProxySQL 라우팅·장애 대응을 실제 VM에서 실행",
+      "scope": "네트워크 분할 시험은 하지 않음.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md"
+        }
+      ]
+    },
+    {
+      "id": "T5",
+      "name": "설치 흐름 (격리 컨테이너)",
+      "kind": "격리 컨테이너",
+      "date": "2026-12-15",
+      "commit": "4d7afc8",
+      "tools": "util-linux unshare 2.37.2, ubuntu-base 22.04.5",
+      "result": "29 / 29 통과: 가드 → 설치 → 서비스 시작 → HTTPS → 최초 관리자 → 재시작 → 업그레이드 → 중지",
+      "scope": "systemd는 대역(유닛 파일의 실행 조건만 재현). 실제 VM 설치·재부팅은 D7.",
+      "evidence": [
+        {
+          "doc": "docs/RELEASE.md",
+          "section": "설치 스크립트 격리 컨테이너 검증"
+        }
+      ]
+    },
+    {
+      "id": "T6",
+      "name": "등록 해제 화면·이력 검증 (격리 인스턴스)",
+      "kind": "격리 인스턴스",
+      "date": "2026-12-16",
+      "commit": "60ba270",
+      "tools": "Playwright 1.66.0, Firefox 162.0 (헤드리스), SQLite 읽기 전용 확인",
+      "result": "41 / 41 통과: 영향 범위 패널, 이름 입력 전 버튼 비활성, 막힌 사유 표시, 접속 계층 → 클러스터 → 서버 순서, 취소 시 무변경, 해제 후 작업·감사·백업 기록 보존, 다시 등록해도 관리 모드 복원 안 됨",
+      "scope": "검증된 Controller 백업의 사본(임시 마스터 키·수집기와 스케줄러 없음·포트 8034)에서만 실행. 운영 Controller의 서버·클러스터·접속 계층은 실행하지 않았고 변경되지 않음. 실노드 검증 아님.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261215/tests.json"
+        }
+      ]
+    }
+  ],
+  "limits": [
+    "이 기록은 안전을 보장하는 인증이 아닙니다. 정한 범위에서 실제로 실행한 검사와 결과입니다.",
+    "보안 검사는 격리된 환경과 합성 데이터에서 했습니다. 실제 DB 노드를 대상으로 한 보안 검사, 수동 침투 테스트, 외부 감사, 코드 서명은 하지 않았습니다.",
+    "기능 테스트(T1~T5)는 기능이 설계대로 동작하는지 확인한 기록이며 보안 검사를 대신하지 않습니다.",
+    "OS 패키지(MariaDB, ProxySQL, OpenSSL, Python)의 취약점은 설치 환경의 업데이트 상태에 달려 있습니다.",
+    "각 결과는 적어 둔 커밋과 환경 기준입니다. 이후 바뀐 코드와 새로 알려진 취약점은 반영되지 않습니다.",
+    "공개 기록에는 내부 주소, 계정 이름, 비밀정보, 원본 로그를 싣지 않습니다. 원본 증거는 저장소 밖 내부 기록에 있고, 공개 저장소에는 요약(docs/evidence/)만 둡니다."
+  ]
+}

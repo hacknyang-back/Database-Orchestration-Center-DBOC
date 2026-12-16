@@ -1,0 +1,27 @@
+{
+ "tool": "strace 5.16 (-f; execve, connect, openat, rename, unlink, mkdir, chmod)",
+ "commit": "5cdbf53",
+ "execve": {
+  "<checkout>/.venv/bin/python": 1,
+  "/sbin/ldconfig": 5,
+  "/sbin/ldconfig.real": 5,
+  "/usr/bin/gcc": 4,
+  "/usr/lib/gcc/x86_64-linux-gnu/11/collect2": 4,
+  "/usr/bin/ld": 8
+ },
+ "write_opens": {
+  "/dev/null": 9,
+  "/tmp/<gcc 임시 파일>": 21,
+  "<DATA>/tls/key.pem": 1,
+  "<DATA>/tls/cert.pem": 1,
+  "<DATA>/dboc.sqlite3": 1,
+  "<DATA>/dboc.sqlite3-journal": 1,
+  "<DATA>/dboc.sqlite3-wal": 1,
+  "<DATA>/dboc.sqlite3-shm": 1
+ },
+ "reading": "프로세스 실행은 Python 서버 자신과, asyncssh가 선택적 암호 라이브러리(nettle, liboqs)를 찾는 ctypes.util.find_library의 ldconfig·gcc뿐(가져올 때 5회). 쓰기는 데이터 폴더·마스터 키·/dev/null·gcc 임시 파일만",
+ "not_covered": [
+  "노드에서 실행되는 원격 명령(SSH 연결 실패로 실행 안 됨, 템플릿은 L0 테스트)",
+  "백업·복원 파일 쓰기(노드 없음)"
+ ]
+}

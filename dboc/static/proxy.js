@@ -119,8 +119,8 @@ function instanceTable(d) {
       return `<tr><td><a href="#/hosts/${i.host_id}">${e(i.host_name)}</a><div class="mono small muted">${e(i.address)}:${i.port} (관리 ${i.admin_port})</div></td>
         <td>${lv(o.level)}<div class="small">${e(o.text || "")}</div></td>
         <td class="small">${o.admin_ok ? "응답" : o.admin_ok === false ? `응답 없음${o.service ? ` · systemd ${e(o.service)}` : " · systemd 미측정"}` : "미측정"}<div class="muted">${i.observed_age_s == null ? "" : `${Math.round(i.observed_age_s)}초 전`}</div></td>
-        <td class="small mono">${e(o.version || i.version || "-")}</td><td class="num">${o.qps == null ? "미측정" : H.fmtNum(o.qps)}</td>
-        <td class="num">${g.Client_Connections_connected ?? "미측정"}</td><td class="small">${g.ProxySQL_Uptime != null ? `${Math.round(g.ProxySQL_Uptime / 60)}분` : "미측정"}</td>
+        <td class="small mono nowrap">${e(o.version || i.version || "-")}</td><td class="num">${o.qps == null ? "미측정" : H.fmtNum(o.qps)}</td>
+        <td class="num">${g.Client_Connections_connected ?? "미측정"}</td><td class="small nowrap">${g.ProxySQL_Uptime != null ? `${Math.round(g.ProxySQL_Uptime / 60)}분` : "미측정"}</td>
         ${can ? `<td class="nowrap"><select data-psact="${i.id}" aria-label="${e(i.host_name)} ProxySQL 서비스 동작"><option value="start">시작</option><option value="restart">재시작</option><option value="stop">중지</option>
           ${i.lab_safe ? '<option value="crash">장애 주입: 작업 프로세스 kill</option><option value="crash-hold">장애 주입: 전체 kill·정지 유지</option>' : ""}</select> <button class="small-btn" data-psgo="${i.id}">계획</button></td>` : ""}</tr>`; }).join("")}
   </tbody></table></div>`;
@@ -241,6 +241,7 @@ export async function viewProxyList(v, _arg, helpers) {
     const ids = [...f.querySelectorAll("input[name=host]:checked")].map((x) => +x.value);
     const out = v.querySelector("#pdout"); out.classList.remove("hidden"); out.innerHTML = '<p class="small muted">사전 점검 중… (원격 변경 없음)</p>';
     go(`/clusters/${f.cluster.value}/proxy`, { host_ids: ids }, out); });
+  if (!v.isConnected) return;
   H.addTimer(() => location.hash === "#/proxy" && viewProxyList(v, null, H).catch(() => {}), 15000);
 }
 
@@ -263,13 +264,15 @@ export async function viewProxy(v, id, helpers) {
         ${roles.length ? `<ul class="small plain">${roles.map((j) => `<li><a href="#/jobs/${j.id}">#${j.id}</a> ${e(j.title)} ${H.status(H.jobState, j.status)}<br>${j.proxy_follow ? Object.entries(j.proxy_follow).map(([n, x]) => n.startsWith("status:") ? `${e(n.slice(7))}: 백엔드 상태 ${e((x.changed || []).join(", "))}` : `${e(n)}: ${x.followed ? st("good", `따라감 ${x.seconds ?? "-"}초`) : x.followed === false ? st("bad", `writer ${(x.writer || []).join(",")}`) : st("none", x.error || "확인 안 함")}`).join("<br>") : '<span class="muted">기록 없음 (접속 계층 구축 전 작업)</span>'}</li>`).join("")}</ul>` : '<p class="small muted">아직 없습니다.</p>'}</section>
       <section class="panel"><div class="section-head"><h2>이벤트</h2><a class="small" href="#/events">전체 타임라인</a></div><div id="pxev">${events(d)}</div></section>
     </div>
-    <section class="panel section"><div class="section-head"><h2>작업 기록</h2></div><ul class="small plain">${d.jobs.map((j) => `<li><a href="#/jobs/${j.id}">#${j.id}</a> ${e(j.title)} ${H.status(H.jobState, j.status)} <span class="muted">${H.fmtTs(j.created_at)}</span></li>`).join("") || '<li class="muted">없음</li>'}</ul></section>`;
+    <section class="panel section"><div class="section-head"><h2>작업 기록</h2></div><ul class="small plain">${d.jobs.map((j) => `<li><a href="#/jobs/${j.id}">#${j.id}</a> ${e(j.title)} ${H.status(H.jobState, j.status)} <span class="muted">${H.fmtTs(j.created_at)}</span></li>`).join("") || '<li class="muted">없음</li>'}</ul></section>
+    ${adm ? `<div class="actions section"><button class="danger" data-unreg>접속 계층 등록 해제 (DBOC 메타데이터만)</button><span class="small muted">영향 범위를 먼저 보여 줍니다. ProxySQL 서버는 계속 실행되고 앱 접속도 계속 받습니다.</span></div><div id="unreg-slot"></div>` : ""}`;
 
   const bind = () => {
     v.querySelectorAll("[data-bk]").forEach((b) => b.addEventListener("click", () => go(`/proxies/${d.id}/backend`, { service_id: +b.dataset.sid, action: b.dataset.bk })));
     v.querySelectorAll("[data-psgo]").forEach((b) => b.addEventListener("click", () => go(`/proxy-instances/${b.dataset.psgo}/service`, { action: v.querySelector(`[data-psact="${b.dataset.psgo}"]`).value })));
   };
   bind();
+  v.querySelector("[data-unreg]")?.addEventListener("click", () => H.unregister(v.querySelector("#unreg-slot"), "proxies", d.id, () => { location.hash = "#/proxy"; }));
   v.querySelector("[data-reconf]")?.addEventListener("click", () => go(`/proxies/${d.id}/configure`, {}));
   v.querySelector("[data-pcheck]")?.addEventListener("click", () => go(`/proxies/${d.id}/check`, {}));
   v.querySelector("#trf")?.addEventListener("submit", (ev) => { ev.preventDefault(); const f = ev.target; go(`/proxies/${d.id}/traffic`, { seconds: +f.seconds.value, rate: +f.rate.value }); });
@@ -282,6 +285,7 @@ export async function viewProxy(v, id, helpers) {
   v.querySelectorAll("[data-urm]").forEach((b) => b.addEventListener("click", () => go(`/proxies/${d.id}/users`, { action: "remove", username: b.dataset.urm })));
   if (!can) v.querySelectorAll("[data-bk],[data-psgo]").forEach((b) => b.remove());
 
+  if (!v.isConnected) return;
   H.addTimer(async () => {
     if (!location.hash.startsWith(`#/proxy/${id}`) || v.querySelector("select:focus, input:focus")) return;
     try { const n = await H.api(`/proxies/${id}`);

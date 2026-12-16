@@ -1,0 +1,22 @@
+{
+ "commit": "60ba270",
+ "environment": "network.json과 같은 격리 네임스페이스",
+ "frames": {
+  "lo": 260418,
+  "other": 15
+ },
+ "non_loopback_flows": {
+  "dummy0 ipv6 next-header 58": 8,
+  "dummy0 out tcp <namespace-address> -> 192.0.2.11:22": 7
+ },
+ "browser": {
+  "pages": 23,
+  "requests": 81,
+  "foreign_requests": 0,
+  "non_get_api": [
+   "/api/login"
+  ],
+  "page_errors": 0
+ },
+ "reading": "밖으로 나간 연결은 일부러 실행한 SSH 호스트 키 조회·SSH 테스트(합성 서버 22번)뿐. DNS·외부 HTTP·텔레메트리 0. 등록 해제 기능은 새 연결을 만들지 않음(원격 접속 없이 메타데이터만 변경)"
+}

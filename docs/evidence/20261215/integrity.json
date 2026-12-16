@@ -1,0 +1,28 @@
+{
+ "tool": "GNU coreutils sha256sum 8.32, GnuPG 2.2.27",
+ "date": "2026-12-15",
+ "commit": "4d7afc8",
+ "hads_bundle": {
+  "files": 16,
+  "failed": 0,
+  "manifest": "dboc/static/hn/SHA256SUMS"
+ },
+ "package_signing_keyrings": {
+  "dboc/assets/mariadb-keyring-2019.gpg": {
+   "sha256": "0caed67ec619ef635a48edee9abca6882a32e4864a97444616f0335ccd3669ec",
+   "pinned_signing_key": "177F4010FE56CA3336300305F1656F24C74CD1D8",
+   "pinned_key_in_keyring": true
+  },
+  "dboc/assets/proxysql-3.0.x-keyring.gpg": {
+   "sha256": "db955d7908ce3c5a362d8ea350f37129961355cee68a61788142fd29778875f1",
+   "pinned_signing_key": "653F85BB38256DF8A96206C3E8CA2E8D8217C97E",
+   "pinned_key_in_keyring": true
+  }
+ },
+ "brand_image": {
+  "file": "dboc/static/brand/hacknyang-dboc-maestro.webp",
+  "sha256": "d937fe5908a377a15163f726b870f3eb3fe5c35f216804cdf2f93d0feec554fe"
+ },
+ "release_manifest": "공개 저장소 루트의 SHA256SUMS(릴리스 파일 전체). scripts/make_release.py가 릴리스 커밋의 파일로 만들고, 새로 clone한 저장소에서 sha256sum -c로 대조",
+ "not_covered": "코드 서명(GPG 서명 태그·릴리스 서명)은 하지 않음"
+}

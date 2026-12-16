@@ -1,0 +1,23 @@
+{
+ "tool": "strace 5.16",
+ "commit": "60ba270",
+ "execve": {
+  "<checkout>/.venv/bin/python": 1,
+  "/sbin/ldconfig": 5,
+  "/sbin/ldconfig.real": 5,
+  "/usr/bin/gcc": 4,
+  "/usr/lib/gcc/x86_64-linux-gnu/11/collect2": 4,
+  "/usr/bin/ld": 8
+ },
+ "write_opens": {
+  "/dev/null": 9,
+  "/tmp/<gcc 임시 파일>": 21,
+  "<DATA>/tls/key.pem": 1,
+  "<DATA>/tls/cert.pem": 1,
+  "<DATA>/dboc.sqlite3": 1,
+  "<DATA>/dboc.sqlite3-journal": 1,
+  "<DATA>/dboc.sqlite3-wal": 1,
+  "<DATA>/dboc.sqlite3-shm": 1
+ },
+ "reading": "5cdbf53 기록과 같은 형태: 서버 자신과 ctypes.util.find_library의 ldconfig·gcc만 실행. 쓰기는 데이터 폴더·마스터 키·임시 파일. 등록 해제는 새 프로그램 실행·새 쓰기 위치를 만들지 않음"
+}

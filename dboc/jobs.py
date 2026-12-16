@@ -23,6 +23,7 @@ from typing import Any, Awaitable, Callable
 
 from .db import Database, jdumps, jloads
 from .secrets import SecretStore
+from .unregister import stale_reference
 from .ssh import SSHConnection, SSHError, SSHManager
 
 log = logging.getLogger("dboc.jobs")
@@ -174,6 +175,7 @@ class JobEngine:
 
     async def create(self, job_type: str, params: dict, actor: str) -> int:
         d = self.definitions[job_type]
+        planning_started = time.time()
         host = None
         if params.get("host_id"):
             host = self.db.one("SELECT * FROM hosts WHERE id=?", (params["host_id"],))
@@ -191,6 +193,15 @@ class JobEngine:
         needs_approval = d.requires_approval(ctx) if callable(d.requires_approval) else d.requires_approval
         status = "awaiting-approval" if needs_approval else "queued"
         with self.db.transaction() as db:
+            # Planning can take seconds (SSH). An unregister that committed meanwhile removed what the plan names, or a new
+            # object took its id: refuse here, under the same lock the unregister uses. One that comes after this insert
+            # finds the unfinished job and is refused instead.
+            named = dict(params)
+            if host:
+                named.setdefault("host_id", host["id"])
+            why = stale_reference(db, {"created_at": planning_started, "params": named})
+            if why:
+                raise PlanBlocked(why)
             if d.changes_remote and d.exclusive:
                 scope = self.scope(host["id"] if host else None, params.get("cluster_id"))
                 for other in db.all("SELECT id, type, host_id, cluster_id FROM jobs WHERE status IN ('queued','running','verifying')"):
@@ -226,6 +237,9 @@ class JobEngine:
             raise KeyError("job not found")
         if job["status"] != "awaiting-approval":
             raise PlanBlocked(f"승인 대기 상태가 아닙니다 (현재: {job['status']})")
+        why = stale_reference(self.db, {"created_at": job["created_at"], "params": jloads(job["params_json"], {})})
+        if why:                                       # defence in depth: the plan names something that is gone or was replaced
+            raise PlanBlocked(why)
         if job["risk"] in ("medium", "high") and job["host_id"]:
             host = self.db.one("SELECT name FROM hosts WHERE id=?", (job["host_id"],))
             if (confirm or "").strip() != host["name"]:

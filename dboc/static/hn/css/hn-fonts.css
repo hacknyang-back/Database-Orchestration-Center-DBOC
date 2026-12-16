@@ -1,0 +1,5 @@
+/* HackNyang Admin Design System v1.0.0 — font declarations. Paths are relative to this file: copy the fonts/ folder next to css/ (see fonts/README.md).
+   Pretendard Variable and JetBrains Mono are SIL OFL 1.1 (LICENSES.md). Self-hosted on purpose: no CDN, works offline and under a strict CSP. */
+@font-face { font-family: "Pretendard Variable"; src: url(../fonts/PretendardVariable.woff2) format("woff2-variations"); font-weight: 45 920; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url(../fonts/JetBrainsMono-Regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url(../fonts/JetBrainsMono-SemiBold.woff2) format("woff2"); font-weight: 600; font-display: swap; }

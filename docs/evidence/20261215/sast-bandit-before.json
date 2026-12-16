@@ -1,0 +1,451 @@
+{
+ "tool": "Bandit 1.9.4",
+ "target_commit": "0ae3c7bdc2ff",
+ "scope": "dboc/ 전체와 scripts/*.py (공개 저장소에 넣지 않는 개발용 검증 스크립트 포함)",
+ "loc": 10396,
+ "by_test": {
+  "B608/MEDIUM": 42,
+  "B101/LOW": 4,
+  "B324/HIGH": 2,
+  "B104/MEDIUM": 1,
+  "B105/LOW": 2,
+  "B110/LOW": 1,
+  "B404/LOW": 2,
+  "B607/LOW": 3,
+  "B603/LOW": 3
+ },
+ "triage": {
+  "B608": "오탐: SQL 문자열은 상수, ident()/sql_quote()/sq()로 인용한 식별자, 또는 검증된 이름으로만 조립됨",
+  "B324": "프로토콜 요구: mysql_native_password 해시 계산(SHA1(SHA1(pw)))은 MariaDB 인증 형식이라 바꿀 수 없음 → 남은 위험",
+  "B104": "오탐: 배포 검증에서 ss 출력에 0.0.0.0(모든 주소 LISTEN)이 있는지 비교하는 문자열. 바인딩 설정이 아님",
+  "B105": "오탐: 비밀번호가 아닌 상수(점검 상태 이름 pass, 회귀 스크립트의 일부러 틀린 값)",
+  "B110": "검토: 정리 단계의 예외 무시, 결과에 영향 없음",
+  "B101": "검증 스크립트의 assert와 내부 상태 이름 불변식(inventory.py). 사용자 입력 검증에 쓰지 않음",
+  "B404": "subprocess 사용(고정 인자, shell=False)",
+  "B603": "고정 인자 목록, shell=False",
+  "B607": "PATH의 git/ssh-keygen 등 고정 명령"
+ },
+ "true_positive_unresolved": 0,
+ "findings": [
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/app.py",
+   "line": 717
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/app.py",
+   "line": 1020
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/app.py",
+   "line": 1025
+  },
+  {
+   "test_id": "B101",
+   "severity": "LOW",
+   "confidence": "HIGH",
+   "file": "dboc/inventory.py",
+   "line": 28
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/mariadb/adapter.py",
+   "line": 167
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/mariadb/adapter.py",
+   "line": 172
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/mariadb/adapter.py",
+   "line": 177
+  },
+  {
+   "test_id": "B324",
+   "severity": "HIGH",
+   "confidence": "HIGH",
+   "file": "dboc/mariadb/adapter.py",
+   "line": 194
+  },
+  {
+   "test_id": "B324",
+   "severity": "HIGH",
+   "confidence": "HIGH",
+   "file": "dboc/mariadb/adapter.py",
+   "line": 194
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/mariadb/backup.py",
+   "line": 62
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/mariadb/backup.py",
+   "line": 71
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/mariadb/backup.py",
+   "line": 369
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/mariadb/backup.py",
+   "line": 384
+  },
+  {
+   "test_id": "B104",
+   "severity": "MEDIUM",
+   "confidence": "MEDIUM",
+   "file": "dboc/mariadb/deploy.py",
+   "line": 297
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "MEDIUM",
+   "file": "dboc/mariadb/galera.py",
+   "line": 423
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "MEDIUM",
+   "file": "dboc/mariadb/galera.py",
+   "line": 426
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "MEDIUM",
+   "file": "dboc/mariadb/galera.py",
+   "line": 428
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/mariadb/galera.py",
+   "line": 457
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/mariadb/replication.py",
+   "line": 456
+  },
+  {
+   "test_id": "B105",
+   "severity": "LOW",
+   "confidence": "MEDIUM",
+   "file": "dboc/preflight.py",
+   "line": 222
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/adapter.py",
+   "line": 124
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/adapter.py",
+   "line": 125
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/adapter.py",
+   "line": 126
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/adapter.py",
+   "line": 135
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/adapter.py",
+   "line": 139
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/adapter.py",
+   "line": 143
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/adapter.py",
+   "line": 146
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/adapter.py",
+   "line": 149
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/adapter.py",
+   "line": 152
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/adapter.py",
+   "line": 172
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/adapter.py",
+   "line": 174
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/adapter.py",
+   "line": 180
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 292
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "MEDIUM",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 340
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "MEDIUM",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 345
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 348
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "MEDIUM",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 352
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "MEDIUM",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 353
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "MEDIUM",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 355
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "MEDIUM",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 357
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "MEDIUM",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 360
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 642
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 1004
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "MEDIUM",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 1299
+  },
+  {
+   "test_id": "B110",
+   "severity": "LOW",
+   "confidence": "HIGH",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 1321
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/jobs.py",
+   "line": 1372
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "LOW",
+   "file": "dboc/proxysql/observe.py",
+   "line": 30
+  },
+  {
+   "test_id": "B404",
+   "severity": "LOW",
+   "confidence": "HIGH",
+   "file": "scripts/controller_backup.py",
+   "line": 14
+  },
+  {
+   "test_id": "B607",
+   "severity": "LOW",
+   "confidence": "HIGH",
+   "file": "scripts/controller_backup.py",
+   "line": 49
+  },
+  {
+   "test_id": "B603",
+   "severity": "LOW",
+   "confidence": "HIGH",
+   "file": "scripts/controller_backup.py",
+   "line": 49
+  },
+  {
+   "test_id": "B608",
+   "severity": "MEDIUM",
+   "confidence": "MEDIUM",
+   "file": "scripts/controller_backup.py",
+   "line": 74
+  },
+  {
+   "test_id": "B607",
+   "severity": "LOW",
+   "confidence": "HIGH",
+   "file": "scripts/controller_backup.py",
+   "line": 87
+  },
+  {
+   "test_id": "B603",
+   "severity": "LOW",
+   "confidence": "HIGH",
+   "file": "scripts/controller_backup.py",
+   "line": 87
+  },
+  {
+   "test_id": "B404",
+   "severity": "LOW",
+   "confidence": "HIGH",
+   "file": "scripts/regression_phase1.py",
+   "line": 4
+  },
+  {
+   "test_id": "B607",
+   "severity": "LOW",
+   "confidence": "HIGH",
+   "file": "scripts/regression_phase1.py",
+   "line": 22
+  },
+  {
+   "test_id": "B603",
+   "severity": "LOW",
+   "confidence": "HIGH",
+   "file": "scripts/regression_phase1.py",
+   "line": 22
+  },
+  {
+   "test_id": "B105",
+   "severity": "LOW",
+   "confidence": "MEDIUM",
+   "file": "scripts/regression_phase1.py",
+   "line": 41
+  },
+  {
+   "test_id": "B101",
+   "severity": "LOW",
+   "confidence": "HIGH",
+   "file": "scripts/verify_service_ops.py",
+   "line": 35
+  },
+  {
+   "test_id": "B101",
+   "severity": "LOW",
+   "confidence": "HIGH",
+   "file": "scripts/verify_service_ops.py",
+   "line": 47
+  },
+  {
+   "test_id": "B101",
+   "severity": "LOW",
+   "confidence": "HIGH",
+   "file": "scripts/verify_service_ops.py",
+   "line": 52
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+/* HADS brand file — HackNyang DBOC Maestro (Database Operations Controller)
+   Made from brands/_template.css (HADS 1.0.0). This is the only DBOC-specific file in static/hn/; every other file is the
+   unmodified package (see ../../PROVENANCE.md and ../../SHA256SUMS).
+   Brand point: Maestro blue, taken from the official product card (static/brand/hacknyang-dboc-maestro.webp):
+     "DBOC" wordmark ≈ #0083FA, card frame ≈ #0277FC, heading royal ≈ #0105CD, header navy ≈ #000B19.
+   The light text variant is darkened so it keeps ≥ 4.5:1 on --hn-bg-panel and --hn-bg-surface.
+   Mascot: the official card only, shown through a CSS window (app.css .m-ava) — never redrawn, cropped in a file, or generated.
+   Use the brand point for: wordmark accent, focus ring, active nav icon, links, selected tab, chart series.
+   Never for state: OK / warning / failure always use --hn-ok / --hn-warn / --hn-err.
+   DBOC extensions (prefix --dboc-*) are product tokens, not HADS tokens. */
+:root, [data-theme="light"] {
+  --hn-brand: #0a72e6; --hn-brand-strong: #075bc0; --hn-brand-soft: #e8f1fd; --hn-brand-text: #0758b8; --hn-brand-ring: rgba(10, 114, 230, .30);
+  --dboc-series: #0a6fdc;          /* single chart series (CPU, QPS, lag …) */
+  --dboc-navy: #000b19;            /* the product card's header ground — behind the mascot window */
+  --dboc-royal: #0d2fc4;           /* the card's royal heading blue — wordmark only */
+  /* brand stage (sign-in): the card's navy as a full ground, in both themes; text and lines on it are fixed light values */
+  --dboc-stage-a: #123a8f; --dboc-stage-b: #061a45; --dboc-stage-c: #000b19;
+  --dboc-stage-text: #ffffff; --dboc-stage-text-2: rgba(226, 236, 255, .76); --dboc-stage-line: rgba(160, 196, 255, .22);
+  --dboc-stage-accent: #6fb4ff; --dboc-stage-glow: rgba(10, 114, 230, .50);
+}
+[data-theme="dark"] {
+  --hn-brand: #3d9bff; --hn-brand-strong: #7ab8ff; --hn-brand-soft: #0b1a2e; --hn-brand-text: #7ab8ff; --hn-brand-ring: rgba(61, 155, 255, .38);
+  --dboc-series: #4aa3ff;
+  --dboc-navy: #000b19;
+  --dboc-royal: #8fb4ff;
+  --dboc-stage-a: #0a2156; --dboc-stage-b: #030f2b; --dboc-stage-c: #00050d;
+  --dboc-stage-text: #ffffff; --dboc-stage-text-2: rgba(214, 228, 255, .72); --dboc-stage-line: rgba(140, 180, 255, .18);
+  --dboc-stage-accent: #6fb4ff; --dboc-stage-glow: rgba(61, 155, 255, .34);
+}

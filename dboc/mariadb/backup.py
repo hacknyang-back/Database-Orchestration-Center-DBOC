@@ -233,8 +233,8 @@ def prune_policy(db, policy_id: int, log=None) -> str:
     pol = db.one("SELECT * FROM backup_policies WHERE id=?", (policy_id,))
     if not pol:
         return "정책 없음 — 정리하지 않음"
-    rows = db.all("SELECT id, status, created_at, verify_status, pruned_at, path, size FROM backups WHERE policy_id=? AND purpose='scheduled'",
-                  (policy_id,))
+    rows = db.all("SELECT id, status, created_at, verify_status, pruned_at, path, size FROM backups WHERE policy_id=? AND cluster_id=? AND purpose='scheduled'",
+                  (policy_id, pol["cluster_id"]))
     ids = prune_candidates(rows, pol["keep"])
     root = backup_root().resolve()
     freed, done = 0, []

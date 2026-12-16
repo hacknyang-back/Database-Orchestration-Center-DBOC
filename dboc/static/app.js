@@ -5,8 +5,10 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const fmtTs = (t) => (t ? new Date(t * 1000).toLocaleString("ko-KR", { hour12: false }) : "-");
-const fmtTime = (t) => (t ? new Date(t * 1000).toLocaleTimeString("ko-KR", { hour12: false }) : "-");
+const p2 = (n) => String(n).padStart(2, "0");
+const fmtTime = (t) => { if (!t) return "-"; const d = new Date(t * 1000); return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`; };
+/* local time as YYYY-MM-DD HH:MM:SS: one line in every table, sorts as text, the form DB tools use */
+const fmtTs = (t) => { if (!t) return "-"; const d = new Date(t * 1000); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${fmtTime(t)}`; };
 const ago = (t) => { if (!t) return "-"; const s = Math.max(0, Math.round(Date.now() / 1000 - t)); return s < 60 ? `${s}초 전` : s < 3600 ? `${Math.round(s / 60)}분 전` : s < 86400 ? `${Math.round(s / 3600)}시간 전` : `${Math.round(s / 86400)}일 전`; };
 const dur = (s) => (s == null ? "-" : s < 60 ? `${s.toFixed(1)}초` : s < 3600 ? `${Math.floor(s / 60)}분 ${Math.round(s % 60)}초` : s < 86400 ? `${Math.floor(s / 3600)}시간 ${Math.round((s % 3600) / 60)}분` : `${Math.floor(s / 86400)}일 ${Math.round((s % 86400) / 3600)}시간`);
 const fmtNum = (x) => (x == null ? "—" : Math.abs(x) >= 100 ? x.toFixed(0) : x.toFixed(2).replace(/\.?0+$/, ""));
@@ -14,6 +16,8 @@ const gib = (kb) => (kb == null ? "—" : `${(kb / 1048576).toFixed(1)} GiB`);
 let ME = null;
 let timers = [];
 const clearTimers = () => { timers.forEach(clearInterval); timers = []; };
+/* a view's timer lives and dies with its container: once that has left the page it neither starts nor keeps running */
+const tick = (v, fn, ms) => { if (!v.isConnected) return; const t = setInterval(() => (v.isConnected ? fn() : clearInterval(t)), ms); timers.push(t); };
 const canChange = () => ME && ["admin", "operator"].includes(ME.role);
 
 async function api(path, opts = {}) {
@@ -31,7 +35,8 @@ async function api(path, opts = {}) {
   return data;
 }
 
-/* ---- theme: light/dark, persisted, applied pre-paint by theme.js ---- */
+/* ---- theme: light/dark via the HADS switch (hn/js/hn-theme.js, initialised pre-paint by theme.js).
+   HNTheme handles clicks on [data-hn-theme-toggle] and fires 'hn:theme'; here we only paint icon + word. ---- */
 const THEME_ICON = {
   dark: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
   light: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -40,23 +45,61 @@ const curTheme = () => (document.documentElement.dataset.theme === "light" ? "li
 function paintThemeButtons() {
   const t = curTheme(), next = t === "light" ? "dark" : "light";
   $$("[data-theme-toggle]").forEach((b) => {
+    b.setAttribute("data-hn-theme-toggle", "");
     b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${THEME_ICON[next]}</svg><span>${next === "light" ? "라이트" : "다크"}</span>`;
     b.setAttribute("aria-label", `${next === "light" ? "라이트" : "다크"} 테마로 전환`); b.title = b.getAttribute("aria-label");
   });
 }
-function setTheme(t) {
-  document.documentElement.dataset.theme = t;
-  try { localStorage.setItem("dboc_theme", t); } catch { /* storage blocked: applies to this page only */ }
-  paintThemeButtons();
-  window.dispatchEvent(new Event("dboc-theme"));
-}
-document.addEventListener("click", (e) => { if (e.target.closest("[data-theme-toggle]")) setTheme(curTheme() === "light" ? "dark" : "light"); });
+window.addEventListener("hn:theme", () => { paintThemeButtons(); window.dispatchEvent(new Event("dboc-theme")); });
+if (!window.HNTheme) /* the HADS script failed to load: keep the switch working */
+  document.addEventListener("click", (e) => { if (!e.target.closest("[data-theme-toggle]")) return;
+    document.documentElement.dataset.theme = curTheme() === "light" ? "dark" : "light"; paintThemeButtons(); });
 
 function toast(msg, bad = false) {
   const t = $("#toast"); t.textContent = msg; t.className = "toast" + (bad ? " bad" : "");
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), bad ? 9000 : 4000);
 }
 const fail = (e) => toast(e.message || String(e), true);
+
+/* ---- unregister (server / cluster / access layer): DBOC metadata only ---------------------------------------
+   One panel for all three: shows what the server reports (GET .../forget-impact), refuses while something blocks it,
+   and enables the button only when the exact name is typed. Rendered inside the calling view `v` (never document-wide),
+   so a late response from an earlier screen cannot touch the current one. */
+const UNREG_KIND = { hosts: "서버", clusters: "클러스터", proxies: "접속 계층" };
+const unregList = (rows, empty) => rows.length ? `<ul class="small unreg-list">${rows.map((r) => `<li>${esc(r.label)}${r.count > 1 ? ` <b>${esc(String(r.count))}</b>` : ""}</li>`).join("")}</ul>` : `<p class="small muted">${esc(empty)}</p>`;
+async function openUnregister(v, slot, kind, id, done) {
+  if (!slot || !v.isConnected) return;
+  let imp;
+  try { imp = await api(`/${kind}/${id}/forget-impact`); } catch (e) { fail(e); return; }
+  if (!v.isConnected || !slot.isConnected) return;
+  const lbl = UNREG_KIND[kind], blocked = imp.blockers.length > 0;
+  slot.innerHTML = `<section class="panel section unreg" aria-label="${esc(lbl)} 등록 해제">
+    <div class="section-head"><h2>${esc(lbl)} 등록 해제: <span class="mono">${esc(imp.name)}</span></h2></div>
+    <div class="callout info small">DBOC의 메타데이터만 지웁니다. 원격 서버의 MariaDB·ProxySQL·데이터·복제 설정은 바꾸지 않고, VM도 건드리지 않습니다.</div>
+    ${blocked ? `<div class="callout bad small" role="alert"><b>지금은 해제할 수 없습니다.</b><ul class="unreg-list">${imp.blockers.map((b) => `<li>${esc(b)}</li>`).join("")}</ul></div>` : ""}
+    <div class="cols even">
+      <div><h3>지워지는 것 (DBOC 안)</h3>${unregList(imp.removes, "없음")}</div>
+      <div><h3>그대로 남는 것</h3>${unregList(imp.keeps, "없음")}</div>
+    </div>
+    <h3>원격 서버</h3><ul class="small unreg-list">${imp.remote.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+    <h3>해제한 뒤 알아둘 점</h3><ul class="small unreg-list">${imp.limits.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+    <form class="unreg-form" autocomplete="off">
+      <label for="unregname">확인하려면 ${esc(lbl)} 이름 <b class="mono">${esc(imp.name)}</b>을(를) 그대로 입력하세요</label>
+      <input id="unregname" name="confirm" ${blocked ? "disabled" : ""} spellcheck="false" autocapitalize="off">
+      <div class="row"><button type="button" data-unreg-cancel>취소</button><button type="submit" class="danger" data-unreg-run disabled>${esc(lbl)} 등록 해제</button></div>
+    </form></section>`;
+  const f = $(".unreg-form", slot), run = $("[data-unreg-run]", slot), input = $("#unregname", slot);
+  input.addEventListener("input", () => { run.disabled = blocked || input.value !== imp.name; });
+  $("[data-unreg-cancel]", slot).addEventListener("click", () => { slot.innerHTML = ""; });
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (blocked || input.value !== imp.name) return;
+    run.disabled = true; input.disabled = true;
+    try { await api(`/${kind}/${id}/forget`, { method: "POST", body: { confirm: input.value } }); toast(`${lbl} 등록을 해제했습니다 (원격 서버는 바꾸지 않았습니다)`); done(); }
+    catch (e) { fail(e); if (slot.isConnected) { input.disabled = false; run.disabled = input.value !== imp.name; } }
+  });
+  input.focus();
+}
 
 /* ---- status vocabulary: colour + glyph + word, never colour alone ---- */
 const GLYPH = { good: "✓", warn: "!", bad: "✕", info: "•", none: "" };
@@ -99,6 +142,16 @@ function spark(points, minutes) {
     d += (i === 0 || p[0] - points[i - 1][0] > gapMax ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1); });
   return `<svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><line class="base" x1="0" x2="100" y1="29" y2="29" vector-effect="non-scaling-stroke"/><path d="${d}" vector-effect="non-scaling-stroke"/></svg>`;
 }
+
+/* Topology glyphs: one small drawing per configuration Maestro builds. Filled node = accepts writes, hollow = read-only,
+   dashed = proxy (the rule the Architecture Explorer stage uses). Decorative next to a text label, so aria-hidden. */
+const TOPO_GLYPH = {
+  standalone: '<rect class="w" x="3" y="7" width="14" height="14" rx="3.5"/>',
+  replication: '<path d="M15 14h6.5M21.5 14 28 7.5M21.5 14l6.5 6.5"/><rect class="w" x="3" y="8" width="12" height="12" rx="3"/><rect class="r" x="28" y="2" width="11" height="11" rx="2.8"/><rect class="r" x="28" y="15" width="11" height="11" rx="2.8"/>',
+  galera: '<path d="M22 8 11 20M22 8l11 12M12 21h20"/><rect class="w" x="16.5" y="1.5" width="11" height="11" rx="2.8"/><rect class="w" x="5" y="15.5" width="11" height="11" rx="2.8"/><rect class="w" x="28" y="15.5" width="11" height="11" rx="2.8"/>',
+  proxysql: '<path d="M8 14h6.5M25.5 14 31 7.5M25.5 14l5.5 6.5"/><circle class="r" cx="5" cy="14" r="3"/><rect class="p" x="14.5" y="7.5" width="11" height="13" rx="2.8"/><rect class="w" x="31" y="2" width="10" height="10" rx="2.6"/><rect class="r" x="31" y="16" width="10" height="10" rx="2.6"/>',
+};
+const topoGlyph = (k) => `<svg class="tg" viewBox="0 0 44 28" aria-hidden="true">${TOPO_GLYPH[k] || TOPO_GLYPH.standalone}</svg>`;
 
 /* ---- navigation ---- */
 const ICON = {
@@ -169,33 +222,68 @@ async function boot() {
   ME = me;
   $("#toast").classList.add("hidden"); // a login error toast must not follow the user into the app
   $("#auth").classList.add("hidden"); $("#shell").classList.remove("hidden");
-  $("#me").textContent = `${ME.username} · ${ME.role}`;
+  $("#me").innerHTML = `<span class="hn-avatar" aria-hidden="true">${esc(ME.username.slice(0, 1).toUpperCase())}</span><span class="who-t"><b>${esc(ME.username)}</b><small>${esc(ME.role)}</small></span>`;
   renderNav();
   refreshPulse();
   clearInterval(boot._p); boot._p = setInterval(refreshPulse, 10000);
   route();
 }
 
-const BRAND = `<div class="brand"><span class="m-ava" aria-hidden="true"><img src="/static/brand/hacknyang-dboc-maestro.webp" alt="" width="1774" height="887" decoding="async"></span><span class="brand-t"><small class="brand-pre">HackNyang DBOC</small><b>Maestro</b><small class="brand-ko">마에스트로</small></span><small class="brand-tag">Database Operations Controller · DB 중앙통제 · 오케스트레이션</small></div>`;
+const BRAND = `<div class="brand"><span class="m-ava" aria-hidden="true"><img src="/static/brand/hacknyang-dboc-maestro.webp" alt="" width="1774" height="887" decoding="async"></span><span class="brand-t"><small class="brand-pre">HackNyang <i>DBOC</i></small><b>Maestro</b><small class="brand-ko">마에스트로 · Database Operations Controller</small></span></div>`;
 /* The product card the user chose (HackNyang DBOC Maestro). Shown as delivered: original 1774×887, never cropped or redrawn. */
 const MAESTRO_IMG = "/static/brand/hacknyang-dboc-maestro.webp";
 const MAESTRO_ALT = "HackNyang DBOC Maestro(마에스트로) — Database Operations Controller. DB 중앙통제·오케스트레이션. ① DB 아키텍처 학습·설계: Standalone·Replication·Galera 구조 비교와 선택. ② DB 중앙통제·오케스트레이션: 다중 MariaDB 노드의 자동 구축·구성·클러스터 통합 제어. ③ 장애 대응·복구·운영 검증: SQL 라우팅·장애 전환·백업·복원 실습.";
 const maestroCard = (cls) => `<figure class="maestro ${cls}"><img src="${MAESTRO_IMG}" width="1774" height="887" alt="${esc(MAESTRO_ALT)}" decoding="async"></figure>`;
 
+/* Sign-in and first setup share one layout: the brand stage (official card + the configurations Maestro builds) on the card's own
+   navy, and the form in a panel that follows the light/dark theme. The stage states only what the product does: no live data
+   is readable before sign-in. */
+const LOCK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg>';
+const SIGNIN_TOPOS = [["standalone", "Standalone", "단일 노드 구축과 운영"], ["replication", "Replication", "GTID 복제와 역할 전환"],
+  ["galera", "Galera Cluster", "3노드 동기 클러스터"], ["proxysql", "ProxySQL", "읽기·쓰기 분리 접속 계층"]];
+function authLayout(formHtml) {
+  return `<div class="signin">
+    <div class="signin-tools"><button type="button" class="ghost small-btn theme-btn" data-theme-toggle data-hn-theme-toggle></button></div>
+    <section class="signin-stage" aria-label="HackNyang DBOC Maestro 제품 소개">
+      <h2 class="signin-claim">MariaDB 클러스터를 구축하고, 운영하고, 복구합니다</h2>
+      <p class="signin-sub">서버 등록부터 복제와 Galera 전환, 접속 계층, 백업 복원 검증까지 한 Controller에서 다룹니다. 모든 변경은 계획, 승인, 로그가 남는 작업으로 실행됩니다.</p>
+      ${maestroCard("auth-card")}
+      <ul class="signin-topos" aria-label="Maestro가 구축하고 운영하는 구성">${SIGNIN_TOPOS.map(([k, n, d]) => `<li>${topoGlyph(k)}<b>${n}</b><span>${d}</span></li>`).join("")}</ul>
+    </section>
+    <section class="signin-panel">${formHtml}</section>
+    <p class="signin-foot"><span>HackNyang DBOC Maestro</span><span>자체 호스팅 Controller, HTTPS 전용</span><a href="/trust">보안 검증 공개 요약</a></p>
+  </div>`;
+}
+/* Caps Lock notice for password fields, and a busy state on the submit button while the request runs */
+function bindAuthForm(form, onSubmit) {
+  const caps = $(".caps", form), btn = $("button.primary", form), label = btn.textContent;
+  const onKey = (ev) => { if (caps && ev.getModifierState) caps.classList.toggle("hidden", !ev.getModifierState("CapsLock")); };
+  $$("input[type=password]", form).forEach((i) => { i.addEventListener("keyup", onKey); i.addEventListener("keydown", onKey); i.addEventListener("blur", () => caps && caps.classList.add("hidden")); });
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    btn.disabled = true; btn.textContent = "확인하는 중…"; form.classList.remove("failed");
+    try { await onSubmit(new FormData(form)); }
+    catch (e) { fail(e); form.classList.add("failed"); btn.disabled = false; btn.textContent = label;
+      const pw = $("input[name=password]", form); if (pw) { pw.focus(); pw.select(); } }
+  });
+}
+
 function showSetup() {
   $("#shell").classList.add("hidden");
   const a = $("#auth"); a.classList.remove("hidden");
-  a.innerHTML = `<div class="auth-tools"><button type="button" class="ghost small-btn theme-btn" data-theme-toggle></button></div><div class="auth-split">${maestroCard("auth-card")}<form id="f">${BRAND}<h1>초기 설정</h1><p>최초 관리자 계정을 만듭니다. 계정이 생기면 이 화면은 다시 열리지 않습니다.</p>
-    <label>관리자 ID</label><input name="username" required minlength="3" autocomplete="username">
-    <label>비밀번호 (10자 이상)</label><input name="password" type="password" required minlength="10" autocomplete="new-password">
-    <label>비밀번호 확인</label><input name="password2" type="password" required autocomplete="new-password">
-    <div class="actions"><button class="primary">관리자 만들기</button></div></form></div>`;
+  a.innerHTML = authLayout(`<form id="f" class="signin-form">${BRAND}<h1>초기 설정</h1><p class="lead">이 Controller의 첫 관리자 계정을 만듭니다. 계정이 생기면 이 화면은 다시 열리지 않습니다.</p>
+    <label for="u">관리자 ID</label><input id="u" name="username" required minlength="3" autocomplete="username" spellcheck="false">
+    <label for="p">비밀번호 <span class="hint">10자 이상</span></label><input id="p" name="password" type="password" required minlength="10" autocomplete="new-password">
+    <label for="p2">비밀번호 확인</label><input id="p2" name="password2" type="password" required autocomplete="new-password">
+    <p class="caps hidden" role="status">Caps Lock이 켜져 있습니다</p>
+    <div class="actions"><button class="primary">관리자 만들기</button></div>
+    <p class="login-note">${LOCK_ICON}<span>설정이 끝나기 전에는 먼저 접속한 사람이 관리자를 만들 수 있습니다. Controller 로컬 또는 관리자의 SSH 터널에서만 여세요.</span></p></form>`);
   paintThemeButtons();
-  $("#f").addEventListener("submit", async (ev) => {
-    ev.preventDefault(); const f = new FormData(ev.target);
-    if (f.get("password") !== f.get("password2")) return toast("비밀번호가 일치하지 않습니다", true);
-    try { await api("/setup", { method: "POST", body: { username: f.get("username"), password: f.get("password") } });
-      await api("/login", { method: "POST", body: { username: f.get("username"), password: f.get("password") } }); boot(); } catch (e) { fail(e); }
+  $("#u").focus();
+  bindAuthForm($("#f"), async (f) => {
+    if (f.get("password") !== f.get("password2")) throw new Error("비밀번호가 일치하지 않습니다");
+    await api("/setup", { method: "POST", body: { username: f.get("username"), password: f.get("password") } });
+    await api("/login", { method: "POST", body: { username: f.get("username"), password: f.get("password") } }); boot();
   });
 }
 
@@ -203,16 +291,15 @@ function showLogin() {
   clearTimers(); clearInterval(boot._p); ME = null;
   $("#shell").classList.add("hidden");
   const a = $("#auth"); a.classList.remove("hidden");
-  a.innerHTML = `<div class="auth-tools"><button type="button" class="ghost small-btn theme-btn" data-theme-toggle></button></div><div class="auth-split">${maestroCard("auth-card")}<form id="f">${BRAND}<h1>로그인</h1><p>${esc(location.host)} Controller</p>
-    <label for="u">ID</label><input id="u" name="username" required autocomplete="username">
+  a.innerHTML = authLayout(`<form id="f" class="signin-form">${BRAND}<h1>로그인</h1><p class="lead">Controller <code>${esc(location.host)}</code></p>
+    <label for="u">ID</label><input id="u" name="username" required autocomplete="username" spellcheck="false">
     <label for="p">비밀번호</label><input id="p" name="password" type="password" required autocomplete="current-password">
-    <div class="actions"><button class="primary">로그인</button></div></form></div>`;
+    <p class="caps hidden" role="status">Caps Lock이 켜져 있습니다</p>
+    <div class="actions"><button class="primary">로그인</button></div>
+    <p class="login-note">${LOCK_ICON}<span>세션은 12시간 유지됩니다. 작업과 관리 변경은 작업 이력과 감사 로그에 기록됩니다.</span></p></form>`);
   paintThemeButtons();
   $("#u").focus();
-  $("#f").addEventListener("submit", async (ev) => {
-    ev.preventDefault(); const f = new FormData(ev.target);
-    try { await api("/login", { method: "POST", body: { username: f.get("username"), password: f.get("password") } }); boot(); } catch (e) { fail(e); }
-  });
+  bindAuthForm($("#f"), async (f) => { await api("/login", { method: "POST", body: { username: f.get("username"), password: f.get("password") } }); boot(); });
 }
 
 paintThemeButtons();
@@ -223,17 +310,17 @@ $("#menubtn").addEventListener("click", () => { const open = $("#rail").classLis
 /* ---- router ---- */
 const routes = {
   overview: viewOverview, inventory: viewInventory, hosts: viewHost, deploy: viewDeploy, import: viewImport,
-  topology: viewTopology, monitor: viewMonitor, jobs: viewJobs, sql: viewSQL, audit: viewAudit, roadmap: viewRoadmap, about: viewAbout, backup: viewBackups,
+  topology: viewTopology, monitor: viewMonitor, jobs: viewJobs, sql: viewSQL, audit: viewAudit, about: viewAbout, backup: viewBackups,
   password: viewPassword,
   explore: explorer("viewExplore"), compare: explorer("viewCompare"), design: explorer("viewDesign"), academy: explorer("viewAcademy"),
-  proxy: (v, arg) => proxyMod((m, h) => (arg ? m.viewProxy(v, arg, h) : m.viewProxyList(v, arg, h))), events: (v, arg) => proxyMod((m, h) => m.viewEvents(v, arg, h)),
+  proxy: (v, arg) => proxyMod(v, (m, h) => (arg ? m.viewProxy(v, arg, h) : m.viewProxyList(v, arg, h))), events: (v, arg) => proxyMod(v, (m, h) => m.viewEvents(v, arg, h)),
 };
 /* Access layer (ProxySQL) and the operations timeline: a separate module loaded on first use. */
 let PROXYMOD = null;
-const proxyHelpers = () => ({ esc, api, page, toast, status, ago, fmtTs, fmtNum, empty, canChange, me: () => ME, jobState: JOB_STATE, addTimer: (fn, ms) => timers.push(setInterval(fn, ms)) });
-async function proxyMod(fn) {
+const proxyHelpers = (v) => ({ esc, api, page, toast, status, ago, fmtTs, fmtNum, empty, canChange, me: () => ME, jobState: JOB_STATE, addTimer: (fn, ms) => tick(v, fn, ms), unregister: (slot, kind, id, done) => openUnregister(v, slot, kind, id, done) });
+async function proxyMod(v, fn) {
   PROXYMOD = PROXYMOD || import("/static/proxy.js").catch((e) => { PROXYMOD = null; throw e; });
-  return fn(await PROXYMOD, proxyHelpers());
+  return fn(await PROXYMOD, proxyHelpers(v));
 }
 /* Architecture Explorer / Academy: a separate teaching module, loaded on first use. It never calls a write API. */
 let EXPLORER = null;
@@ -248,12 +335,29 @@ function route() {
   clearTimers();
   $("#rail").classList.remove("open"); $("#menubtn").setAttribute("aria-expanded", "false");
   const [name, arg] = (location.hash.replace(/^#\//, "") || "overview").split("/");
-  $$("#rail a[data-r]").forEach((a) => a.classList.toggle("active", a.dataset.r === name || (name === "hosts" && a.dataset.r === "inventory")));
-  const v = $("#view"); v.innerHTML = `<p class="muted">불러오는 중…</p>`;
+  if (name === "roadmap") { location.replace("#/about"); return; }  /* old link: the roadmap moved to README, the page is gone */
+  $$("#rail a[data-r]").forEach((a) => { const on = a.dataset.r === name || (name === "hosts" && a.dataset.r === "inventory");
+    a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  renderCrumb(name, arg);
+  /* every navigation gets its own container: a slow view that finishes after the user has moved on
+     writes into the detached one instead of over the page now on screen */
+  const prev = $("#view"), v = prev.cloneNode(false); prev.replaceWith(v);
+  v.innerHTML = `<p class="muted">불러오는 중…</p>`;
   (routes[name] || viewOverview)(v, arg).catch((e) => { v.innerHTML = `<div class="callout bad">${esc(e.message)}</div>`; });
   v.focus({ preventScroll: true }); window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", () => ME && route());
+/* top bar location: menu group / page (/ item). Labels come from NAV, so the crumb never disagrees with the rail. */
+const EXTRA_PAGES = { hosts: ["운영", "서버"], about: ["Maestro", "제품 소개"], password: ["계정", "비밀번호 변경"] };
+const safeDecode = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
+function renderCrumb(name, arg) {
+  let trail = EXTRA_PAGES[name];
+  for (const [g, items] of NAV) { const it = items.find(([r]) => r === name); if (it) trail = [g, it[1]]; }
+  trail = trail || ["운영", "개요"];
+  const item = arg && !["about", "password"].includes(name) ? (name === "hosts" ? `서버 #${arg}` : name === "jobs" ? `작업 #${arg}` : arg) : "";
+  const parts = [trail[0], trail[1], item].filter(Boolean);
+  $("#crumb").innerHTML = parts.map((p, i) => (i === parts.length - 1 ? `<b>${esc(safeDecode(p))}</b>` : `<span>${esc(p)}</span><span class="sep" aria-hidden="true">/</span>`)).join("");
+}
 const page = (title, desc, actions = "") => `<div class="pagehead"><div><div class="title"><h1>${title}</h1></div>${desc ? `<p>${desc}</p>` : ""}</div>${actions ? `<div class="row">${actions}</div>` : ""}</div>`;
 const empty = (title, body) => `<div class="empty"><b>${title}</b>${body || ""}</div>`;
 function bindRows(v) { $$("tr[data-href]", v).forEach((tr) => tr.addEventListener("click", (e) => { if (e.target.closest("a,button")) return; location.hash = tr.dataset.href; })); }
@@ -298,9 +402,11 @@ function nodeTile(s, h, sp) {
   const [c, l] = stOf(HOST_STATE, s.host_state);
   const db = h?.observations?.mariadb, os = h?.observations?.os;
   const dv = db && !db.error ? db.value : null, ov = os && !os.error ? os.value : null;
-  return `<a class="tile ${c}" href="#/hosts/${s.host_id}">
+  const seen = db?.ts || os?.ts;
+  return `<a class="tile ${c}${s.stale ? " stale" : ""}" href="#/hosts/${s.host_id}">
     <div class="tile-top"><div><div class="tile-name">${esc(s.host_name)}</div><div class="tile-addr">${esc(s.address)}:${s.port}</div></div>${status(HOST_STATE, s.host_state)}</div>
-    <div class="tile-role"><b>${esc(ROLE[s.observed.role] || s.observed.role || "역할 미확인")}</b><span class="muted small">${esc((s.version || "").replace(/-log$/, ""))}</span>${s.stale ? '<span class="tag">관측 오래됨</span>' : ""}</div>
+    <div class="tile-role"><b class="role r-${esc(s.observed.role || "none")}">${esc(ROLE[s.observed.role] || s.observed.role || "역할 미확인")}</b><span class="muted small">${esc((s.version || "").replace(/-log$/, ""))}</span></div>
+    ${s.stale ? `<p class="tile-stale">관측 오래됨${seen ? `. 아래는 ${ago(seen)}에 수집한 값입니다` : ""}</p>` : ""}
     <dl><div><dt>server_id</dt><dd>${esc(s.server_id ?? "—")}</dd></div><div><dt>GTID</dt><dd class="mono small">${esc(s.observed.gtid_binlog_pos || "—")}</dd></div><div><dt>연결</dt><dd>${dv ? `${dv.threads_connected}/${dv.max_connections}` : "미측정"}</dd></div>
       <div><dt>가동</dt><dd>${dv ? dur(dv.uptime_s) : "미측정"}</dd></div><div><dt>메모리</dt><dd>${ov?.mem_used_pct != null ? `${ov.mem_used_pct}%` : "미측정"}</dd></div><div><dt>데이터 디스크</dt><dd>${ov ? `${ov.data_fs_used_pct ?? ov.root_fs_used_pct}%` : "미측정"}</dd></div></dl>
     ${sp ? `<div class="sparks"><div class="spark">QPS <span class="v">${dv?.qps != null ? fmtNum(dv.qps) : "미측정"}</span>${spark(sp.qps, 30)}</div><div class="spark">CPU <span class="v">${ov?.cpu_pct != null ? `${ov.cpu_pct}%` : "미측정"}</span>${spark(sp.cpu, 30)}</div></div>` : ""}
@@ -309,7 +415,7 @@ function nodeTile(s, h, sp) {
 
 async function viewOverview(v, _arg, refresh = false) {
   const [o, hosts, clusters, strip] = await Promise.all([overviewOnce(), api("/hosts"), api("/clusters"),
-    proxyMod((m, h) => m.overviewStrip(h)).catch(() => null)]);
+    proxyMod(v, (m, h) => m.overviewStrip(h)).catch(() => null)]);
   const byId = Object.fromEntries(hosts.map((h) => [h.id, h]));
   const svcHosts = [...new Set(clusters.flatMap((c) => c.services.map((s) => s.host_id)))];
   const sparks = Object.fromEntries(await Promise.all(svcHosts.map(async (id) => {
@@ -318,37 +424,40 @@ async function viewOverview(v, _arg, refresh = false) {
   })));
   const [hc, hl] = heroLine(hosts);
   const att = attentionItems(hosts, o);
+  const sev = (k) => att.filter((i) => i.lvl === k).length;
+  const sevs = [["bad", "장애"], ["warn", "주의"], ["info", "참고"]].filter(([k]) => sev(k)).map(([k, l]) => `<span><span class="dot ${k}"></span>${l} <b class="num">${sev(k)}</b></span>`).join("");
   const spare = hosts.filter((h) => !h.services.length);
   const jobs = [...o.active_jobs, ...o.recent_jobs].slice(0, 8);
   const nextStep = (h) => !h.hostkey_fingerprint ? "다음 단계: 호스트 키 신뢰" : !h.preflight ? "다음 단계: Preflight 실행" : h.preflight.summary.import_suggested ? "기존 DB 감지 — 가져오기 가능" : h.preflight.summary.deploy_allowed ? "배포 가능" : "Preflight 차단 항목 해결 필요";
 
   v.innerHTML = `
-    <div class="hero"><div><h1 class="${hc}">${esc(hl)}</h1>
-      <p class="muted">Controller ${esc(o.controller.ip)}:${o.controller.port}. 표시되는 값은 모두 실제 노드에서 수집한 관측값이며, 수집하지 못한 값은 '미측정'으로 표시합니다.</p></div>
-      <div class="facts"><div class="fact"><b>${clusters.length}</b><span>클러스터</span></div><div class="fact"><b>${hosts.length}</b><span>서버</span></div>
-        <div class="fact"><b>${clusters.reduce((a, c) => a + c.services.length, 0)}</b><span>DB 서비스</span></div><div class="fact"><b>${o.active_jobs.length}</b><span>진행 중 작업</span></div></div></div>
+    <section class="hero ${hc}"><div class="hero-main"><span class="hero-state ${hc}" aria-hidden="true">${GLYPH[hc] || "–"}</span>
+        <div><h1 class="${hc}">${esc(hl)}</h1>
+        <p class="muted">Controller <span class="mono">${esc(o.controller.ip)}:${o.controller.port}</span>. 표시되는 값은 모두 실제 노드에서 수집한 관측값이며, 수집하지 못한 값은 '미측정'으로 표시합니다.</p></div></div>
+      <div class="facts"><a class="fact" href="#/topology"><b>${clusters.length}</b><span>클러스터</span></a><a class="fact" href="#/inventory"><b>${hosts.length}</b><span>서버</span></a>
+        <a class="fact" href="#/topology"><b>${clusters.reduce((a, c) => a + c.services.length, 0)}</b><span>DB 서비스</span></a><a class="fact" href="#/jobs"><b>${o.active_jobs.length}</b><span>진행 중 작업</span></a></div></section>
     <div class="cols">
       <div class="board">
-        ${clusters.map((c) => `<section class="rack"><div class="rack-head"><h2><a href="#/topology">${esc(c.name)}</a></h2>
+        ${clusters.map((c) => `<section class="rack"><div class="rack-head">${topoGlyph(c.topology)}<h2><a href="#/topology">${esc(c.name)}</a></h2>
             <div class="meta"><span class="tag">${esc(c.topology)}</span><span class="tag">${c.origin === "deployed" ? "DBOC 배포" : "가져옴"}</span><span class="tag">${c.mode === "managed" ? "관리" : "관찰 전용"}</span><span class="tag">${esc(c.support_tier)}</span><span class="tag">자동화 ${esc(c.automation_level)}</span></div></div>
           <div class="rack-body">${c.services.map((s) => nodeTile(s, byId[s.host_id], sparks[s.host_id])).join("")}
             ${c.topology === "standalone" ? '<p class="note">단일 노드 구성입니다. 복제 링크가 없으며, Replica 추가는 2차 개발 범위입니다.</p>' : ""}</div></section>`).join("")
           || `<section class="rack">${empty("아직 클러스터가 없습니다", `<p>서버를 등록하고 Preflight를 통과하면 <a href="#/deploy">새 클러스터를 구축</a>하거나 <a href="#/import">기존 DB를 가져올</a> 수 있습니다.</p>`)}</section>`}
-        ${strip && strip.layers ? `<section class="rack"><div class="rack-head"><h2><a href="#/proxy">접속 계층</a></h2><div class="meta"><span class="tag">ProxySQL</span><span class="tag">앱 → Proxy → DB</span></div></div><div class="rack-body">${strip.layers}</div></section>` : ""}
+        ${strip && strip.layers ? `<section class="rack"><div class="rack-head">${topoGlyph("proxysql")}<h2><a href="#/proxy">접속 계층</a></h2><div class="meta"><span class="tag">ProxySQL</span><span class="tag">앱 → Proxy → DB</span></div></div><div class="rack-body">${strip.layers}</div></section>` : ""}
         ${spare.length ? `<section class="rack"><div class="rack-head"><h2>클러스터에 속하지 않은 서버</h2></div><div class="rack-body">${spare.map((h) => `<a class="tile ${stOf(HOST_STATE, h.state)[0]}" href="#/hosts/${h.id}">
             <div class="tile-top"><div><div class="tile-name">${esc(h.name)}</div><div class="tile-addr">${esc(h.address)}</div></div>${status(HOST_STATE, h.state)}</div>
             <div class="tile-role"><span class="muted small">${esc(h.facts.os_pretty || "OS 미수집")}</span></div><p class="small">${esc(nextStep(h))}</p></a>`).join("")}</div></section>` : ""}
       </div>
       <div>
-        <section class="panel"><div class="section-head"><h2>확인 필요</h2><span class="muted small">${att.length}건</span></div>
-          ${att.length ? `<ul class="attention">${att.map((i) => `<li><span class="dot ${i.lvl}"></span><div><a href="${i.href}">${esc(i.title)}</a>${i.body ? `<p>${esc(i.body)}</p>` : ""}</div></li>`).join("")}</ul>` : '<p class="muted">지금 확인할 항목이 없습니다.</p>'}</section>
+        <section class="panel"><div class="section-head"><h2>확인 필요 <span class="count-n num">${att.length}</span></h2><span class="sevs small">${sevs}</span></div>
+          ${att.length ? `<ul class="attention capped" tabindex="0" aria-label="확인 필요 항목 ${att.length}건">${att.map((i) => `<li><span class="dot ${i.lvl}"></span><div><a href="${i.href}">${esc(i.title)}</a>${i.body ? `<p>${esc(i.body)}</p>` : ""}</div></li>`).join("")}</ul>` : '<p class="muted">지금 확인할 항목이 없습니다.</p>'}</section>
         ${strip && strip.events ? `<section class="panel"><div class="section-head"><h2>최근 이벤트</h2><a class="small" href="#/events">타임라인</a></div><ul class="timeline compact">${strip.events}</ul></section>` : ""}
         <section class="panel"><div class="section-head"><h2>최근 작업</h2><a class="small" href="#/jobs">전체 보기</a></div>
           ${jobs.length ? `<ul class="feed">${jobs.map((j) => `<li><a href="#/jobs/${j.id}">#${j.id} ${esc(j.title)}</a>${status(JOB_STATE, j.status)}<span class="when">${j.finished_at ? ago(j.finished_at) : "진행 중"}</span></li>`).join("")}</ul>` : '<p class="muted">아직 실행된 작업이 없습니다.</p>'}</section>
-        <section class="panel"><h2>바로 가기</h2><div class="actions"><a class="btn" href="#/inventory">서버 등록</a><a class="btn" href="#/deploy">클러스터 구축</a><a class="btn" href="#/import">기존 DB 가져오기</a></div></section>
+        <section class="panel"><div class="section-head"><h2>바로 가기</h2></div><div class="actions"><a class="btn" href="#/inventory">서버 등록</a><a class="btn" href="#/deploy">클러스터 구축</a><a class="btn" href="#/import">기존 DB 가져오기</a></div></section>
       </div>
     </div>`;
-  if (!refresh) timers.push(setInterval(() => (location.hash.startsWith("#/overview") || location.hash === "" || location.hash === "#/") && viewOverview(v, null, true).catch(() => {}), 15000));
+  if (!refresh) tick(v, () => (location.hash.startsWith("#/overview") || location.hash === "" || location.hash === "#/") && viewOverview(v, null, true).catch(() => {}), 15000);
 }
 
 /* ======================================================================
@@ -392,13 +501,13 @@ async function viewInventory(v) {
           <label>암호 (있는 경우)</label><input name="passphrase" type="password" autocomplete="off"><div class="actions"><button>키 가져오기</button></div></form>
       </div></div></details></div>`;
   bindRows(v);
-  $("#addhost").addEventListener("submit", async (ev) => {
+  $("#addhost", v).addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = Object.fromEntries(new FormData(ev.target));
     f.ssh_port = +f.ssh_port; f.credential_id = +f.credential_id;
     try { const h = await api("/hosts", { method: "POST", body: f }); toast(`${h.name} 등록됨`); location.hash = `#/hosts/${h.id}`; } catch (e) { fail(e); }
   });
-  $("#genkey").addEventListener("submit", async (ev) => { ev.preventDefault(); try { await api("/credentials/generate", { method: "POST", body: Object.fromEntries(new FormData(ev.target)) }); toast("키를 만들었습니다"); viewInventory(v); } catch (e) { fail(e); } });
-  $("#impkey").addEventListener("submit", async (ev) => { ev.preventDefault(); try { await api("/credentials/import", { method: "POST", body: Object.fromEntries(new FormData(ev.target)) }); viewInventory(v); toast("키를 가져왔습니다 (암호화 저장)"); } catch (e) { fail(e); } });
+  $("#genkey", v).addEventListener("submit", async (ev) => { ev.preventDefault(); try { await api("/credentials/generate", { method: "POST", body: Object.fromEntries(new FormData(ev.target)) }); toast("키를 만들었습니다"); viewInventory(v); } catch (e) { fail(e); } });
+  $("#impkey", v).addEventListener("submit", async (ev) => { ev.preventDefault(); try { await api("/credentials/import", { method: "POST", body: Object.fromEntries(new FormData(ev.target)) }); viewInventory(v); toast("키를 가져왔습니다 (암호화 저장)"); } catch (e) { fail(e); } });
 }
 
 /* ======================================================================
@@ -409,7 +518,8 @@ function vitals(h) {
   const ov = os && !os.error ? os.value : null, dv = db && !db.error ? db.value : null;
   const cell = (label, val, sub, m) => `<div class="vital"><span>${label}</span><b>${val}</b>${m ?? ""}<small>${sub || "&nbsp;"}</small></div>`;
   const na = '<span class="muted">미측정</span>';
-  return `<div class="vitals">
+  const old = [os, db].filter((x) => x && !x.error && x.age_s > 120).map((x) => x.ts).sort()[0];
+  return `${old ? `<p class="vitals-stale"><span class="st warn"><i aria-hidden="true">!</i>관측 오래됨</span> 아래 수치는 ${ago(old)}에 마지막으로 수집한 값입니다. 지금 값이 아닙니다.</p>` : ""}<div class="vitals${old ? " stale" : ""}">
     ${cell("CPU", ov?.cpu_pct != null ? `${ov.cpu_pct}%` : na, ov ? `${ov.cpus} vCPU · load ${esc(ov.load?.[0] ?? "—")}` : "", ov ? meter(ov.cpu_pct) : "")}
     ${cell("메모리", ov ? `${ov.mem_used_pct}%` : na, ov ? `${gib(ov.mem_total_kb)} 중 ${gib(ov.mem_total_kb - ov.mem_avail_kb)}` : "", ov ? meter(ov.mem_used_pct) : "")}
     ${cell("데이터 디스크", ov ? `${ov.data_fs_used_pct ?? ov.root_fs_used_pct}%` : na, "/var/lib/mysql 파일시스템", ov ? meter(ov.data_fs_used_pct ?? ov.root_fs_used_pct) : "")}
@@ -476,22 +586,22 @@ async function viewHost(v, id) {
     <div data-pane="facts" class="${tab === "facts" ? "" : "hidden"}"><section class="panel"><dl class="kv">${Object.entries(h.facts).map(([k, x]) => `<dt class="mono small">${esc(k)}</dt><dd class="mono small">${esc(Array.isArray(x) ? x.join(" ") : x)}</dd>`).join("") || '<span class="muted">없음</span>'}</dl></section></div>
     <div data-pane="events" class="${tab === "events" ? "" : "hidden"}"><section class="panel"><ul class="timeline">${h.events.map((e) => `<li><span class="dot ${stOf(HOST_STATE, e.to_state)[0]}"></span><div><b>${esc(HOST_STATE[e.from_state]?.[1] || e.from_state || "시작")} → ${esc(HOST_STATE[e.to_state]?.[1] || e.to_state)}</b> <span class="when">${fmtTs(e.ts)}</span><p>${esc(e.reason)}</p></div></li>`).join("") || '<li class="muted">없음</li>'}</ul></section></div>
     <div data-pane="jobs" class="${tab === "jobs" ? "" : "hidden"}"><section class="panel"><ul class="feed">${h.jobs.map((j) => `<li><a href="#/jobs/${j.id}">#${j.id} ${esc(j.title)}</a>${status(JOB_STATE, j.status)}<span class="when">${fmtTs(j.created_at)}</span></li>`).join("") || '<li class="muted">없음</li>'}</ul></section></div>
-    ${ME.role === "admin" && !svc ? `<div class="actions section"><button class="danger" id="delhost">서버 등록 해제 (DBOC 메타데이터만)</button></div>` : ""}`;
+    ${ME.role === "admin" ? `<div class="actions section"><button class="danger" id="delhost">서버 등록 해제 (DBOC 메타데이터만)</button><span class="small muted">영향 범위를 먼저 보여 줍니다. 원격 서버는 바뀌지 않습니다.</span></div><div id="unreg-slot"></div>` : ""}`;
 
   $$("[data-tab]", v).forEach((b) => b.addEventListener("click", () => {
     sessionStorage.setItem("dboc_hosttab", b.dataset.tab);
     $$("[data-tab]", v).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", x === b); });
     $$("[data-pane]", v).forEach((p) => p.classList.toggle("hidden", p.dataset.pane !== b.dataset.tab));
   }));
-  $("#scan").addEventListener("click", async () => {
+  $("#scan", v).addEventListener("click", async () => {
     try {
       const k = await api(`/hosts/${id}/hostkey/scan`, { method: "POST" });
       const yes = (t) => status(CHECK, "pass").replace("통과", t), no = (t) => status(CHECK, "block").replace("차단", t);
-      $("#scanres").innerHTML = `<hr class="sep"><dl class="kv small"><dt>조회한 지문</dt><dd class="mono">${esc(k.fingerprint)}</dd><dt>종류</dt><dd>${esc(k.type)}</dd>
+      $("#scanres", v).innerHTML = `<hr class="sep"><dl class="kv small"><dt>조회한 지문</dt><dd class="mono">${esc(k.fingerprint)}</dd><dt>종류</dt><dd>${esc(k.type)}</dd>
         <dt>Controller known_hosts</dt><dd>${k.known_hosts_match === true ? yes("일치") : k.known_hosts_match === false ? no("불일치") : '<span class="muted">항목 없음</span>'}</dd>
         ${k.trusted_fingerprint ? `<dt>신뢰한 지문과</dt><dd>${k.matches_trusted ? yes("일치") : no("다름 — 키 변경 의심")}</dd>` : ""}</dl>
         ${!k.trusted_fingerprint || !k.matches_trusted ? `<div class="actions"><button class="primary" id="trust">이 지문 신뢰</button></div>` : ""}`;
-      const t = $("#trust");
+      const t = $("#trust", v);
       if (t) t.addEventListener("click", async () => {
         const replace = !!k.trusted_fingerprint;
         if (replace && !confirm("기존에 신뢰한 키를 교체합니다. 서버 재설치 등 키가 바뀐 이유를 확인했습니까?")) return;
@@ -499,24 +609,24 @@ async function viewHost(v, id) {
       });
     } catch (e) { fail(e); }
   });
-  $("#sshtest").addEventListener("click", async () => {
-    $("#sshres").innerHTML = '<p class="small muted">연결 중…</p>';
+  $("#sshtest", v).addEventListener("click", async () => {
+    $("#sshres", v).innerHTML = '<p class="small muted">연결 중…</p>';
     try { const r = await api(`/hosts/${id}/ssh-test`, { method: "POST" });
-      $("#sshres").innerHTML = r.ok ? `<p class="small">${status(CHECK, "pass").replace("통과", "성공")} ${esc(r.user_host.join(" / "))}, sudo -n ${r.sudo_nopasswd ? status(CHECK, "pass").replace("통과", "가능") : status(CHECK, "block").replace("차단", "불가")}</p>`
-        : `<div class="callout bad small">${esc(r.kind)}: ${esc(r.error)}</div>`; } catch (e) { $("#sshres").innerHTML = ""; fail(e); }
+      $("#sshres", v).innerHTML = r.ok ? `<p class="small">${status(CHECK, "pass").replace("통과", "성공")} ${esc(r.user_host.join(" / "))}, sudo -n ${r.sudo_nopasswd ? status(CHECK, "pass").replace("통과", "가능") : status(CHECK, "block").replace("차단", "불가")}</p>`
+        : `<div class="callout bad small">${esc(r.kind)}: ${esc(r.error)}</div>`; } catch (e) { $("#sshres", v).innerHTML = ""; fail(e); }
   });
-  $("#pf").addEventListener("click", async () => { try { const j = await api(`/hosts/${id}/preflight`, { method: "POST" }); location.hash = `#/jobs/${j.id}`; } catch (e) { fail(e); } });
-  const del = $("#delhost");
-  if (del) del.addEventListener("click", async () => { if (!confirm(`${h.name} 등록을 해제할까요? 원격 서버는 바뀌지 않습니다.`)) return; try { await api(`/hosts/${id}`, { method: "DELETE" }); location.hash = "#/inventory"; } catch (e) { fail(e); } });
+  $("#pf", v).addEventListener("click", async () => { try { const j = await api(`/hosts/${id}/preflight`, { method: "POST" }); location.hash = `#/jobs/${j.id}`; } catch (e) { fail(e); } });
+  const del = $("#delhost", v);
+  if (del) del.addEventListener("click", () => openUnregister(v, $("#unreg-slot", v), "hosts", id, () => { location.hash = "#/inventory"; }));
   $$("[data-svc]", v).forEach((b) => b.addEventListener("click", async () => {
     try { const j = await api(`/hosts/${id}/service`, { method: "POST", body: { action: b.dataset.svc } }); location.hash = `#/jobs/${j.id}`; } catch (e) { fail(e); }
   }));
-  timers.push(setInterval(async () => {
+  tick(v, async () => {
     if (!location.hash.startsWith(`#/hosts/${id}`) || v.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
     const n = await api(`/hosts/${id}`).catch(() => null);
     if (n && (n.state !== h.state || n.preflight_at !== h.preflight_at)) viewHost(v, id);
     else if (n && $(".vitals", v)) $(".vitals", v).outerHTML = vitals(n);
-  }, 10000));
+  }, 10000);
 }
 
 /* ======================================================================
@@ -539,12 +649,12 @@ async function viewDeploy(v) {
       <div><label>포트</label><input name="port" type="number" value="3306"></div>
     </div><div class="actions"><button class="primary" ${cands.length ? "" : "disabled"}>계획 만들기</button><span class="muted small">${cands.length ? "계획 단계는 원격 서버를 읽기만 합니다." : "배포할 수 있는 서버가 없습니다. 호스트 키를 신뢰했고 DB 서비스가 등록되지 않은 서버가 필요합니다."}</span></div></form>
     <div id="out"></div>`;
-  $("#f").addEventListener("submit", async (ev) => {
+  $("#f", v).addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = Object.fromEntries(new FormData(ev.target));
     f.host_id = +f.host_id; f.port = +f.port; if (!f.cluster_name) delete f.cluster_name;
-    $("#out").innerHTML = '<p class="muted">원격 노드를 다시 점검하고 계획을 만드는 중… (읽기 전용)</p>';
+    $("#out", v).innerHTML = '<p class="muted">원격 노드를 다시 점검하고 계획을 만드는 중… (읽기 전용)</p>';
     try { const j = await api("/deploy/standalone", { method: "POST", body: f }); location.hash = `#/jobs/${j.id}`; }
-    catch (e) { $("#out").innerHTML = `<div class="callout bad"><b>계획이 차단되었습니다</b><pre>${esc(e.message)}</pre></div>`; }
+    catch (e) { $("#out", v).innerHTML = `<div class="callout bad"><b>계획이 차단되었습니다</b><pre>${esc(e.message)}</pre></div>`; }
   });
 }
 
@@ -561,10 +671,10 @@ async function viewImport(v) {
     </div>
     <p class="small muted mt">권장 권한: PROCESS, REPLICA MONITOR, BINLOG MONITOR, SHOW DATABASES, 스키마 통계용 SELECT. 비밀번호는 암호화해 저장하며 수집기만 사용합니다.</p>
     <div class="actions"><button class="primary" ${cands.length ? "" : "disabled"}>가져오기 실행</button>${cands.length ? "" : '<span class="muted">가져올 수 있는 서버가 없습니다. 서버를 등록하고 호스트 키를 신뢰하세요. DB 서비스가 이미 등록된 서버는 대상에서 빠집니다.</span>'}</div></form><div id="out"></div>`;
-  $("#f").addEventListener("submit", async (ev) => {
+  $("#f", v).addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = Object.fromEntries(new FormData(ev.target)); f.host_id = +f.host_id; f.port = +f.port; if (!f.cluster_name) delete f.cluster_name;
     try { const j = await api("/import", { method: "POST", body: f }); location.hash = `#/jobs/${j.id}`; }
-    catch (e) { $("#out").innerHTML = `<div class="callout bad"><pre>${esc(e.message)}</pre></div>`; }
+    catch (e) { $("#out", v).innerHTML = `<div class="callout bad"><pre>${esc(e.message)}</pre></div>`; }
   });
 }
 
@@ -581,22 +691,18 @@ async function viewTopology(v) {
   v.innerHTML = `${page("클러스터", "노드 역할은 사람이 붙인 라벨이 아니라 관측값에서 계산합니다. 관측이 오래되면 '관측 오래됨'으로 표시합니다.")}
     <section class="panel"><div class="section-head"><h2>규칙 검증</h2><span class="muted small">server_id, 호스트명, GTID 도메인 충돌 점검</span></div>
       <div class="tablewrap"><table><tbody>${rules.map((r) => `<tr><td>${esc(r.rule)}</td><td>${status(CHECK, r.level)}</td><td class="small">${esc(r.detail)}</td></tr>`).join("") || '<tr><td class="muted">규칙 결과 없음</td></tr>'}</tbody></table></div></section>
-    ${clusters.map((c) => `<section class="panel section"><div class="section-head"><h2>${esc(c.name)}</h2>
+    ${clusters.map((c) => `<section class="panel section"><div class="section-head"><h2 class="with-tg">${topoGlyph(c.topology)}${esc(c.name)}</h2>
         <div class="row"><span class="tag">${esc(c.topology)}</span><span class="tag">${c.origin === "deployed" ? "DBOC 배포" : "가져옴"}</span><span class="tag">${c.mode === "managed" ? "관리" : "관찰 전용"}</span><span class="tag">${esc(c.support_tier)}</span><span class="tag">자동화 ${esc(c.automation_level)}</span></div></div>
       <div class="topo-canvas">${c.services.map((s) => nodeTile(s, byId[s.host_id], null)).join("")}</div>
       ${c.topology === "replication" ? replPanel(c, repl[c.id], hosts) : c.topology === "galera" ? galeraPanel(c, gal[c.id]) : `<p class="small muted">복제 없음 (Standalone). Replica를 추가하려면 복제 클러스터로 구축해야 합니다.</p>`}
       ${c.services.map((s) => s.observed.sql_error ? `<div class="callout bad small">${esc(s.host_name)} SQL: ${esc(s.observed.sql_error)}</div>` : "").join("")}
       ${c.observed && c.observed.evidence ? `<h3 class="mt">가져오기 근거</h3><ul class="small">${c.observed.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>${(c.observed.warnings || []).map((w) => `<div class="callout small">${esc(w)}</div>`).join("")}` : ""}
-      ${ME.role === "admin" ? `<hr class="sep"><div class="row"><button class="danger" data-forget="${c.id}" data-name="${esc(c.name)}">DBOC에서 등록 해제</button><span class="small muted">DBOC 메타데이터와 저장된 DB 자격 증명만 지웁니다. 원격 MariaDB는 그대로입니다.</span></div>` : ""}
+      ${ME.role === "admin" ? `<hr class="sep"><div class="row"><button class="danger" data-forget="${c.id}">DBOC에서 등록 해제</button><span class="small muted">영향 범위를 먼저 보여 줍니다. DBOC 메타데이터와 저장된 DB 자격 증명만 지우고 원격 MariaDB는 그대로입니다.</span></div><div data-unreg-slot="${c.id}"></div>` : ""}
     </section>`).join("") || `<section class="panel section">${empty("클러스터가 없습니다", `<p><a href="#/deploy">구축</a> 또는 <a href="#/import">가져오기</a>로 시작하세요.</p>`)}</section>`}`;
   bindRepl(v, () => viewTopology(v));
   bindGalera(v);
-  timers.push(setInterval(() => { if (location.hash.startsWith("#/topology") && !v.querySelector("select:focus, input:focus, .replfo:not(.hidden)")) { refreshRepl(v, clusters, repl, hosts).catch(() => {}); refreshGalera(v, clusters).catch(() => {}); } }, 10000));
-  $$("[data-forget]", v).forEach((b) => b.addEventListener("click", async () => {
-    const n = prompt(`DBOC 메타데이터와 저장된 DB 자격 증명만 지웁니다. 원격 MariaDB는 그대로입니다.\n확인하려면 클러스터 이름(${b.dataset.name})을 입력하세요.`);
-    if (n === null) return;
-    try { await api(`/clusters/${b.dataset.forget}/forget`, { method: "POST", body: { confirm: n } }); toast("등록 해제됨"); viewTopology(v); } catch (e) { fail(e); }
-  }));
+  tick(v, () => { if (location.hash.startsWith("#/topology") && !v.querySelector("select:focus, input:focus, .replfo:not(.hidden)")) { refreshRepl(v, clusters, repl, hosts).catch(() => {}); refreshGalera(v, clusters).catch(() => {}); } }, 10000);
+  $$("[data-forget]", v).forEach((b) => b.addEventListener("click", () => openUnregister(v, $(`[data-unreg-slot="${b.dataset.forget}"]`, v), "clusters", b.dataset.forget, () => viewTopology(v))));
 }
 
 /* ---- replication: graph, per-replica signals, actions ---- */
@@ -889,21 +995,21 @@ async function viewBackups(v) {
     <section class="panel section"><div class="section-head"><h2>백업 목록</h2><span class="small muted">보관 위치: Controller var/backups (노드 밖, 0700).</span></div>
       ${list.length ? `<div class="tablewrap"><table><thead><tr><th>#</th><th>생성</th><th>클러스터 · 원천</th><th>목적</th><th>기준 GTID</th><th>DB</th><th>크기</th><th>상태</th><th>복원 검증</th><th></th></tr></thead><tbody>
       ${list.map((b) => { const m = b.manifest || {}, vd = b.verify_detail || {};
-        return `<tr><td class="num">${b.id}</td><td class="small">${fmtTs(b.created_at)}</td>
-          <td>${esc(b.cluster_name || "-")} · ${esc(b.source_host)}<div class="small muted">${m.source_role === "replica" ? "Replica (시점 고정)" : m.source_role === "primary" ? "Primary (DB별 시점)" : ""}</div></td>
-          <td class="small">${esc(PURPOSE[b.purpose] || b.purpose)}${b.policy_id ? ` (정책 #${b.policy_id})` : ""}</td><td class="mono small">${esc(b.gtid || "-")}</td>
-          <td class="small">${esc((m.databases || []).join(", "))}</td><td class="num small">${fmtBytes(b.size)}</td><td>${b.pruned_at ? `${status({ p: ["none", "파일 정리됨"] }, "p")}<div class="small muted">${ago(b.pruned_at)}</div>` : status(BK_STATUS, b.status)}</td>
+        return `<tr><td class="num muted">${b.id}</td><td class="small num nowrap">${fmtTs(b.created_at)}</td>
+          <td class="nowrap">${esc(b.cluster_name || "-")} · ${esc(b.source_host)}<div class="small muted">${m.source_role === "replica" ? "Replica (시점 고정)" : m.source_role === "primary" ? "Primary (DB별 시점)" : ""}</div></td>
+          <td class="small nowrap">${esc(PURPOSE[b.purpose] || b.purpose)}${b.policy_id ? ` (정책 #${b.policy_id})` : ""}</td><td class="mono small nowrap">${esc(b.gtid || "-")}</td>
+          <td class="small">${esc((m.databases || []).join(", "))}</td><td class="num small nowrap">${fmtBytes(b.size)}</td><td>${b.pruned_at ? `${status({ p: ["none", "파일 정리됨"] }, "p")}<div class="small muted">${ago(b.pruned_at)}</div>` : status(BK_STATUS, b.status)}</td>
           <td>${status(BK_VERIFY, b.verify_status)}${b.verified_at ? `<div class="small muted">${ago(b.verified_at)}${vd.host ? ` · ${esc(vd.host)}` : ""}${vd.checksum_compared ? ` · 테이블 ${vd.checksum_compared}개` : ""}</div>` : ""}</td>
           <td class="nowrap">${can && b.status === "ok" && !b.pruned_at ? `<button class="small-btn" data-verify="${b.id}">복원 검증</button>` : ""}${adm && b.status === "ok" && !b.pruned_at && b.verify_status === "verified" ? ` <button class="small-btn" data-restore="${b.id}">복원…</button>` : ""}</td></tr>
           <tr class="hidden rsrow" data-rsrow="${b.id}"><td></td><td colspan="9"><div class="callout bad small"><b>복원은 선택한 DB의 테이블을 이 백업 시점 내용으로 덮어씁니다.</b> 백업 이후 쓰인 데이터는 사라지고, 복제로 모든 Replica에도 반영됩니다. 실행 전 같은 DB의 현재 상태를 자동으로 백업합니다. 다음 화면에서 영향 테이블을 확인하고 서버 이름을 입력해 승인해야 실행됩니다.</div>
             <div class="row wrap">${(m.databases || []).map((d) => `<label class="inl"><input type="checkbox" value="${esc(d)}" ${d === "dboc_meta" ? "disabled" : ""}> ${esc(d)}${d === "dboc_meta" ? " (제외: DBOC 내부)" : ""}</label>`).join("")}
             <button class="danger" data-rsgo="${b.id}">복원 계획 만들기</button></div></td></tr>`; }).join("")}
       </tbody></table></div>` : empty("백업이 없습니다", "<p>위에서 첫 백업을 만드세요.</p>")}</section>`;
-  const fillSrc = () => { const c = managed.find((x) => x.id === +$("#bkc").value); if (!c) return;
-    $("#bks").innerHTML = `<option value="">자동 (정상 Replica 우선)</option>` + c.services.map((s) => `<option value="${s.id}">${esc(s.host_name)}${c.desired?.primary_service_id === s.id ? " (Primary)" : ""}</option>`).join(""); };
-  if ($("#bkc")) { fillSrc(); $("#bkc").addEventListener("change", fillSrc);
-    $("#bkf").addEventListener("submit", async (ev) => { ev.preventDefault();
-      try { const j = await api(`/clusters/${$("#bkc").value}/backups`, { method: "POST", body: { source_service_id: $("#bks").value ? +$("#bks").value : null } }); location.hash = `#/jobs/${j.id}`; } catch (e) { fail(e); } }); }
+  const fillSrc = () => { const c = managed.find((x) => x.id === +$("#bkc", v).value); if (!c) return;
+    $("#bks", v).innerHTML = `<option value="">자동 (정상 Replica 우선)</option>` + c.services.map((s) => `<option value="${s.id}">${esc(s.host_name)}${c.desired?.primary_service_id === s.id ? " (Primary)" : ""}</option>`).join(""); };
+  if ($("#bkc", v)) { fillSrc(); $("#bkc", v).addEventListener("change", fillSrc);
+    $("#bkf", v).addEventListener("submit", async (ev) => { ev.preventDefault();
+      try { const j = await api(`/clusters/${$("#bkc", v).value}/backups`, { method: "POST", body: { source_service_id: $("#bks", v).value ? +$("#bks", v).value : null } }); location.hash = `#/jobs/${j.id}`; } catch (e) { fail(e); } }); }
   $$("[data-polf]", v).forEach((f) => f.addEventListener("submit", async (ev) => { ev.preventDefault();
     try { await api(`/clusters/${f.dataset.polf}/backup-policy`, { method: "POST", body: { interval_min: +f.interval_min.value, keep: +f.keep.value, verify: f.verify.checked, enabled: f.enabled.checked } });
       toast("예약 백업 정책을 저장했습니다"); viewBackups(v); } catch (e) { fail(e); } }));
@@ -937,24 +1043,24 @@ async function viewMonitor(v, arg) {
     `<select id="h" aria-label="서버">${hosts.map((h) => `<option value="${h.id}" ${h.id === hid ? "selected" : ""}>${esc(h.name)}</option>`).join("")}</select>
      <div class="seg" role="group" aria-label="기간">${[15, 60, 360, 1440].map((m) => `<button data-m="${m}" class="${m === minutes ? "on" : ""}" aria-pressed="${m === minutes}">${m < 60 ? m + "분" : m / 60 + "시간"}</button>`).join("")}</div>`)}
     <div class="charts" id="charts">${hosts.length ? "" : empty("모니터할 서버가 없습니다", "<p>서버를 등록하고 호스트 키를 신뢰하면 수집을 시작합니다.</p>")}</div>`;
-  $("#h").addEventListener("change", (e) => (location.hash = `#/monitor/${e.target.value}`));
+  $("#h", v).addEventListener("change", (e) => (location.hash = `#/monitor/${e.target.value}`));
   $$("[data-m]", v).forEach((b) => b.addEventListener("click", () => { sessionStorage.setItem("dboc_minutes", b.dataset.m); clearTimers(); viewMonitor(v, hid); }));
   if (!hid) return;
   const draw = async () => {
-    const box = $("#charts"); if (!box) return;
+    const box = $("#charts", v); if (!box) return;
     const data = await Promise.all(METRICS.map(([n]) => api(`/hosts/${hid}/metrics?name=${n}&minutes=${minutes}`)));
     box.innerHTML = METRICS.map(([n, t, u, src], i) => { const pts = data[i].points; const last = pts.length ? pts[pts.length - 1] : null;
       return `<div class="chartcard"><header><div><b>${esc(t)}</b><div class="src">${esc(src)}${last ? ` · ${ago(last[0])}` : ""}</div></div><div class="v">${last == null ? '<small>미측정</small>' : `${fmtNum(last[1])}<small>${u}</small>`}</div></header><div class="chart" data-i="${i}"></div></div>`; }).join("");
     $$(".chart", box).forEach((el) => lineChart(el, data[+el.dataset.i].points, METRICS[+el.dataset.i][2], minutes));
   };
   await draw();
-  timers.push(setInterval(() => location.hash.startsWith("#/monitor") && draw().catch(() => {}), 15000));
+  tick(v, () => location.hash.startsWith("#/monitor") && draw().catch(() => {}), 15000);
 }
 
 function lineChart(el, pts, unit, minutes) {
   // viewBox matches the rendered width, so text keeps its true proportions (no non-uniform stretch)
   const W = Math.max(240, Math.round(el.clientWidth || 520)), H = 130, L = 36, R = 8, T = 8, B = 18;
-  if (!pts.length) { el.innerHTML = `<p class="muted small">이 기간에 수집된 데이터가 없습니다 (미측정).</p>`; return; }
+  if (!pts.length) { el.innerHTML = `<div class="chart-empty"><span>이 기간에 수집된 값이 없습니다 (미측정)</span></div>`; return; }
   const now = Date.now() / 1000, x0 = now - minutes * 60;
   const ys = pts.map((p) => p[1]);
   let ymax = Math.max(...ys), ymin = Math.min(0, ...ys);
@@ -998,10 +1104,10 @@ async function viewJobs(v, id) {
   v.innerHTML = `${page("작업", "모든 변경, 점검, 가져오기는 단계와 로그가 남는 비동기 작업으로 실행됩니다.")}
     <div class="filters" role="group" aria-label="상태 필터">${Object.keys(groups).map((k) => `<button data-f="${k}" class="${k === filt ? "on" : ""}" aria-pressed="${k === filt}">${labels[k]} <span class="faint">${jobs.filter(groups[k]).length}</span></button>`).join("")}</div>
     <section class="panel flush"><div class="tablewrap"><table><thead><tr><th>#</th><th>작업</th><th>대상</th><th>상태</th><th>위험도</th><th>요청</th><th>시작</th><th>소요</th></tr></thead><tbody>
-    ${rows.map((j) => `<tr class="click" data-href="#/jobs/${j.id}"><td class="num muted">${j.id}</td><td><a href="#/jobs/${j.id}">${esc(j.title)}</a><div class="small muted">${esc(JOB_TYPE[j.type] || j.type)}${j.error ? ` — ${esc(j.error)}` : ""}</div></td><td>${esc(j.host_name || "-")}</td><td>${status(JOB_STATE, j.status)}</td><td class="small">${esc(RISK[j.risk] || j.risk)}</td><td class="small">${esc(j.created_by)}</td><td class="small num">${fmtTs(j.started_at || j.created_at)}</td><td class="small num">${j.finished_at && j.started_at ? dur(j.finished_at - j.started_at) : isActive(j.status) ? "진행 중" : "-"}</td></tr>`).join("") || `<tr><td colspan="8">${empty("해당하는 작업이 없습니다")}</td></tr>`}</tbody></table></div></section>`;
+    ${rows.map((j) => `<tr class="click" data-href="#/jobs/${j.id}"><td class="num muted">${j.id}</td><td><a href="#/jobs/${j.id}">${esc(j.title)}</a><div class="small muted">${esc(JOB_TYPE[j.type] || j.type)}${j.error ? ` — ${esc(j.error)}` : ""}</div></td><td>${esc(j.host_name || "-")}</td><td>${status(JOB_STATE, j.status)}</td><td class="small">${esc(RISK[j.risk] || j.risk)}</td><td class="small">${esc(j.created_by)}</td><td class="small num nowrap">${fmtTs(j.started_at || j.created_at)}</td><td class="small num nowrap">${j.finished_at && j.started_at ? dur(j.finished_at - j.started_at) : isActive(j.status) ? "진행 중" : "-"}</td></tr>`).join("") || `<tr><td colspan="8">${empty("해당하는 작업이 없습니다")}</td></tr>`}</tbody></table></div></section>`;
   bindRows(v);
   $$("[data-f]", v).forEach((b) => b.addEventListener("click", () => { sessionStorage.setItem("dboc_jobfilter", b.dataset.f); clearTimers(); viewJobs(v); }));
-  timers.push(setInterval(() => location.hash === "#/jobs" && api("/jobs").then((n) => { if (JSON.stringify(n.map((j) => j.status)) !== JSON.stringify(jobs.map((j) => j.status))) { clearTimers(); viewJobs(v); } }).catch(() => {}), 5000));
+  tick(v, () => location.hash === "#/jobs" && api("/jobs").then((n) => { if (JSON.stringify(n.map((j) => j.status)) !== JSON.stringify(jobs.map((j) => j.status))) { clearTimers(); viewJobs(v); } }).catch(() => {}), 5000);
 }
 
 function progressBar(steps) {
@@ -1040,7 +1146,7 @@ async function viewJob(v, id) {
     return j;
   };
   const pullLogs = async () => {
-    const box = $("#log"); if (!box) return;
+    const box = $("#log", v); if (!box) return;
     const rows = await api(`/jobs/${id}/logs?after=${lastLog}`);
     const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
     rows.forEach((r) => { lastLog = r.id; const d = document.createElement("div"); d.className = r.level;
@@ -1048,20 +1154,20 @@ async function viewJob(v, id) {
     if (stick && rows.length) box.scrollTop = box.scrollHeight;
   };
   const bind = (j) => {
-    const ap = $("#approve");
-    if (ap) ap.addEventListener("click", async () => { try { await api(`/jobs/${id}/approve`, { method: "POST", body: { confirm: $("#confirm")?.value || null } }); toast("승인했습니다. 실행을 시작합니다."); state = await render(); } catch (e) { fail(e); } });
-    const rj = $("#reject"); if (rj) rj.addEventListener("click", async () => { try { await api(`/jobs/${id}/cancel`, { method: "POST" }); toast("작업을 거부했습니다"); state = await render(); } catch (e) { fail(e); } });
-    const c = $("#cancel"); if (c) c.addEventListener("click", async () => { if (!confirm("현재 단계가 끝나면 작업을 멈춥니다.")) return; try { await api(`/jobs/${id}/cancel`, { method: "POST" }); toast("중단을 요청했습니다"); } catch (e) { fail(e); } });
-    const r = $("#retry"); if (r) r.addEventListener("click", async () => { try { const n = await api(`/jobs/${id}/retry`, { method: "POST" }); location.hash = `#/jobs/${n.id}`; } catch (e) { fail(e); } });
+    const ap = $("#approve", v);
+    if (ap) ap.addEventListener("click", async () => { try { await api(`/jobs/${id}/approve`, { method: "POST", body: { confirm: $("#confirm", v)?.value || null } }); toast("승인했습니다. 실행을 시작합니다."); state = await render(); } catch (e) { fail(e); } });
+    const rj = $("#reject", v); if (rj) rj.addEventListener("click", async () => { try { await api(`/jobs/${id}/cancel`, { method: "POST" }); toast("작업을 거부했습니다"); state = await render(); } catch (e) { fail(e); } });
+    const c = $("#cancel", v); if (c) c.addEventListener("click", async () => { if (!confirm("현재 단계가 끝나면 작업을 멈춥니다.")) return; try { await api(`/jobs/${id}/cancel`, { method: "POST" }); toast("중단을 요청했습니다"); } catch (e) { fail(e); } });
+    const r = $("#retry", v); if (r) r.addEventListener("click", async () => { try { const n = await api(`/jobs/${id}/retry`, { method: "POST" }); location.hash = `#/jobs/${n.id}`; } catch (e) { fail(e); } });
   };
   let state = await render();
-  timers.push(setInterval(async () => {
+  tick(v, async () => {
     if (!location.hash.startsWith(`#/jobs/${id}`)) return;
     if (document.activeElement && document.activeElement.id === "confirm") return; // don't wipe the approval input while typing
     const j = await api(`/jobs/${id}`).catch(() => null); if (!j) return;
     const changed = j.status !== state.status || JSON.stringify(j.steps.map((s) => s.status)) !== JSON.stringify(state.steps.map((s) => s.status));
     if (changed) state = await render(); else await pullLogs();
-  }, 1500));
+  }, 1500);
 }
 
 function approvalBox(j) {
@@ -1125,31 +1231,31 @@ async function viewSQL(v) {
       ${svcs.length ? "" : '<p class="muted">등록된 DB 서비스가 없습니다.</p>'}</section>
     <div id="res" class="section"></div>`;
   const setMode = (w) => {
-    const why = $("#svc").selectedOptions[0]?.dataset.why;
+    const why = $("#svc", v).selectedOptions[0]?.dataset.why;
     if (w && why) { toast(why, true); w = false; }
-    $("#mode-w").disabled = !canChange() || !!why; $("#mode-w").title = why || "";
-    $("#write").checked = w;
-    $("#mode-r").classList.toggle("on", !w); $("#mode-w").classList.toggle("on", w); $("#mode-w").classList.toggle("danger-on", w);
-    $("#mode-r").setAttribute("aria-pressed", !w); $("#mode-w").setAttribute("aria-pressed", w);
-    $("#sql").classList.toggle("write", w);
-    $("#modehint").textContent = w ? "쓰기 모드 — 실행하면 데이터나 스키마가 바뀔 수 있습니다." : why ? `읽기 전용 — ${why}` : "읽기 전용 — 데이터를 바꾸지 않습니다.";
+    $("#mode-w", v).disabled = !canChange() || !!why; $("#mode-w", v).title = why || "";
+    $("#write", v).checked = w;
+    $("#mode-r", v).classList.toggle("on", !w); $("#mode-w", v).classList.toggle("on", w); $("#mode-w", v).classList.toggle("danger-on", w);
+    $("#mode-r", v).setAttribute("aria-pressed", !w); $("#mode-w", v).setAttribute("aria-pressed", w);
+    $("#sql", v).classList.toggle("write", w);
+    $("#modehint", v).textContent = w ? "쓰기 모드 — 실행하면 데이터나 스키마가 바뀔 수 있습니다." : why ? `읽기 전용 — ${why}` : "읽기 전용 — 데이터를 바꾸지 않습니다.";
   };
   setMode(false);
-  $("#mode-r").addEventListener("click", () => setMode(false));
-  $("#mode-w").addEventListener("click", () => setMode(true));
-  $("#svc").addEventListener("change", () => setMode(false));
+  $("#mode-r", v).addEventListener("click", () => setMode(false));
+  $("#mode-w", v).addEventListener("click", () => setMode(true));
+  $("#svc", v).addEventListener("change", () => setMode(false));
   const run = async () => {
-    const write = $("#write").checked;
+    const write = $("#write", v).checked;
     if (write && !confirm("쓰기 모드로 실행합니다. 데이터나 스키마가 바뀔 수 있습니다. 계속할까요?")) return;
-    $("#run").disabled = true;
-    try { const r = await api("/sql", { method: "POST", body: { service_id: +$("#svc").value, sql: $("#sql").value, write } });
-      $("#res").innerHTML = `<section class="panel flush"><div class="resmeta"><span>${esc(r.host)}</span><span>실행 계정 <span class="mono">${esc(r.executed_as)}</span></span><span class="num">${r.duration_ms}ms</span><span>${r.columns.length ? `${r.rows.length}행${r.truncated ? " (1000행에서 잘림)" : ""}` : `영향 받은 행 ${r.rowcount}`}</span></div>
+    $("#run", v).disabled = true;
+    try { const r = await api("/sql", { method: "POST", body: { service_id: +$("#svc", v).value, sql: $("#sql", v).value, write } });
+      $("#res", v).innerHTML = `<section class="panel flush"><div class="resmeta"><span>${esc(r.host)}</span><span>실행 계정 <span class="mono">${esc(r.executed_as)}</span></span><span class="num">${r.duration_ms}ms</span><span>${r.columns.length ? `${r.rows.length}행${r.truncated ? " (1000행에서 잘림)" : ""}` : `영향 받은 행 ${r.rowcount}`}</span></div>
         ${r.columns.length ? `<div class="resgrid"><table><thead><tr>${r.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${r.rows.map((row) => `<tr>${row.map((x) => x === null ? '<td class="null">NULL</td>' : `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : ""}</section>`;
-    } catch (e) { $("#res").innerHTML = `<div class="callout bad"><b>실행하지 않았습니다</b><pre>${esc(e.message)}</pre></div>`; }
-    finally { $("#run").disabled = false; }
+    } catch (e) { $("#res", v).innerHTML = `<div class="callout bad"><b>실행하지 않았습니다</b><pre>${esc(e.message)}</pre></div>`; }
+    finally { $("#run", v).disabled = false; }
   };
-  $("#run").addEventListener("click", run);
-  $("#sql").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); } });
+  $("#run", v).addEventListener("click", run);
+  $("#sql", v).addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); } });
 }
 
 /* ---- Password change (masked inputs; never window.prompt, which shows text in clear) ---- */
@@ -1159,7 +1265,7 @@ async function viewPassword(v) {
       <label>새 비밀번호 (10자 이상)</label><input name="nw" type="password" required minlength="10" autocomplete="new-password">
       <label>새 비밀번호 확인</label><input name="nw2" type="password" required minlength="10" autocomplete="new-password">
       <div class="actions"><button class="primary">비밀번호 변경</button></div></form>`;
-  $("#pwf").addEventListener("submit", async (ev) => {
+  $("#pwf", v).addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = new FormData(ev.target);
     if (f.get("nw") !== f.get("nw2")) return toast("새 비밀번호가 일치하지 않습니다", true);
     try { await api("/me/password", { method: "POST", body: { current_password: f.get("cur"), new_password: f.get("nw") } });
@@ -1175,40 +1281,52 @@ async function viewAudit(v) {
     <section class="panel flush"><div class="tablewrap"><table><thead><tr><th>시각</th><th>사용자</th><th>동작</th><th>대상</th><th>내용</th></tr></thead><tbody id="arows"></tbody></table></div></section>`;
   const draw = (q) => {
     const f = rows.filter((r) => !q || [r.actor, r.action, r.target, r.detail].join(" ").toLowerCase().includes(q));
-    $("#arows").innerHTML = f.map((r) => `<tr><td class="small num">${fmtTs(r.ts)}</td><td>${esc(r.actor)}</td><td class="mono small">${esc(r.action)}</td><td>${esc(r.target || "")}</td><td class="small mono">${esc(r.detail || "")}</td></tr>`).join("") || `<tr><td colspan="5">${empty("일치하는 기록이 없습니다")}</td></tr>`;
+    $("#arows", v).innerHTML = f.map((r) => `<tr><td class="small num">${fmtTs(r.ts)}</td><td>${esc(r.actor)}</td><td class="mono small">${esc(r.action)}</td><td>${esc(r.target || "")}</td><td class="small mono">${esc(r.detail || "")}</td></tr>`).join("") || `<tr><td colspan="5">${empty("일치하는 기록이 없습니다")}</td></tr>`;
   };
   draw("");
-  $("#q").addEventListener("input", (e) => draw(e.target.value.trim().toLowerCase()));
+  $("#q", v).addEventListener("input", (e) => draw(e.target.value.trim().toLowerCase()));
 }
 
-/* ---- Roadmap: what is NOT implemented yet, stated plainly ---- */
-/* Product page: the delivered card, then where each promise on it lives in this console (links to the real screens). */
+/* ---- Product page: who we are in one band, then Security & Trust (the public verification record, same file as /trust and
+   docs/SECURITY_AND_TRUST.md), then the Explore → Operate flow and the three capabilities, each linking to the real screens. ---- */
 async function viewAbout(v) {
   const FLOW = [["Explore", "탐색", "#/explore"], ["Learn", "학습", "#/academy"], ["Compare", "비교", "#/compare"], ["Design", "설계", "#/design"],
     ["Deploy", "구축", "#/deploy"], ["Verify", "검증", "#/topology"], ["Operate", "운영", "#/overview"]];
   const PILLARS = [
-    ["DB 아키텍처 학습·설계", "학습용 시뮬레이션 — 실제 서버를 바꾸지 않습니다", [["#/explore", "아키텍처 탐색 (11개 구성)"], ["#/compare", "공통 기준 비교"], ["#/design", "요구사항 기반 설계 검토"], ["#/academy", "학습 과제·용어"]]],
-    ["DB 중앙통제·오케스트레이션", "실제 서버 — 계획 → 승인 → 작업 실행 → 검증", [["#/inventory", "서버 등록·Preflight"], ["#/deploy", "Standalone 구축"], ["#/topology", "복제·Galera 클러스터"], ["#/proxy", "ProxySQL 접속 계층"]]],
-    ["장애 대응·복구·운영 검증", "실제 서버 — 실측 결과가 작업 기록으로 남습니다", [["#/topology", "Switchover·Failover·재합류·Galera 복구"], ["#/proxy", "라우팅 점검·트래픽 시험"], ["#/backup", "백업·복원 검증·예약 정책"], ["#/events", "운영 이벤트 타임라인"]]],
+    ["DB 아키텍처 학습·설계", "시뮬레이션", "실제 서버를 바꾸지 않습니다", [["#/explore", "아키텍처 탐색 (11개 구성)"], ["#/compare", "공통 기준 비교"], ["#/design", "요구사항 기반 설계 검토"], ["#/academy", "학습 과제·용어"]]],
+    ["DB 중앙통제·오케스트레이션", "실제 서버", "계획 → 승인 → 작업 실행 → 검증", [["#/inventory", "서버 등록·Preflight"], ["#/deploy", "Standalone 구축"], ["#/topology", "복제·Galera 클러스터"], ["#/proxy", "ProxySQL 접속 계층"]]],
+    ["장애 대응·복구·운영 검증", "실제 서버", "실측 결과가 작업 기록으로 남습니다", [["#/topology", "Switchover·Failover·재합류·Galera 복구"], ["#/proxy", "라우팅 점검·트래픽 시험"], ["#/backup", "백업·복원 검증·예약 정책"], ["#/events", "운영 이벤트 타임라인"]]],
   ];
-  v.innerHTML = `${page("제품 소개", "HackNyang DBOC Maestro (마에스트로) — Database Operations Controller")}
-    <section class="panel maestro-panel">${maestroCard("about-card")}</section>
-    <section class="panel"><div class="section-head"><h2>흐름</h2><span class="small muted">앞의 넷은 학습·설계(시뮬레이션), 뒤의 셋은 실제 서버입니다</span></div>
-      <ol class="maestro-flow">${FLOW.map(([en, ko, h], i) => `<li class="${i >= 4 ? "real" : ""}"><a href="${h}"><b>${en}</b><span>${ko}</span></a></li>`).join("")}</ol></section>
-    <div class="maestro-pillars">${PILLARS.map(([t, note, links], i) => `<section class="panel"><h2><span class="num faint">${["①", "②", "③"][i]}</span> ${esc(t)}</h2><p class="small muted">${esc(note)}</p>
+  const step = ([en, ko, h], i) => `<li><a href="${h}"><span class="mf-n num">${i + 1}</span><b>${en}</b><span>${ko}</span></a></li>`;
+  v.innerHTML = `${page("제품 소개", "")}
+    <section class="about-band">
+      <span class="m-ava lg" aria-hidden="true"><img src="${MAESTRO_IMG}" alt="" width="1774" height="887" decoding="async"></span>
+      <div class="about-band-t"><h2>HackNyang DBOC Maestro <small>마에스트로</small></h2>
+        <p>MariaDB 구성을 배우고 설계한 뒤, 같은 화면에서 실제 서버에 구축하고 운영하는 자체 호스팅 Controller입니다.</p></div>
+      <a class="about-band-link" href="/trust" target="_blank" rel="noopener">로그인 전 공개 요약 열기</a>
+    </section>
+    <div id="trustbox" class="section"><div class="panel"><p class="muted">보안 검증 기록을 불러오는 중입니다…</p></div></div>
+    <section class="panel section about-flow" aria-labelledby="flow-h"><div class="section-head"><h2 id="flow-h">학습에서 운영까지</h2><span class="small muted">단계를 누르면 해당 화면으로 이동합니다</span></div>
+      <div class="mf-groups">
+        <div class="mf-group sim"><p class="mf-cap"><b>학습·설계</b> 시뮬레이션 · 실제 서버를 바꾸지 않음</p><ol class="maestro-flow">${FLOW.slice(0, 4).map(step).join("")}</ol></div>
+        <div class="mf-group real"><p class="mf-cap"><b>구축·운영</b> 실제 서버 · 승인 후 실행</p><ol class="maestro-flow" start="5">${FLOW.slice(4).map((f, i) => step(f, i + 4)).join("")}</ol></div>
+      </div></section>
+    <div class="maestro-pillars section">${PILLARS.map(([t, kind, note, links], i) => `<section class="panel pillar ${kind === "시뮬레이션" ? "sim" : "real"}">
+      <div class="pillar-head"><span class="pillar-n num" aria-hidden="true">${["①", "②", "③"][i]}</span><h2>${esc(t)}</h2></div>
+      <p class="pillar-kind"><span class="pillar-tag">${esc(kind)}</span> ${esc(note)}</p>
       <ul class="plain maestro-links">${links.map(([h, l]) => `<li><a href="${h}">${esc(l)}</a></li>`).join("")}</ul></section>`).join("")}</div>
-    <p class="small muted">구축 지원 범위와 아직 구현하지 않은 기능은 <a href="#/explore">아키텍처 탐색</a>의 지원 등급과 <a href="#/roadmap">향후 기능</a>에 정리되어 있습니다.</p>`;
-}
-
-async function viewRoadmap(v) {
-  const items = [
-    ["1차 잔여", "관리 모드 전환(가져오기 → 관리), L2 자동 재시작 정책, 경보 규칙과 알림, 설정 드리프트 감지, 사용자·권한 관리 UI, Controller 백업", "미구현 — 모델 자리만 있음"],
-    ["2차 잔여", "반동기 복제, 지연 Replica, 오프사이트 보관, binlog 시점 복구(PITR), 물리 백업, VIP 기반 앱 접속 전환 (예약 백업은 4차, ProxySQL 접속 계층은 4차에서 구현)", "미구현 — 비동기 GTID 복제·Switchover·Failover·재합류·논리 백업/복원은 2차에서 구현·실노드 검증됨"],
-    ["3차 잔여", "빈 서버에서 바로 Galera 구축, 5노드 이상·노드 추가/제거, garbd, Galera 복제·SST 암호화(TLS), 자동 롤링 재시작 작업, 네트워크 분할 시험, Galera ↔ 비동기 복제 결합", "미구현 — 3노드 전환·쿼럼 복구·Bootstrap·IST/SST·충돌 시험은 3차에서 구현·실노드 검증됨"],
-    ["4차 잔여", "Keepalived VIP·HAProxy, ProxySQL 전용 서버 배치, ProxySQL 관리 인터페이스 TLS·방화벽 제한, 앱 사용자 비밀번호 변경, 쿼리 캐시·미러링·샤딩 규칙, GTID 기반 인과 읽기(ProxySQL 3.0.12+ binlog reader 필요 — DBOC 미구현), 백업 외부 보관, 경보 알림, 패키징", "미구현 — ProxySQL 구축·라우팅·드레인·장애 대응·트래픽 시험·예약 백업은 4차에서 구현·실노드 검증됨"],
-  ];
-  v.innerHTML = `${page("향후 기능", "아래 기능은 아직 구현하거나 검증하지 않았습니다. 화면에서 동작하는 것처럼 보이게 만들지 않습니다.")}
-    <section class="panel flush"><table><thead><tr><th>단계</th><th>범위</th><th>상태</th></tr></thead><tbody>${items.map((i) => `<tr><td><b>${esc(i[0])}</b></td><td>${esc(i[1])}</td><td><span class="tag todo">${esc(i[2])}</span></td></tr>`).join("")}</tbody></table></section>`;
+    <p class="small muted section">구축을 지원하는 구성은 <a href="#/explore">아키텍처 탐색</a>의 지원 등급에, 아직 구현하지 않은 기능은 저장소 README의 로드맵에 정리했습니다.</p>`;
+  const box = $("#trustbox", v);
+  try {
+    const T = await import("/static/trust.js");
+    const d = await T.loadTrust();
+    if (!v.isConnected) return;
+    box.innerHTML = T.renderTrust(d, esc);
+    T.bindTrust(box);
+  } catch (e) {
+    if (!v.isConnected) return;
+    box.innerHTML = `<div class="callout bad"><b>보안 검증 기록을 표시하지 못했습니다.</b> ${esc(e.message || String(e))}</div>`;
+  }
 }
 
 boot().catch(fail);

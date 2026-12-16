@@ -1,0 +1,14 @@
+HackNyang DBOC Maestro
+Copyright 2026 HackNyang
+
+Bundled third-party components keep their own licenses (dboc/static/hn/, see PROVENANCE.md there):
+- HackNyang Admin Design System (HADS) 1.0.0 — CSS and JS from the LAC repository
+  (github.com/hacknyang-back/linux-administration-center, tag v1.1.0), Apache License 2.0
+                                          dboc/static/hn/LICENSE, dboc/static/hn/NOTICE.LAC
+- Pretendard Variable font (SIL OFL 1.1, Reserved Font Name "Pretendard"), Kil Hyung-jin
+                                          dboc/static/hn/fonts/LICENSE.Pretendard.txt
+- JetBrains Mono font (SIL OFL 1.1), JetBrains s.r.o.
+                                          dboc/static/hn/fonts/LICENSE.JetBrainsMono.txt
+
+The fonts are redistributed unmodified with the web UI and are not sold on their own.
+The Maestro product card (dboc/static/brand/hacknyang-dboc-maestro.webp) is HackNyang's own brand asset.

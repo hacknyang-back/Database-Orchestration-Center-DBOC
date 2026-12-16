@@ -48,6 +48,7 @@ async def _plan(ctx: JobContext) -> dict:
     if action not in ACTIONS:
         raise PlanBlocked("action은 start|stop|restart|crash|crash-hold")
     svc = _service(ctx)
+    ctx.params["service_id"] = svc["id"]      # the service this plan was made for: create()/approve() verify it still exists, act re-checks it
     if action in ("crash", "crash-hold") and not ctx.host.get("lab_safe"):
         raise PlanBlocked("장애 주입은 '실습 안전(lab-safe)'으로 지정한 서버에서만 허용합니다 (설계 §12.1 실습 격리).")
     role = (json.loads(svc["desired_json"] or "{}") or {}).get("role")
@@ -150,6 +151,17 @@ def _steps(ctx: JobContext) -> list[Step]:
         return f"{st.get('ActiveState')}/{st.get('SubState')} PID={st.get('MainPID')}"
 
     async def act(ctx: JobContext):
+        # Re-validate what the plan assumed, right before anything runs on the node: the service may have been unregistered or
+        # replaced (a freed id can be reused), the mode changed, or the node fenced since planning/approval.
+        cur = ctx.db.one("SELECT * FROM services WHERE host_id=? AND kind='mariadb'", (ctx.host["id"],))
+        if not cur or cur["id"] != ctx.params.get("service_id"):
+            raise StepFailed("계획한 MariaDB 서비스가 더 이상 이 서버에 등록되어 있지 않습니다(등록 해제됨) — 아무것도 실행하지 않았습니다")
+        if cur["mode"] != "managed":
+            raise StepFailed("실행 시점에 이 서비스는 관리 모드가 아닙니다 — 변경하지 않습니다")
+        host_now = ctx.db.one("SELECT state FROM hosts WHERE id=?", (ctx.host["id"],)) or {}
+        role_now = (json.loads(cur["desired_json"] or "{}") or {}).get("role")
+        if (role_now == "fenced" or host_now.get("state") == "fenced") and action in ("start", "restart"):
+            raise StepFailed("실행 시점에 이 노드는 격리(fenced) 상태입니다 — '재합류' 작업을 사용하세요")
         ssh = await ctx.ssh()
         active = ctx.data["before"].get("ActiveState") == "active"
         if action == "start" and active:

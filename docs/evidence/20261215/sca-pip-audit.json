@@ -1,0 +1,56 @@
+{
+ "tool": "pip-audit 2.10.1 (PyPI advisory DB, OSV)",
+ "results": {
+  "requirements_before": {
+   "packages": 34,
+   "vulnerable": []
+  },
+  "dev_venv_before": {
+   "packages": 37,
+   "vulnerable": [
+    {
+     "name": "setuptools",
+     "version": "59.6.0",
+     "ids": [
+      "GHSA-xmj3-9gf7-h52w",
+      "PYSEC-2022-43012",
+      "PYSEC-2025-49",
+      "PYSEC-2026-1918",
+      "PYSEC-2026-3447"
+     ]
+    }
+   ]
+  },
+  "requirements_after": {
+   "packages": 35,
+   "vulnerable": []
+  },
+  "dev_venv_after": {
+   "packages": 37,
+   "vulnerable": []
+  },
+  "service_venv_after": {
+   "packages": 37,
+   "vulnerable": []
+  },
+  "requirements_final_2026-12-16": {
+   "commit": "60ba270",
+   "packages": 35,
+   "vulnerable": [],
+   "note": "requirements.txt·deploy/·install-controller.sh는 4d7afc8 이후 변경 없음. 같은 날짜의 권고 DB로 다시 확인"
+  },
+  "seeded_pip_22_0_2": {
+   "ids": [
+    "PYSEC-2023-228",
+    "PYSEC-2026-1795",
+    "PYSEC-2026-1796",
+    "PYSEC-2026-2875",
+    "PYSEC-2026-2876",
+    "PYSEC-2026-196",
+    "PYSEC-2026-3721"
+   ],
+   "note": "Ubuntu 22.04 venv가 심는 pip. 4d7afc8부터 설치 전에 pip 26.3으로 교체"
+  }
+ },
+ "note": "requirements 모드는 setuptools를 결과에 넣지 않아 실제 가상환경(--path)으로 확인함. service_venv_after는 격리 컨테이너에서 설치 스크립트가 만든 가상환경"
+}

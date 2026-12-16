@@ -1,0 +1,152 @@
+{
+ "tool": "pytest 9.2.0, Python 3.10.12, fastapi 0.162.5 TestClient",
+ "commit": "4d7afc8",
+ "date": "2026-12-15",
+ "summary": "90 passed",
+ "by_file": {
+  "test_core.py": {
+   "passed": 24,
+   "failed": 0
+  },
+  "test_galera.py": {
+   "passed": 12,
+   "failed": 0
+  },
+  "test_proxysql.py": {
+   "passed": 13,
+   "failed": 0
+  },
+  "test_security_api.py": {
+   "passed": 22,
+   "failed": 0
+  },
+  "test_ui_assets.py": {
+   "passed": 19,
+   "failed": 0
+  }
+ },
+ "access_control_and_input_api_tests (tests/test_security_api.py)": [
+  "test_every_api_route_requires_a_session_except_setup_and_login",
+  "test_api_writes_need_the_csrf_header_even_with_a_session",
+  "test_learning_roles_cannot_change_anything[student]",
+  "test_learning_roles_cannot_change_anything[instructor]",
+  "test_operator_cannot_call_admin_only_routes",
+  "test_read_only_sql_for_learning_roles_never_uses_write_mode",
+  "test_session_cookie_flags_and_logout",
+  "test_password_change_ends_every_session",
+  "test_first_admin_setup_only_once",
+  "test_security_headers_on_pages_api_and_static",
+  "test_static_files_do_not_escape_the_static_folder",
+  "test_failed_logins_are_throttled_per_client_and_account",
+  "test_unknown_and_known_usernames_cost_the_same_hashing",
+  "test_user_creation_validates_name_role_and_lengths",
+  "test_host_registration_rejects_non_ip_addresses_and_odd_names",
+  "test_only_admins_mark_a_host_lab_safe",
+  "test_sql_console_boundary_rules",
+  "test_cluster_rename_and_identifiers",
+  "test_login_throttle_window_and_separation",
+  "test_login_throttle_counts_concurrent_attempts_and_lookups_do_not_grow_it",
+  "test_duplicate_credential_name_is_refused_without_orphan_secret",
+  "test_login_boolean_sql_payloads_get_identical_answers"
+ ],
+ "input_related_unit_tests (tests/test_core.py)": [
+  "test_preflight_clean_node_passes_with_duplicate_identity_warning",
+  "test_mysql_package_conflict_blocks",
+  "test_sql_quote_and_shell_quote",
+  "test_generated_passwords_have_no_quote_chars",
+  "test_redact_sql",
+  "test_console_write_guard",
+  "test_identifier_and_db_name_safety"
+ ],
+ "environment": "임시 데이터 폴더·임시 마스터 키의 앱 인스턴스(create_app, 수집기 없음), 합성 주소 192.0.2.0/24. 실노드와 무관",
+ "before_fix": "수정 전 코드(0ae3c7b)에서 test_security_api.py 첫 실행: 11 통과 / 6 실패. 실제 결함 4건(로그인 시도 제한 없음, 미등록 계정의 해시 횟수 차이, 사용자 생성 입력 검증 없음, 서버 등록 포트 범위 검증 없음)과 시험 코드 오류 2건(API 경로 개수 기대값, 클러스터 시험 데이터 누락 — 시험을 고침). 운영자의 lab-safe 지정, 같은 이름 SSH 키, 동시 로그인 시도, CSP 지시어 시험은 그 뒤 코드 검토·ZAP·자동 검토로 찾아 추가함",
+ "final_unregister_update": {
+  "commit": "7a73590",
+  "date": "2026-12-16",
+  "tool": "pytest 9.2.0, Python 3.10.12",
+  "summary": "139 passed",
+  "by_file": {
+   "test_core.py": {
+    "passed": 24,
+    "failed": 0
+   },
+   "test_galera.py": {
+    "passed": 12,
+    "failed": 0
+   },
+   "test_proxysql.py": {
+    "passed": 13,
+    "failed": 0
+   },
+   "test_recovery.py": {
+    "passed": 9,
+    "failed": 0
+   },
+   "test_security_api.py": {
+    "passed": 23,
+    "failed": 0
+   },
+   "test_ui_assets.py": {
+    "passed": 23,
+    "failed": 0
+   },
+   "test_unregister.py": {
+    "passed": 35,
+    "failed": 0
+   }
+  },
+  "ui_check": "scripts/unregister_verify.py 41/41 (격리 인스턴스: 검증된 Controller 백업의 사본 + 임시 마스터 키, 수집기·스케줄러 없음, 포트 8034)",
+  "unregister_tests (tests/test_unregister.py)": [
+   "test_forgetting_a_replication_cluster_no_longer_fails_on_its_links",
+   "test_forgetting_a_server_that_is_a_proxy_instance_is_a_409_not_a_500",
+   "test_a_reference_the_code_does_not_know_ends_as_409_and_changes_nothing",
+   "test_full_sequence_keeps_history_and_cleans_only_its_own_secrets",
+   "test_ids_that_are_reused_do_not_inherit_secrets_or_events",
+   "test_a_secret_shared_with_another_cluster_is_not_deleted",
+   "test_wrong_or_missing_confirmation_changes_nothing[hosts]",
+   "test_wrong_or_missing_confirmation_changes_nothing[clusters]",
+   "test_wrong_or_missing_confirmation_changes_nothing[proxies]",
+   "test_impact_is_read_only_and_describes_what_happens",
+   "test_active_jobs_block_every_step_and_finished_ones_do_not[awaiting-approval]",
+   "test_active_jobs_block_every_step_and_finished_ones_do_not[queued]",
+   "test_active_jobs_block_every_step_and_finished_ones_do_not[running]",
+   "test_active_jobs_block_every_step_and_finished_ones_do_not[verifying]",
+   "test_unregister_never_touches_a_remote_server",
+   "test_a_server_can_be_registered_again_but_is_not_managed_again",
+   "test_the_other_cluster_and_servers_are_untouched",
+   "test_a_backup_of_a_forgotten_cluster_is_refused_cleanly",
+   "test_the_database_file_is_never_deleted_or_reset",
+   "test_any_unfinished_job_blocks_unregistering_even_when_it_looks_unrelated[params0]",
+   "test_any_unfinished_job_blocks_unregistering_even_when_it_looks_unrelated[params1]",
+   "test_any_unfinished_job_blocks_unregistering_even_when_it_looks_unrelated[params2]",
+   "test_backups_leave_their_policy_so_a_reused_policy_id_cannot_prune_them",
+   "test_pruning_never_leaves_the_policys_own_cluster",
+   "test_a_finished_job_is_not_run_again_against_a_reused_id",
+   "test_objects_a_job_created_itself_do_not_look_reused",
+   "test_a_job_planned_while_its_server_is_unregistered_is_not_created[False]",
+   "test_a_job_planned_while_its_server_is_unregistered_is_not_created[True]",
+   "test_approving_a_plan_that_names_a_replaced_object_is_refused",
+   "test_an_unregistered_deployment_cannot_be_replayed_in_any_state",
+   "test_service_control_records_its_service_and_rechecks_before_acting",
+   "test_service_control_act_refuses_a_fenced_or_observe_only_service",
+   "test_the_collector_forgets_the_previous_samples_of_an_unregistered_server",
+   "test_a_succeeded_deploy_is_refused_when_nothing_carries_its_uuid_even_without_a_retired_record",
+   "test_the_decision_is_per_deployment_not_per_job_status"
+  ],
+  "retry_role_test (tests/test_security_api.py)": [
+   "test_retry_needs_the_role_of_the_endpoint_that_creates_the_job_type"
+  ],
+  "note": "위 목록은 기능·안전성 시험입니다. 등록 해제 경로의 DAST는 dast-zap.json(after_unregister)에 따로 있습니다. 7a73590은 60ba270 이후 독립 CLI 모듈 dboc/recovery.py(관리자 비밀번호 복구)와 시험·문서만 추가했습니다(웹 경로·기존 모듈 변경 없음).",
+  "recovery_tests (tests/test_recovery.py)": [
+   "test_reset_changes_only_the_password_hash_and_login_works_afterwards",
+   "test_sessions_of_the_account_end_and_one_audit_row_is_added_without_the_password",
+   "test_a_consistent_owner_only_backup_is_made_before_the_change",
+   "test_mismatching_or_short_passwords_change_nothing_and_make_no_backup",
+   "test_it_refuses_without_a_terminal_and_never_takes_the_password_from_arguments",
+   "test_unknown_account_or_missing_database_is_an_error_with_no_changes",
+   "test_a_changed_fingerprint_rolls_the_whole_change_back",
+   "test_a_damaged_database_is_not_touched",
+   "test_a_disabled_account_stays_disabled"
+  ]
+ }
+}
