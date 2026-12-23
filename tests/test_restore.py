@@ -118,3 +118,17 @@ def test_a_backup_without_checksums_is_called_loaded_only(lab):
     assert "적재만 확인" in outcome(v["id"], "record")
     r = lab.go("restore", backup_id=b)
     assert r["status"] == "succeeded" and "적재만 확인" in outcome(r["id"], "verify"), "nothing was compared, so nothing 'matches'"
+
+
+@pytest.mark.parametrize("state", ["fenced", "unreachable"])
+def test_a_backup_is_verified_on_a_server_that_can_be_used(lab, state):
+    """A restore, and its undo, need a verified copy: the first replica being out of use must not stop that."""
+    lab.cluster()
+    b = lab.go("backup", cluster_id=lab.cid)["result"]["backup_id"]
+    lab.n["db-02"].ssh_up = False
+    if state == "fenced":
+        lab.svc.db.execute("UPDATE services SET desired_json=json_set(desired_json, '$.role', 'fenced') WHERE id=?", (lab.sid["db-02"],))
+    else:
+        lab.svc.db.execute("UPDATE hosts SET state='unreachable' WHERE id=?", (lab.hid["db-02"],))
+    j = lab.go("backup-verify", backup_id=b)
+    assert j["status"] == "succeeded" and j["host_id"] == lab.hid["db-03"]

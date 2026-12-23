@@ -37,7 +37,7 @@ from ..sqlexec import SQLError, _connect, session
 from ..ssh import q
 from . import adapter
 from .deploy import MARKER
-from .replication import (_admin_pw, _ended, _reopen_action, admin, cluster_row, host_row, members, primary_of, set_writable)
+from .replication import (_admin_pw, _ended, _reopen_action, admin, cluster_row, host_row, members, node_status, primary_of, set_writable)
 
 DATADIR = "/var/lib/mysql"
 GRASTATE = f"{DATADIR}/grastate.dat"
@@ -650,6 +650,8 @@ def _create_steps(ctx: JobContext) -> list[Step]:
 
     async def freeze(ctx: JobContext):
         ms, seed, joiners = ms_now()
+        if str((await node_status(ctx, seed))["read_only"]) not in ("0", "OFF"):     # not closed by this job: its undo must not open it
+            raise StepFailed(f"원본 {seed['host_name']}가 이미 read_only입니다 — 이유를 확인한 뒤 다시 계획하세요")
         ctx.data["frozen"] = True       # before the statement: without a reply it may still have been applied
         await admin(ctx, seed, "SET GLOBAL read_only=ON")
         pos = (await admin(ctx, seed, "SELECT @@gtid_binlog_pos", log=False))[0].rows[0][0]
@@ -719,9 +721,7 @@ def _create_steps(ctx: JobContext) -> list[Step]:
                     buffer_pool=size_bytes(kv.get("innodb_buffer_pool_size"), 1 << 30), role="galera",
                     galera={"cluster_name": p["galera_name"], "addresses": addrs, "node_address": m["address"],
                             "node_name": m["host_name"], "wsrep_gtid_domain_id": int(p["wsrep_gtid_domain_id"])})
-                w = await c.write_file(adapter.DBOC_CNF, text, mode="0644")
-                if not w.ok:
-                    raise StepFailed(f"{m['host_name']}: 설정 기록 실패", w.stderr)
+                await c.write_file(adapter.DBOC_CNF, text, mode="0644")
                 chk = await c.run("my_print_defaults --mysqld | grep -E '^--(wsrep_on|wsrep_cluster_address|wsrep_node_address|server_id|gtid_domain_id)='",
                                   log=False)
                 out.append(f"{m['host_name']}: " + " ".join(chk.stdout.split()))
@@ -782,7 +782,7 @@ def _create_steps(ctx: JobContext) -> list[Step]:
                 dd.update(role="galera", status="deployed", local_gtid_domain_id=int(m["server_id"]))
                 db.execute("UPDATE services SET desired_json=?, server_id=?, admin_secret_ref=?, monitor_secret_ref=? WHERE id=?",
                            (jdumps(dd), int(p["shared_server_id"]), seed["admin_secret_ref"], seed["monitor_secret_ref"], m["id"]))
-        ctx.data["converting"] = False
+        ctx.data["converting"] = ctx.data["frozen"] = False      # converted: nothing after this is undone
         return "topology=galera, 복제 링크 제거(이전 구성 desired.pre_galera에 기록), 계정 참조를 원본 노드 것으로 통일"
 
     async def verify(ctx: JobContext):

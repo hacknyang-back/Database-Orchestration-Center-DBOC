@@ -350,3 +350,19 @@ def test_the_cluster_screen_shows_the_next_action_of_a_replication_alert():
 def test_a_backup_verified_without_checksums_is_not_shown_as_verified():
     js = (STATIC / "app.js").read_text()
     assert 'loaded: ["warn", "적재만 확인"]' in js and '!vd.checksum_compared ? "loaded" : b.verify_status' in js
+
+
+def test_a_stopped_job_shows_its_next_action_and_does_not_promise_to_skip_steps():
+    js = (STATIC / "app.js").read_text()
+    box = js[js.index("실패 또는 중단 원인"):][:900]
+    assert "j.result.attention" in box and "attention.why" in box and "attention.action" in box
+    assert "완료된 단계는 건너뜁니다" not in js, "a retry makes a new plan from the state as it is now"
+
+
+def test_advice_is_shown_one_case_per_line():
+    """Read during an outage: a wall of text hides the line that says what must not be started."""
+    js = (STATIC / "app.js").read_text()
+    assert 'const escLines = (v) => esc(v).replace(/\\n/g, "<br>");' in js
+    for shown in ("a.action", "j.result.attention.action", "w", "r"):
+        assert f"escLines({shown})" in js, shown
+    assert "esc(a.action)" not in js and "esc(j.result.attention.action)" not in js

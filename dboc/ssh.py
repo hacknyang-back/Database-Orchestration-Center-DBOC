@@ -122,7 +122,8 @@ class SSHConnection:
 
     async def write_file(self, path: str, content: str | bytes, mode: str = "0644",
                          owner: str = "root:root", secret: bool = False) -> CommandResult:
-        """Atomic write via stdin (content never appears on argv). Content is logged unless secret."""
+        """Atomic write via stdin (content never appears on argv). Content is logged unless secret.
+        Raises when it was not written (disk full, read-only file system): the file is unchanged then."""
         if self._log:
             if secret or isinstance(content, bytes):
                 self._log("info", f"파일 기록: {path} (mode {mode}, 내용 {'비공개' if secret else 'binary'})")
@@ -131,7 +132,10 @@ class SSHConnection:
         script = ('set -e; umask 077; t="$1.dboc-tmp.$$"; cat > "$t"; chown "$2" "$t"; chmod "$3" "$t"; '
                   'mv -f "$t" "$1"')
         cmd = f"sh -c {q(script)} sh {q(path)} {q(owner)} {q(mode)}"
-        return await self.run(cmd, sudo=True, input=content, log=False)
+        r = await self.run(cmd, sudo=True, input=content, log=False)
+        if not r.ok:
+            raise SSHError("other", f"{path}를 기록하지 못했습니다: {r.stderr.strip()[:300] or f'exit {r.exit_status}'}")
+        return r
 
     def _wire(self, command: str, sudo: bool) -> str:
         return f"sudo -n env LC_ALL=C sh -c {q(command)}" if sudo else f"export LC_ALL=C; {command}"

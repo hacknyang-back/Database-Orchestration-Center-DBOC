@@ -443,8 +443,9 @@ ROLES_CHANGED = "계획을 만든 뒤 역할이 바뀌었습니다. 아무것도
 
 
 def _roles(db) -> dict[int, dict]:
-    """What a plan relies on, per cluster: the primary and each member's role."""
-    out = {c["id"]: {"primary": c["p"], "roles": {}} for c in db.all("SELECT id, json_extract(desired_json, '$.primary_service_id') AS p FROM clusters")}
+    """What a plan relies on, per cluster: the primary, each member's role, and whether a promotion with an unknown result makes them doubtful."""
+    from .mariadb.replication import open_promotion
+    out = {c["id"]: {"primary": c["p"], "roles": {}, "open": (open_promotion(db, c["id"]) or {}).get("id")} for c in db.all("SELECT id, json_extract(desired_json, '$.primary_service_id') AS p FROM clusters")}
     for s in db.all("SELECT id, cluster_id, json_extract(desired_json, '$.role') AS role FROM services"):
         if s["cluster_id"] in out:
             out[s["cluster_id"]]["roles"][str(s["id"])] = s["role"]
@@ -469,6 +470,9 @@ def _roles_changed(db, plan: dict) -> list[str]:
     names = {str(r["id"]): r["name"] for r in db.all("SELECT s.id, h.name FROM services s JOIN hosts h ON h.id=s.host_id")}
     label = lambda i: names.get(str(i), f"#{i}") if i else "없음"  # noqa: E731
     out = [f"Primary: {label(was['primary'])} → {label(now['primary'])}"] if was["primary"] != now["primary"] else []
+    if now.get("open") and now["open"] != was.get("open"):
+        cand = (jloads(db.one("SELECT params_json FROM jobs WHERE id=?", (now["open"],))["params_json"], {}) or {}).get("candidate_service_id")
+        out.append(f"작업 #{now['open']}이 {label(cand)}에 보낸 승격의 결과가 확인되지 않았습니다 — {label(cand)}가 쓰기를 받고 있을 수 있습니다")
     return out + [f"{label(i)}: {was['roles'].get(i) or '없음'} → {now['roles'].get(i) or '없음'}"
                   for i in sorted({*was["roles"], *now["roles"]}, key=int) if was["roles"].get(i) != now["roles"].get(i)]
 

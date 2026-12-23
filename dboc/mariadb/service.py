@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 
 from ..db import jdumps
 from ..inventory import set_host_state
 from ..jobs import JobContext, JobDefinition, PlanBlocked, Step, StepFailed
 from ..sqlexec import SQLError, query
+from . import adapter
 
 ACTIONS = {"start": "시작", "stop": "중지", "restart": "재시작", "crash": "장애 주입(kill -9)",
            "crash-hold": "장애 주입 후 정지 유지(kill -9, 자동 재시작 취소)"}
@@ -43,6 +45,11 @@ async def sql_ping(ctx: JobContext, svc: dict, attempts: int = 20) -> dict:
     raise StepFailed(f"SQL 응답 없음: {last}")
 
 
+def _fenced(role: str | None, host: dict) -> bool:
+    """A failover without a known result marks the host of a server that is still the recorded primary: starting it is one way out then."""
+    return role == "fenced" or (host.get("state") == "fenced" and not (role == "primary" and (host.get("state_reason") or "").startswith("Failover #")))
+
+
 async def _plan(ctx: JobContext) -> dict:
     action = ctx.params.get("action")
     if action not in ACTIONS:
@@ -52,7 +59,7 @@ async def _plan(ctx: JobContext) -> dict:
     if action in ("crash", "crash-hold") and not ctx.host.get("lab_safe"):
         raise PlanBlocked("장애 주입은 '실습 안전(lab-safe)'으로 지정한 서버에서만 허용합니다 (설계 §12.1 실습 격리).")
     role = (json.loads(svc["desired_json"] or "{}") or {}).get("role")
-    if (role == "fenced" or ctx.host.get("state") == "fenced") and action in ("start", "restart"):
+    if _fenced(role, ctx.host) and action in ("start", "restart"):
         # a plain start would bring an ex-primary back with no replication and clear the fence (verify sets operational)
         raise PlanBlocked("Failover로 격리된 노드입니다. 서비스 시작이 아니라 클러스터의 '재합류' 작업을 사용하세요 "
                           "(GTID 이력을 비교한 뒤 Replica로 기동·연결합니다).")
@@ -60,10 +67,24 @@ async def _plan(ctx: JobContext) -> dict:
     if role == "primary" and action in ("stop", "crash"):
         notes.append("이 노드는 복제 클러스터의 Primary입니다. 중지 동안 클러스터 쓰기가 멈추고 Replica IO 스레드가 재연결을 시도합니다. "
                      "자동 Failover는 하지 않습니다(L1) — 장시간 장애면 클러스터 화면에서 Failover 계획을 검토하세요.")
-    if role == "primary" and action in ("start", "restart") and (json.loads(svc["observed_json"] or "{}") or {}).get("read_only") == "ON":
-        from .replication import open_action
-        if todo := open_action(ctx.db, svc["cluster_id"]):
-            notes.append(f"이 Primary는 끝나지 않은 작업 때문에 읽기 전용입니다. 다시 시작하면 쓰기가 열립니다. 그 작업이 남긴 순서를 먼저 확인하세요: {todo}")
+    if role == "primary" and action in ("start", "restart"):
+        from .replication import before_opening, loose_candidate, open_action
+        ctx.data["doubt"] = loose_candidate(ctx.db, svc["cluster_id"])
+        todo = open_action(ctx.db, svc["cluster_id"])
+        if why := await before_opening(ctx, svc["cluster_id"], svc["id"]):
+            raise PlanBlocked("다른 서버가 쓰기를 받고 있어 이 Primary를 시작하지 않습니다.", why + ([todo] if todo else []))
+        if todo:
+            notes.append(f"끝나지 않은 작업이 이 클러스터에 할 일을 남겼습니다. 이 Primary를 다시 시작하면 쓰기가 열릴 수 있으니 그 순서를 먼저 확인하세요: {todo}")
+    if role == "replica" and action in ("start", "restart"):
+        try:                        # opened by a promotion that was never recorded: it would start next to the recorded primary
+            r = await (await ctx.ssh()).run(f"cat {adapter.DBOC_CNF}", sudo=True, log=False)
+            closed = bool(re.search(r"^\s*read_only\s*=\s*(ON|1)\b", r.stdout, re.M | re.I))
+            why = "에 read_only = ON이 없어 쓰기 가능으로 시작합니다"
+        except Exception as e:  # noqa: BLE001 — not known is not closed
+            closed, why = False, f"을 읽지 못해 읽기 전용으로 시작하는지 알 수 없습니다({e})"
+        if not closed:
+            ctx.data["doubt"] = True
+            notes.append(f"이 서버의 {adapter.DBOC_CNF}{why} — 지금 Primary가 쓰기를 받고 있으면 쓰기 노드가 둘이 됩니다. Replica로 쓰려면 시작하지 말고 '재합류'를 실행하세요.")
     if role == "replica" and action in ("stop", "crash", "restart"):
         notes.append("Replica입니다. 기동 후 relay_log_recovery=ON으로 relay log를 다시 받아 GTID(slave_pos)에서 이어갑니다.")
     if svc["mode"] != "managed":
@@ -162,10 +183,14 @@ def _steps(ctx: JobContext) -> list[Step]:
             raise StepFailed("계획한 MariaDB 서비스가 더 이상 이 서버에 등록되어 있지 않습니다(등록 해제됨) — 아무것도 실행하지 않았습니다")
         if cur["mode"] != "managed":
             raise StepFailed("실행 시점에 이 서비스는 관리 모드가 아닙니다 — 변경하지 않습니다")
-        host_now = ctx.db.one("SELECT state FROM hosts WHERE id=?", (ctx.host["id"],)) or {}
+        host_now = ctx.db.one("SELECT state, state_reason FROM hosts WHERE id=?", (ctx.host["id"],)) or {}
         role_now = (json.loads(cur["desired_json"] or "{}") or {}).get("role")
-        if (role_now == "fenced" or host_now.get("state") == "fenced") and action in ("start", "restart"):
+        if _fenced(role_now, host_now) and action in ("start", "restart"):
             raise StepFailed("실행 시점에 이 노드는 격리(fenced) 상태입니다 — '재합류' 작업을 사용하세요")
+        if role_now == "primary" and action in ("start", "restart"):
+            from .replication import before_opening
+            if why := await before_opening(ctx, cur["cluster_id"], cur["id"], close=True):
+                raise StepFailed("실행 시점에 다른 서버가 쓰기를 받고 있습니다 — 시작하지 않습니다. " + " ".join(why))
         ssh = await ctx.ssh()
         active = ctx.data["before"].get("ActiveState") == "active"
         if action == "start" and active:
@@ -278,6 +303,7 @@ SERVICE_CONTROL = JobDefinition(
     type="service-control", plan=_plan, steps=_steps,
     title=lambda ctx: f"MariaDB 서비스 {ACTIONS.get(ctx.params.get('action'), '?')}: {ctx.host['name']}",
     risk=lambda ctx: {"start": "low", "crash": "high"}.get(ctx.params.get("action"), "medium"),
-    requires_approval=lambda ctx: ctx.params.get("action") != "start",
+    # a start that can open a second writer (another server may have been promoted, or this one was): never without a person reading the note
+    requires_approval=lambda ctx: ctx.params.get("action") != "start" or bool(ctx.data.get("doubt")),
     changes_remote=True,
 )

@@ -263,6 +263,29 @@ def test_a_stopped_galera_conversion_reopens_the_source(lab, monkeypatch):
     assert j["status"] == "failed" and lab.w.writers() == ["db-01"]
 
 
+@pytest.mark.parametrize("where", ["closed before", "after the conversion"])
+def test_a_galera_conversion_only_reopens_what_it_closed(lab, monkeypatch, where):
+    from dboc.jobs import Step, StepFailed
+    from dboc.mariadb import galera
+    lab.cluster()
+    d = lab.svc.jobs.definitions["galera-create"]
+
+    async def plan(ctx):
+        return {"summary": "x"}
+
+    async def fail(ctx):
+        raise StepFailed("검증 실패")
+    keys = ["freeze"] if where == "closed before" else ["freeze", "model"]
+    monkeypatch.setattr(d, "plan", plan)
+    monkeypatch.setattr(d, "steps", lambda ctx: [s for s in galera._create_steps(ctx) if s.key in keys] + [Step("later", "later", fail)])
+    jid = lab.plan("galera-create", cluster_id=lab.cid, seed_service_id=lab.sid["db-01"], host_id=lab.hid["db-01"], galera_name="g", shared_server_id=9, wsrep_gtid_domain_id=9)
+    if where == "closed before":
+        lab.w.set_read_only(lab.n["db-01"], True)
+    j = lab.finish(jid)
+    assert j["status"] == "failed" and lab.w.writers() == [] and "노드 정지 전" not in j["log"]
+    assert ("이미 read_only" in j["error"]) == (where == "closed before")
+
+
 # ---- fenced: only that node's own rejoin may lift it ------------------------------------------------------------------------
 
 def test_rejoining_another_server_does_not_lift_the_fence_of_the_old_primary(lab):
@@ -298,10 +321,12 @@ def test_following_the_advice_before_the_next_collection_never_opens_two_writers
     lab.cluster()
     lab.w.fault("cut-lost", node=lab.n["db-02"], match=OPEN)
     lab.switchover()
-    lab.w.aftermath()                               # db-02 answers again and is writable; no collection has seen it yet
-    lab.svc.db.execute("UPDATE services SET observed_json=json_set(observed_json, '$.read_only', 'ON') WHERE id=?", (lab.sid["db-01"],))
     restart = lab.plan("service-control", host_id=lab.hid["db-01"], action="restart")
     assert any("재합류" in n for n in lab.job(restart)["plan"]["notes"]), "the order given by the stopped job is repeated in the plan"
+    lab.w.aftermath()                               # db-02 answers again and is writable; no collection has seen it yet
+    lab.svc.db.execute("UPDATE services SET observed_json=json_set(observed_json, '$.read_only', 'ON') WHERE id=?", (lab.sid["db-01"],))
+    with pytest.raises(PlanBlocked, match="다른 서버가 쓰기를 받고 있어"):
+        lab.plan("service-control", host_id=lab.hid["db-01"], action="start")
     with pytest.raises(PlanBlocked, match="쓰기를 받는 서버는 db-02"):
         lab.plan("rejoin", cluster_id=lab.cid, service_id=lab.sid["db-02"])
     assert lab.primary() == "db-02" and lab.role("db-01") == "fenced"
@@ -405,6 +430,6 @@ def test_a_failover_plan_warns_when_the_old_primary_server_is_still_alive(lab, s
     lab.cluster()
     lab.n["db-01"].reach, lab.n["db-01"].ssh_up = False, ssh
     for x in ("db-02", "db-03"):
-        lab.n[x].channel["io"] = "No"               # the replicas lost it as well
+        lab.n[x].channel.update(io="Connecting", blocked=True)       # the replicas lost it as well
     plan = lab.job(lab.plan("failover", cluster_id=lab.cid))["plan"]
     assert ("직접 접속하는 앱의 쓰기를 받을 수 있습니다" in (plan.get("warning") or "")) is shown

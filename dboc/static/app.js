@@ -5,6 +5,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const escLines = (v) => esc(v).replace(/\n/g, "<br>");
 const p2 = (n) => String(n).padStart(2, "0");
 const fmtTime = (t) => { if (!t) return "-"; const d = new Date(t * 1000); return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`; };
 /* local time as YYYY-MM-DD HH:MM:SS: one line in every table, sorts as text, the form DB tools use */
@@ -770,7 +771,7 @@ function replPanel(c, rep, hosts) {
   const can = canChange();
   return `<div class="repl" data-cluster="${c.id}">
     <div class="section-head mt"><h3>복제 흐름</h3><span class="small muted">${age == null ? "관측 없음" : `관측 ${Math.round(age)}초 전`} · 하트비트 ${o ? fmtNum(o.heartbeat_interval_s) : "?"}초 간격 · GTID 도메인 ${esc(c.desired?.gtid_domain_id ?? "-")}</span></div>
-    ${alerts.map((a) => `<div class="callout ${a.level === "bad" ? "bad" : ""} small"><b>${esc(a.host || "")} ${esc(a.what)}</b>${a.why ? ` — ${esc(a.why)}` : ""}${a.action ? `<br>다음 행동: ${esc(a.action)}` : ""}</div>`).join("")}
+    ${alerts.map((a) => `<div class="callout ${a.level === "bad" ? "bad" : ""} small"><b>${esc(a.host || "")} ${esc(a.what)}</b>${a.why ? ` — ${esc(a.why)}` : ""}${a.action ? `<br>다음 행동: ${escLines(a.action)}` : ""}</div>`).join("")}
     <div class="rgraph-wrap">${replGraph(c, rep, hosts)}</div>
     <div class="tablewrap"><table><thead><tr><th>Replica</th><th>상태</th><th>IO / SQL</th><th title="Primary 하트비트 시각 − Replica에 적용된 하트비트 시각 (시계 차이 영향 없음)">하트비트 지연</th><th title="Seconds_Behind_Master: 적용 중 이벤트 기준, 유휴 시 0">SBM</th><th title="받은 Primary GTID 대비 적용 안 된 트랜잭션 수">GTID 뒤처짐</th><th>적용 GTID</th><th>errant</th><th>연결</th></tr></thead>
       <tbody>${rows || `<tr><td colspan="9" class="muted">Replica가 없습니다.</td></tr>`}</tbody></table></div>
@@ -824,7 +825,7 @@ function bindRepl(v, reload) {
     try { const j = await api(`/clusters/${b.dataset.fo}/failover`, { method: "POST", body: {} }); location.hash = `#/jobs/${j.id}`; }
     catch (e) {
       const d = e.detail && typeof e.detail === "object" ? e.detail : null;
-      out.innerHTML = `<div class="callout small"><b>${esc(d ? d.message : e.message)}</b>${d && d.reasons ? `<ul>${d.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}<p class="muted">Failover 계획을 만들지 않았습니다. Primary가 정상이면 Switchover를 사용하세요.</p></div>`;
+      out.innerHTML = `<div class="callout small"><b>${esc(d ? d.message : e.message)}</b>${d && d.reasons ? `<ul>${d.reasons.map((r) => `<li>${escLines(r)}</li>`).join("")}</ul>` : ""}<p class="muted">Failover 계획을 만들지 않았습니다. Primary가 정상이면 Switchover를 사용하세요.</p></div>`;
     } finally { b.disabled = false; }
   }));
 }
@@ -893,7 +894,7 @@ function galeraPanel(c, g) {
     <div class="section-head mt"><h3>Galera 멤버십</h3><span class="small muted">${g.observed_age_s == null ? "관측 없음" : `관측 ${Math.round(g.observed_age_s)}초 전`} · wsrep_cluster_name ${esc(meta.cluster_name || "-")} · server_id ${esc(meta.server_id ?? "-")} · wsrep GTID 도메인 ${esc(meta.wsrep_gtid_domain_id ?? "-")} · SST ${esc(meta.sst_method || "-")}</span></div>
     <div class="gal-live">
     <p class="gal-quorum">${status({ x: [qc, qw] }, "x")} <span class="small muted">과반 기준 ${q ? q.majority : "?"}대 · Primary ${q ? esc((q.primary_members || []).join(", ") || "없음") : "미측정"}${q && q.non_primary.length ? ` · non-Primary ${esc(q.non_primary.join(", "))}` : ""}${q && (q.stopped || []).length ? ` · 정지 ${esc(q.stopped.join(", "))}` : ""}${q && q.unmeasured.length ? ` · 미측정 ${esc(q.unmeasured.join(", "))}` : ""}${q && q.state_uuid ? ` · UUID <span class="mono">${esc(q.state_uuid)}</span>` : ""}</span></p>
-    ${alerts.map((a) => `<div class="callout ${a.level === "bad" ? "bad" : ""} small"><b>${esc(a.host || "")} ${esc(a.what)}</b>${a.why ? ` — ${esc(a.why)}` : ""}${a.action ? ` <span class="muted">→ ${esc(a.action)}</span>` : ""}</div>`).join("")}
+    ${alerts.map((a) => `<div class="callout ${a.level === "bad" ? "bad" : ""} small"><b>${esc(a.host || "")} ${esc(a.what)}</b>${a.why ? ` — ${esc(a.why)}` : ""}${a.action ? ` <span class="muted">→ ${escLines(a.action)}</span>` : ""}</div>`).join("")}
     <div class="rgraph-wrap">${galeraGraph(c, g)}</div>
     <div class="tablewrap"><table><thead><tr><th>노드</th><th>상태</th><th title="wsrep_cluster_size: 이 노드가 보는 구성 크기">size</th><th>ready / connected</th><th title="wsrep_last_committed">seqno</th><th title="wsrep_local_recv_queue: 적용 대기 write-set">수신 큐</th><th title="wsrep_flow_control_paused: 흐름 제어로 멈춘 시간 비율(마지막 FLUSH STATUS 이후 누적)">흐름 제어</th><th title="wsrep_local_cert_failures: 인증 충돌로 실패한 로컬 트랜잭션(누적)">인증 실패</th><th title="wsrep_local_bf_aborts: 다른 노드 write-set에 밀려 중단된 로컬 트랜잭션(누적)">BF 중단</th><th>systemd</th></tr></thead>
       <tbody>${rows}</tbody></table></div></div>
@@ -936,7 +937,7 @@ function planOrReasons(btn, outSel, path, body, label) {
     try { const j = await api(path, { method: "POST", body: body() }); location.hash = `#/jobs/${j.id}`; }
     catch (e) {
       const d = e.detail && typeof e.detail === "object" ? e.detail : null;
-      out.innerHTML = `<div class="callout small"><b>${esc(d ? d.message : e.message)}</b>${d && d.reasons && d.reasons.length ? `<ul>${d.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}<p class="muted">계획을 만들지 않았습니다. 원격 서버는 바뀌지 않았습니다.</p></div>`;
+      out.innerHTML = `<div class="callout small"><b>${esc(d ? d.message : e.message)}</b>${d && d.reasons && d.reasons.length ? `<ul>${d.reasons.map((r) => `<li>${escLines(r)}</li>`).join("")}</ul>` : ""}<p class="muted">계획을 만들지 않았습니다. 원격 서버는 바뀌지 않았습니다.</p></div>`;
     } finally { btn.disabled = false; }
   };
 }
@@ -1131,11 +1132,11 @@ async function viewJob(v, id) {
         <p>${esc(JOB_TYPE[j.type] || j.type)}, 위험도 ${esc(RISK[j.risk] || j.risk)}. ${esc(j.created_by)}가 ${fmtTs(j.created_at)}에 요청${j.approved_by ? `, ${esc(j.approved_by)} 승인` : ""}${j.finished_at && j.started_at ? `, ${dur(j.finished_at - j.started_at)} 소요` : ""}.</p></div>
         <div class="row"><a class="btn ghost" href="#/jobs">작업 목록</a>${j.host_id ? `<a class="btn" href="#/hosts/${j.host_id}">서버 보기</a>` : ""}</div></div>
       ${j.status === "awaiting-approval" ? approvalBox(j) : ""}
-      ${j.error ? `<div class="callout bad"><b>실패 또는 중단 원인</b><br>${esc(j.error)}${j.result.stopped_at ? `<br>정지 지점: ${esc(j.result.stopped_at.seq)}단계 «${esc(j.result.stopped_at.title)}»<br>완료된 단계: ${esc((j.result.completed_steps || []).join(" → ") || "없음")}` : ""}</div>` : ""}
+      ${j.error ? `<div class="callout bad"><b>실패 또는 중단 원인</b><br>${esc(j.error)}${j.result.stopped_at ? `<br>정지 지점: ${esc(j.result.stopped_at.seq)}단계 «${esc(j.result.stopped_at.title)}»<br>완료된 단계: ${esc((j.result.completed_steps || []).join(" → ") || "없음")}` : ""}${j.result.attention ? `<br><b>지금 상태</b> ${esc(j.result.attention.why)}<br><b>다음 행동</b> ${escLines(j.result.attention.action)}` : ""}</div>` : ""}
       <div class="cols even">
         <section class="panel"><div class="section-head"><h2>단계</h2><span class="muted small num">${done}/${j.steps.length} 완료</span></div>${progressBar(j.steps)}
           <ol class="steps mt">${j.steps.map((s) => `<li class="${esc(s.status)}"><span class="ico" aria-hidden="true">${STEP_GLYPH[s.status] ?? ""}</span><div>${esc(s.title)}${s.outcome ? `<div class="outcome">${esc(s.outcome)}</div>` : ""}${s.detail ? `<pre class="box">${esc(s.detail)}</pre>` : ""}</div><span class="dur">${STEP_WORD[s.status] || esc(s.status)}${s.finished_at && s.started_at ? ` · ${(s.finished_at - s.started_at).toFixed(1)}초` : ""}</span></li>`).join("")}</ol>
-          <div class="actions">${active && canChange() ? `<button id="cancel">중단 요청 (현재 단계 후)</button>` : ""}${["failed", "interrupted", "cancelled"].includes(j.status) && j.type !== "import-observe" && canChange() ? `<button class="primary" id="retry">같은 계획으로 재시도</button><span class="small muted">완료된 단계는 건너뜁니다.</span>` : ""}</div></section>
+          <div class="actions">${active && canChange() ? `<button id="cancel">중단 요청 (현재 단계 후)</button>` : ""}${["failed", "interrupted", "cancelled"].includes(j.status) && j.type !== "import-observe" && canChange() ? `<button class="primary" id="retry">다시 계획하기</button><span class="small muted">지금 상태를 다시 확인해 새 계획을 만듭니다.</span>` : ""}</div></section>
         <section class="panel plan"><h2>계획</h2><div class="mt">${planView(p)}</div></section>
       </div>
       ${Object.keys(j.result || {}).length ? `<details class="fold section"><summary>결과 데이터</summary><div class="body"><pre class="box">${esc(JSON.stringify(j.result, null, 2))}</pre></div></details>` : ""}
@@ -1198,7 +1199,7 @@ function planView(p) {
     ${(p.warnings || []).map((w) => `<div class="callout small">${esc(w)}</div>`).join("")}
     ${p.warning ? `<div class="callout bad small">${esc(p.warning)}</div>` : ""}
     ${p.data_loss ? `<div class="callout bad small"><b>데이터 손실 가능성</b><br>${esc(p.data_loss.warning || "")}<br>마지막 관측 Primary GTID <span class="mono">${esc(p.data_loss.last_observed_primary_pos || "-")}</span>${p.data_loss.last_observed_at ? ` (${fmtTs(p.data_loss.last_observed_at)})` : ""}, 후보가 받은 GTID <span class="mono">${esc(p.candidate?.received || "-")}</span> — 알려진 누락 ${esc(p.data_loss.known_missing_transactions ?? "?")}건. ${esc(p.data_loss.note || "")}</div>` : ""}
-    ${(p.notes || []).map((w) => `<div class="callout info small">${esc(w)}</div>`).join("")}
+    ${(p.notes || []).map((w) => `<div class="callout info small">${escLines(w)}</div>`).join("")}
     ${p.access_layer ? `<div class="callout bad small"><b>접속 계층 영향</b><br>${esc(p.access_layer)}</div>` : ""}
     ${p.safety ? `<div class="callout good small">${esc(p.safety)}</div>` : ""}
     <dl class="plan-meta">${PLAN_TEXT.filter(([k]) => p[k] != null && typeof p[k] !== "object").map(([k, l]) => `<dt>${l}</dt><dd>${esc(p[k])}</dd>`).join("")}</dl>

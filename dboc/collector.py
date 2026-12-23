@@ -371,7 +371,7 @@ def prune_lag_observations(db) -> list[int]:
 def _writers(self, c: dict, svcs: list[dict]) -> list[dict]:
     """Managed replication clusters: exactly the model's primary must accept writes. Returns alerts; first completes the record of a
     role change that ended early, once the servers show that its promotion happened. Silent while such a job runs."""
-    from .mariadb.replication import ROLE_JOBS, adopt_promotion, open_action
+    from .mariadb.replication import ROLE_JOBS, adopt_promotion, open_action, promotion_action, settle_promotion
     if c["mode"] != "managed" or self.db.one(f"SELECT 1 FROM jobs WHERE cluster_id=? AND status IN ('running','verifying') AND type IN {ROLE_JOBS}", (c["id"],)):
         return []
     obs = {s["id"]: jloads(s["observed_json"], {}) or {} for s in svcs}
@@ -379,6 +379,7 @@ def _writers(self, c: dict, svcs: list[dict]) -> list[dict]:
 
     def ro(sid):                    # "ON" | "OFF" | None (no current reading)
         return obs[sid].get("read_only") if sid in obs and obs[sid].get("sql_ok") else None
+    settle_promotion(self.db, c["id"])
     job = adopt_promotion(self.db, c["id"],
                           lambda sid, t: ro(sid) == "OFF" and not obs[sid].get("replica_channels") and at[sid] > t,
                           lambda sid, t, failover: at.get(sid, 0) > t and (ro(sid) == "ON" or (failover and ro(sid) is None)))
@@ -388,10 +389,6 @@ def _writers(self, c: dict, svcs: list[dict]) -> list[dict]:
             s["desired_json"] = self.db.one("SELECT desired_json FROM services WHERE id=?", (s["id"],))["desired_json"]
     names = {s["id"]: s["host_name"] for s in svcs}
     pid = (jloads(c["desired_json"], {}) or {}).get("primary_service_id")
-    if job:
-        self.db.insert("INSERT INTO events(ts, source, severity, scope, title, detail) VALUES (?,?,?,?,?,?)",
-                       (time.time(), "collector", "warn", f"cluster:{c['id']}", f"끝나지 않은 역할 전환을 관측으로 확인 (작업 #{job['id']})",
-                        f"{names[pid]}가 쓰기 가능으로 관측되어 Primary로 기록했습니다. 다른 서버는 '재합류'로 연결하세요."))
     writable = [sid for sid in names if ro(sid) == "OFF"]
     out = []
     for sid in writable:
@@ -400,10 +397,18 @@ def _writers(self, c: dict, svcs: list[dict]) -> list[dict]:
             out.append({"level": "bad", "host": names[sid], "what": "쓰기 가능한 노드가 둘 이상" if two else "Primary가 아닌 노드가 쓰기 가능",
                         "why": f"DBOC 기록의 Primary는 {names.get(pid)}입니다. " + ("두 노드가 각각 쓰기를 받으면 데이터가 갈라집니다." if two else ""),
                         "action": f"애플리케이션이 {names[sid]}에 쓰지 않는지 확인하고 '재합류' 계획으로 갈라진 쓰기가 있는지 확인하세요."})
-    if not writable and ro(pid) == "ON":
-        out.append({"level": "bad", "host": names[pid], "what": "쓰기 가능한 노드 없음", "why": "Primary가 읽기 전용(read_only=ON)입니다.",
-                    "action": open_action(self.db, c["id"]) or
-                              f"{names[pid]}의 MariaDB를 DBOC에서 다시 시작하세요. 그래도 읽기 전용이면 그 서버의 {adapter.DBOC_CNF}에 read_only = ON 줄이 있는지 확인하세요."})
+    if ro(pid) == "ON":
+        todo = open_action(self.db, c["id"]) or (
+            f"{names[pid]}의 MariaDB를 DBOC에서 다시 시작하세요. 그래도 읽기 전용이면 그 서버의 {adapter.DBOC_CNF}에 read_only = ON 줄이 있는지 확인하세요.")
+        # a fenced server that came back writable: opening the primary next to it would make two
+        shut = ", ".join(names[s["id"]] for s in svcs if s["id"] in writable and (jloads(s["desired_json"], {}) or {}).get("role") == "fenced")
+        if shut or not writable:
+            out.append({"level": "bad", "host": names[pid], "what": "Primary가 읽기 전용" if shut else "쓰기 가능한 노드 없음", "why": "Primary가 읽기 전용(read_only=ON)입니다.",
+                        "action": f"먼저 격리된 {shut}의 MariaDB를 DBOC에서 중지하세요. 그다음 — {todo} 마지막으로 {shut}에 '재합류'를 실행하세요." if shut else todo})
+    left = promotion_action(self.db, c["id"])
+    if left and not any(left["action"] in a["action"] for a in out):
+        cand = names[left["candidate"]]
+        out.append({"level": "warn", "host": cand, "what": "끝나지 않은 역할 전환", "why": f"{cand}에 승격 명령을 보냈지만 Primary로 기록되지 않았습니다.", "action": left["action"]})
     return out
 
 
@@ -413,6 +418,7 @@ def _repl_pass(self):
     # replication_lag belongs to replicas only: a node that is now a Primary (after a switchover/failover) or is no longer
     # in a replication cluster (Galera, removed) would otherwise keep its last replica reading forever and be reported
     # as a stale observation. Replicas keep theirs even when collection fails, so a real gap still shows as stale.
+    from .mariadb.replication import open_action, promotion_action
     prune_lag_observations(self.db)
     for c in self.db.all("SELECT * FROM clusters WHERE topology='replication'"):
         svcs = self.db.all("SELECT s.*, h.name AS host_name, h.address, h.state AS host_state FROM services s "
@@ -456,8 +462,11 @@ def _repl_pass(self):
                 item.update(hb_lag_s=None, hb_seq_behind=None, hb_age_s=None, hb_error="미측정 (SQL 수집 실패)")
             reps[s["host_name"]] = item
             if role == "fenced":
+                left = promotion_action(self.db, c["id"])           # about two other servers: nothing for this one
+                own = not left or s["id"] in (left["old"], left["candidate"])
                 alerts.append({"level": "warn", "host": s["host_name"], "what": "격리된 구 Primary",
-                               "why": "Failover나 끝나지 않은 Switchover 뒤에는 자동 재합류하지 않습니다.", "action": "노드 복구 후 '재합류' 작업"})
+                               "why": "Failover나 끝나지 않은 Switchover 뒤에는 자동 재합류하지 않습니다."
+                                      + (f" 이 서버에만 있는 쓰기: {', '.join(item['errant'])}" if item.get("errant") else ""), "action": (own and open_action(self.db, c["id"], "('switchover','failover')")) or "노드 복구 후 '재합류' 작업"})
                 continue
             if not item["sql_ok"]:
                 alerts.append({"level": "bad", "host": s["host_name"], "what": "Replica SQL 수집 실패", "why": item.get("sql_error"),
@@ -490,12 +499,16 @@ def _repl_pass(self):
         prim_ok = bool((jloads(prim["observed_json"], {}) or {}).get("sql_ok"))
         active = [r for r in reps.values() if r.get("role") == "replica"]
         if not prim_ok:
+            others = {s["address"] for s in svcs if s["id"] != pid}
+            active = [r for r in active if r.get("source") not in others]       # one that follows another replica says nothing about the primary
             down_view = [r for r in active if r.get("sql_ok") and r.get("io") not in ("Yes", None)]
+            linked = any(r.get("io") == "Yes" for r in active)
             alerts.insert(0, {"level": "bad", "host": prim["host_name"], "what": "Primary SQL 수집 실패",
-                              "why": ("Replica IO 스레드도 모두 끊김 — Primary 장애 가능성 높음" if active and len(down_view) == len(active)
-                                      else "Replica는 아직 Primary와 연결됨 — Controller 쪽 경로 문제일 수 있음"),
-                              "action": "클러스터 화면에서 장애 근거 확인 후 Failover 계획 검토" if active and len(down_view) == len(active)
-                                        else "Controller↔Primary 네트워크 확인 (Failover 금지)"})
+                              "why": ("Replica는 아직 Primary와 연결됨 — Controller 쪽 경로 문제일 수 있음" if linked
+                                      else "Replica IO 스레드도 모두 끊김 — Primary 장애 가능성 높음" if active and len(down_view) == len(active)
+                                      else "Primary와 연결된 것으로 확인된 Replica가 없음 — Primary 장애인지 Controller 쪽 문제인지 알 수 없음"),
+                              "action": "Controller↔Primary 네트워크 확인 (Failover 금지)" if linked
+                                        else "클러스터 화면에서 장애 근거 확인 후 Failover 계획 검토"})
         if self.hb_errors.get(pid):
             alerts.append({"level": "warn", "host": prim["host_name"], "what": "하트비트 기록 실패", "why": self.hb_errors[pid],
                            "action": "Primary 상태 확인"})

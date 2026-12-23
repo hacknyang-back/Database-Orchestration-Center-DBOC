@@ -1431,18 +1431,19 @@ async def sync_status(ctx: JobContext, layer: dict, inst: dict, want: dict) -> l
     if changes:
         await px(ctx, inst, [("UPDATE mysql_servers SET status=%s WHERE hostname=%s AND port=%s AND hostgroup_id IN (10,20,30,40)", (w, h, p))
                              for h, p, _, w in changes] + ["LOAD MYSQL SERVERS TO RUNTIME", "SAVE MYSQL SERVERS TO DISK"])
-    return [f"{h}: {a} → {b}" for h, _, a, b in changes]
+    listed = {(h, int(p)) for h, p, _ in r[0].rows}
+    return [f"{h}: {a} → {b}" for h, _, a, b in changes] + [f"{h}: ProxySQL 설정에 없음 — 접속 계층 '재구성' 필요"
+                                                           for (h, p), w in want.items() if w == "ONLINE" and (h, p) not in listed]
 
 
-async def sync_backends(ctx: JobContext, cluster_id: int, shut_out: dict | None = None) -> dict:
-    """Give every reachable ProxySQL the backend states of the model. shut_out: this member goes OFFLINE_HARD although the model does not
+async def sync_backends(ctx: JobContext, cluster_id: int, shut_out: list[dict] = ()) -> dict:
+    """Give every reachable ProxySQL the backend states of the model. shut_out: these members go OFFLINE_HARD although the model does not
     say so yet (a failover does this before it promotes). Returns {host: changes}; an unreachable ProxySQL is recorded, never an error."""
     topo, todo = cluster_row(ctx.db, cluster_id)["topology"], []
     for layer in layers_of(ctx.db, cluster_id):
         if layer["desired"].get("status") == "active" and layer["desired"].get("topology") == topo:
             want = wanted_status(ctx.db, cluster_id, layer)
-            if shut_out:
-                want[(shut_out["address"], shut_out["port"])] = "OFFLINE_HARD"
+            want.update({(m["address"], m["port"]): "OFFLINE_HARD" for m in shut_out})
             todo += [(layer, i, want) for i in instances(ctx.db, layer["id"])]
 
     async def one(layer, i, want):

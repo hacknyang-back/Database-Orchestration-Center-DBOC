@@ -34,7 +34,7 @@ from ..db import jdumps, jloads
 from ..jobs import JobContext, JobDefinition, PlanBlocked, Step, StepFailed
 from ..ssh import q
 from . import adapter
-from .replication import _ended, _reopen_action, admin, cluster_row, consistency, host_row, members, node_status, primary_of, wait_gtid
+from .replication import _end_pending, _ended, _reopen_action, admin, cluster_row, consistency, host_row, members, node_status, primary_of, set_writable, wait_gtid
 
 SYSTEM_DBS = ("mysql", "information_schema", "performance_schema", "sys")
 VERIFY_ROOT = "/var/lib/dboc-verify"
@@ -106,9 +106,9 @@ async def _copy(ctx: JobContext, cl: dict, prim: dict | None, source: dict, st: 
     frozen = False
     try:
         if is_replica:
-            await admin(ctx, source, "STOP SLAVE SQL_THREAD")
-            frozen = True
+            frozen = True                   # before the statement: without a reply it may still have been applied
             ctx.data["frozen_service"] = source["id"]
+            await admin(ctx, source, "STOP SLAVE SQL_THREAD")
             await _settle(ctx, source)
             gtid = (await admin(ctx, source, "SELECT @@gtid_slave_pos", log=False))[0].rows[0][0]
             consistent = True
@@ -345,7 +345,8 @@ async def _verify_plan(ctx: JobContext) -> dict:
         reps = [m for m in ms if prim and m["id"] != prim["id"]]
         if not reps and not prim:
             raise PlanBlocked("검증할 노드를 지정하세요")
-        p["host_id"] = (reps[0] if reps else prim)["host_id"]
+        usable = [m for m in reps if m["desired"].get("role") != "fenced" and m["host_state"] not in ("fenced", "unreachable")]
+        p["host_id"] = (usable + [prim] if prim else reps)[0]["host_id"]
     ctx.host = host_row(ctx.db, int(p["host_id"]))
     ssh = await ctx.ssh()
     r = await ssh.run(f"df -Pk /var/lib | awk 'NR==2{{print $4}}'; command -v mariadb-install-db mariadbd", log=False)
@@ -546,7 +547,17 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
     def prim():
         return next(m for m in members(ctx.db, int(p["cluster_id"])) if m["id"] == p["primary_service_id"])
 
+    async def closed() -> bool:
+        return str((await node_status(ctx, prim()))["read_only"]) not in ("0", "OFF")
+
+    async def still_closed():
+        if not await closed():              # it restarted by itself: applications write again, and the dump would replace that
+            raise StepFailed(f"{prim()['host_name']}의 쓰기 중지가 풀렸습니다 — 새로 들어온 쓰기를 덮어쓰지 않도록 멈춥니다",
+                             "서버가 스스로 다시 시작했는지 확인하세요.")
+
     async def safety(ctx: JobContext):
+        if await closed():                  # not closed by this job: its end must not open it
+            raise StepFailed(f"Primary {prim()['host_name']}가 이미 read_only입니다 — 이유를 확인한 뒤 다시 계획하세요")
         good, away = await _live_replicas(ctx, int(p["cluster_id"]))
         ctx.data["away"] = away
         src, pos = prim(), (await node_status(ctx, prim()))["gtid_binlog_pos"]
@@ -566,7 +577,6 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
         return f"{prim()['host_name']} read_only=ON"
 
     async def load(ctx: JobContext):
-        ctx.data["loading"] = True
         b = ctx.db.one("SELECT * FROM backups WHERE id=?", (int(p["backup_id"]),))
         man = jloads(b["manifest_json"], {})
         ssh = await ctx.ssh()
@@ -575,9 +585,12 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
             local = Path(b["path"]) / name
             if _sha256(local) != man["files"][name]["sha256"]:
                 raise StepFailed(f"{name}: 보관 파일 손상 (sha256 불일치)")
+            await still_closed()
+            ctx.data["phase"] = "load"
             r = await ssh.upload(f"bash -c {q('set -o pipefail; gunzip -c | mariadb --batch')}", local, sudo=True)
             if not r.ok:
                 raise StepFailed(f"{d} 적재 실패", r.stderr[-800:])
+        await still_closed()
         pos = (await admin(ctx, prim(), "SELECT @@gtid_binlog_pos", log=False))[0].rows[0][0]
         ctx.data["pos"] = pos
         return f"{', '.join(p['databases'])} 적재 — Primary GTID {pos}"
@@ -590,6 +603,7 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
                                                                          or v["rows"] != man["tables"][t]["rows"])]
         if mism:
             raise StepFailed(f"Primary 내용이 백업과 다릅니다: {mism}")
+        ctx.data["phase"] = "loaded"
         ms = members(ctx.db, int(p["cluster_id"]))
         reps = [m for m in ms if m["id"] != p["primary_service_id"] and m["desired"].get("role") == "replica" and str(m["id"]) not in ctx.data["away"]]
         for m in reps:
@@ -599,12 +613,13 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
         ctx.result["consistency"] = cons
         if cons["verdict"] == "mismatch":
             raise StepFailed(f"Replica 불일치: {cons['mismatched']}")
+        ctx.data["phase"] = "verified"
         same = sum(t in man["tables"] for t in now)
         return ((f"Primary 테이블 {same}개 = 매니페스트" if same else f"적재만 확인: 테이블 {len(now)}개 (백업에 체크섬이 없어 내용은 비교하지 못함)")
                 + f", Replica {len(reps)}대 체크섬 일치" + (f". {_stay_stopped(ctx.data['away'])}" if ctx.data["away"] else ""))
 
     async def unfreeze(ctx: JobContext):
-        await admin(ctx, prim(), "SET GLOBAL read_only=OFF")
+        await set_writable(ctx, prim(), True)
         ctx.data["frozen"] = False
         return "read_only=OFF (쓰기 재개)"
 
@@ -613,19 +628,36 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
             Step("unfreeze", "쓰기 재개", unfreeze, verify=True)]
 
 
-def _restore_left(prim: str, pre, loading: bool, how: str) -> tuple[str, str]:
-    if not loading:
-        return (f"복원이 쓰기 중지 뒤, 데이터를 바꾸기 전에 {how} — {prim}의 쓰기가 멈춘 채입니다.", _reopen_action(prim))
-    return (f"복원 도중 {how} — {prim}의 데이터가 일부만 바뀌었을 수 있어 쓰기를 자동으로 재개하지 않습니다(read_only=ON).",
-            f"되돌리려면 ① 백업 화면에서 복원 직전 사본 #{pre}의 '복원 검증'을 실행하고 ② {prim}의 MariaDB를 DBOC에서 다시 시작해 쓰기를 연 뒤 "
-            f"③ 곧바로 사본 #{pre}를 복원하세요. ②와 ③ 사이에는 애플리케이션 쓰기를 막아 두세요.")
+def _restore_left(prim: str, pre, phase: str | None, how: str, is_open: bool = False) -> tuple[str, str]:
+    """phase: None (nothing changed yet), load, loaded (the primary equals the backup), verified. is_open: seen writable after the job stopped."""
+    state = "쓰기가 이미 열려 있습니다" if is_open else "쓰기를 자동으로 재개하지 않습니다"
+    if phase is None:
+        return f"복원이 쓰기 중지 뒤, 데이터를 바꾸기 전에 {how} — {prim}의 쓰기가 멈춘 채입니다.", _reopen_action(prim)
+    if phase == "verified":
+        return f"복원은 검증까지 끝났고 {prim}의 쓰기를 다시 여는 단계에서 {how}.", _reopen_action(prim)
+    back = (f"① 백업 화면에서 복원 직전 사본 #{pre}의 '복원 검증'을 실행하고 "
+            + (f"② 애플리케이션 쓰기를 막은 뒤 ③ 사본 #{pre}를 복원하세요. 지금 들어오는 쓰기는 ③에서 덮어써질 수 있습니다." if is_open else
+               f"② {prim}의 MariaDB를 DBOC에서 다시 시작해 쓰기를 연 뒤 ③ 곧바로 사본 #{pre}를 복원하세요. ②와 ③ 사이에는 애플리케이션 쓰기를 막아 두세요."))
+    if phase == "loaded":
+        return (f"{prim}의 데이터는 백업과 같습니다. Replica 확인 단계에서 {how} — {state}.",
+                f"복원한 데이터를 그대로 쓰려면 {'' if is_open else _reopen_action(prim) + ' 그 뒤 '}'복제·일관성 점검'으로 Replica를 확인하세요. 되돌리려면 {back}")
+    return f"복원 도중 {how} — {prim}의 데이터가 일부만 바뀌었을 수 있습니다. {state}.", f"되돌리려면 {back}"
 
 
 async def _restore_failure(ctx: JobContext):
     await _backup_failure(ctx)
     if ctx.data.get("frozen"):
         prim = next(m for m in members(ctx.db, int(ctx.params["cluster_id"])) if m["id"] == ctx.params["primary_service_id"])
-        why, action = _restore_left(prim["host_name"], ctx.result.get("pre_restore_backup_id"), bool(ctx.data.get("loading")), _ended(ctx))
+        try:
+            await _end_pending(ctx, prim)       # the write stop may still be waiting on the server
+            is_open = str((await node_status(ctx, prim))["read_only"]) in ("0", "OFF")
+        except StepFailed:
+            is_open = False
+        phase = ctx.data.get("phase")
+        if is_open and phase in (None, "verified"):
+            return ctx.log("warn", f"{prim['host_name']}의 쓰기는 열려 있습니다(read_only=OFF 확인). "
+                                   + ("복원은 데이터를 바꾸기 전에 멈췄습니다." if phase is None else "복원과 검증은 끝났습니다."))
+        why, action = _restore_left(prim["host_name"], ctx.result.get("pre_restore_backup_id"), phase, _ended(ctx), is_open)
         ctx.attention(why + (f" {_stay_stopped(ctx.data['away'])}." if ctx.data.get("away") else ""), action)
 
 
@@ -633,11 +665,12 @@ def _restore_interrupted(db, job: dict, started: set[str]):
     left = _copy_interrupted(db, job, started)
     if "freeze" not in started:
         return left
-    if db.one("SELECT 1 FROM job_steps WHERE job_id=? AND key='unfreeze' AND status='succeeded'", (job["id"],)):
+    done = {s["key"] for s in db.all("SELECT key FROM job_steps WHERE job_id=? AND status='succeeded'", (job["id"],))}
+    if "unfreeze" in done:
         return None
     pre = db.one("SELECT id FROM backups WHERE job_id=? AND purpose='pre-restore' AND status='ok'", (job["id"],))
     host = db.one("SELECT h.name FROM services s JOIN hosts h ON h.id=s.host_id WHERE s.id=?", (job["params"]["primary_service_id"],))
-    return _restore_left(host["name"], pre["id"] if pre else "?", "load" in started, "멈춤")
+    return _restore_left(host["name"], pre["id"] if pre else "?", "verified" if "verify" in done else "load" if "load" in started else None, "멈춤")
 
 
 RESTORE = JobDefinition(

@@ -19,6 +19,7 @@ import gzip
 import hashlib
 import json
 import re
+import shlex
 import sqlite3
 import threading
 import time
@@ -34,7 +35,7 @@ from dboc.db import jdumps, jloads
 from dboc.jobs import FINAL
 from dboc.mariadb import adapter, backup, deploy, galera, replication, service
 from dboc.proxysql import jobs as proxy_jobs
-from dboc.ssh import CommandResult, SSHError
+from dboc.ssh import CommandResult, SSHConnection, SSHError
 
 CNF = adapter.DBOC_CNF
 SYSTEM = ["information_schema", "mysql", "performance_schema", "sys"]
@@ -89,6 +90,7 @@ class Node:
     def __init__(self, world, name, addr, sid):
         self.w, self.name, self.addr, self.sid = world, name, addr, sid
         self.up = self.reach = self.ssh_up = True        # mariadbd runs / Controller reaches SQL / Controller reaches SSH
+        self.disk_ro = False                             # its file system is read-only (or full): nothing can be written
         self.read_only = 0
         self.log: list[tuple] = []                       # binlog: (domain, server_id, seq)
         self.slave: dict = {}                            # gtid_slave_pos
@@ -232,7 +234,7 @@ class World:
         for n in self.nodes.values():
             if n.channel and n.channel["io"] in ("Yes", "Connecting"):
                 src = self.nodes.get(n.channel["master"])
-                n.channel["io"] = "Yes" if src and src.up else "Connecting"
+                n.channel["io"] = "Yes" if src and src.up and not n.channel.get("blocked") else "Connecting"     # blocked: only this link fails
         self.replicate()
 
     def app_write(self, node, row=None):
@@ -306,7 +308,10 @@ class World:
         """What happens later without DBOC: pending statements take effect, links come back, stopped servers start again."""
         for n in self.nodes.values():
             for _, apply in list(n.waiting.values()):
-                apply()
+                try:
+                    apply()
+                except pymysql.err.Error:
+                    pass                    # it failed on the server; nobody is left to hear about it
             n.waiting = {}
             n.reach = n.ssh_up = True
             if not n.up and n.name not in stay_down:
@@ -337,6 +342,8 @@ class Cursor:
         text = sql.replace("%s", "{}").format(*[repr(p) for p in params]) if params else sql
 
         def apply():
+            if getattr(c.target, "pid", None) != c.pid:     # a restart ends every connection
+                raise lost_connection()
             return (mariadb if isinstance(c.target, Node) else proxysql)(c.w, c.target, sql, params, text, c.id)
         if not c.target.up:
             raise lost_connection()
@@ -360,7 +367,7 @@ class Cursor:
 class Connection:
     def __init__(self, world, target):
         world._conn += 1
-        self.w, self.target, self.id = world, target, world._conn
+        self.w, self.target, self.id, self.pid = world, target, world._conn, getattr(target, "pid", None)
 
     def cursor(self, *_):
         return Cursor(self)
@@ -498,7 +505,7 @@ def proxysql(w, p, sql, params, text, conn):
 
 class Ssh:
     def __init__(self, world, target, log):
-        self.w, self.n, self.log, self.verify = world, target, log, {}
+        self.w, self.n, self.log, self._log, self.verify = world, target, log, log, {}
 
     async def __aenter__(self):
         return self
@@ -517,12 +524,19 @@ class Ssh:
         return self.w.operation(self.n, "ssh: " + text, apply, fail=fail)
 
     async def run(self, command, *, sudo=False, input=None, timeout=120.0, log=True, log_input=False):
-        out = self._op(command, lambda: self._run(command))
+        if command.startswith("sh -c 'set -e; umask 077; t="):          # what write_file sends
+            path = shlex.split(command)[4]
+            out = self._op(f"write {path}", lambda: self._write(path, input))
+        else:
+            out = self._op(command, lambda: self._run(command))
         return out if isinstance(out, CommandResult) else CommandResult(command, 0, out or "", "", 0.0)
 
-    async def write_file(self, path, content, mode="0644", owner="root:root", secret=False):
-        self._op(f"write {path}", lambda: self.n.files.__setitem__(path, content))
-        return CommandResult(path, 0, "", "", 0.0)
+    write_file = SSHConnection.write_file       # the real one
+
+    def _write(self, path, content):
+        if self.n.disk_ro:
+            return CommandResult(path, 2, "", f"sh: 1: cannot create {path}.dboc-tmp.1: Read-only file system", 0.0)
+        self.n.files[path] = content
 
     def _run(self, c):
         w, n = self.w, self.n
@@ -541,6 +555,13 @@ class Ssh:
             n.restart()
             w.links()
             return ""
+        if c == "systemctl stop mariadb":
+            n.up = False
+            w.changed(n, "stop")
+            w.links()
+            return ""
+        if c.startswith("ss -Htln 'sport = :3306'"):
+            return "1\n" if n.up else "0\n"
         if c == "date +%s":
             return str(int(w.clock.time()))
         if c.startswith("install -d -m 0700"):
