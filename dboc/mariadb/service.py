@@ -60,6 +60,10 @@ async def _plan(ctx: JobContext) -> dict:
     if role == "primary" and action in ("stop", "crash"):
         notes.append("이 노드는 복제 클러스터의 Primary입니다. 중지 동안 클러스터 쓰기가 멈추고 Replica IO 스레드가 재연결을 시도합니다. "
                      "자동 Failover는 하지 않습니다(L1) — 장시간 장애면 클러스터 화면에서 Failover 계획을 검토하세요.")
+    if role == "primary" and action in ("start", "restart") and (json.loads(svc["observed_json"] or "{}") or {}).get("read_only") == "ON":
+        from .replication import open_action
+        if todo := open_action(ctx.db, svc["cluster_id"]):
+            notes.append(f"이 Primary는 끝나지 않은 작업 때문에 읽기 전용입니다. 다시 시작하면 쓰기가 열립니다. 그 작업이 남긴 순서를 먼저 확인하세요: {todo}")
     if role == "replica" and action in ("stop", "crash", "restart"):
         notes.append("Replica입니다. 기동 후 relay_log_recovery=ON으로 relay log를 다시 받아 GTID(slave_pos)에서 이어갑니다.")
     if svc["mode"] != "managed":

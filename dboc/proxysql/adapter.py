@@ -117,7 +117,7 @@ def galera_writer_is_also_reader(policy: dict) -> int:
 
 
 def config_statements(*, topology: str, backends: list[dict], policy: dict) -> list[str]:
-    """MEMORY configuration for one cluster. backends: [{service_id, address, port, primary(bool), weight}].
+    """MEMORY configuration for one cluster. backends: [{service_id, address, port, primary(bool), weight, status(default ONLINE)}].
     Idempotent: DBOC-owned hostgroups/rules are replaced as a whole; anything else in ProxySQL is left alone."""
     p = {**DEFAULT_POLICY, **(policy or {})}
     hgs = ",".join(str(x) for x in HG.values())
@@ -128,23 +128,25 @@ def config_statements(*, topology: str, backends: list[dict], policy: dict) -> l
     for b in backends:
         c = sq(f"dboc:service:{b['service_id']}")
         w = int(b.get("weight") or 1000)
+        off = b.get("status") if b.get("status") in ("OFFLINE_HARD", "OFFLINE_SOFT") else None      # fenced / drained: stays out
+        sc, sv = ("status, ", f"{sq(off)}, ") if off else ("", "")
         if topology == "replication":
             # the monitor moves servers by read_only within ~1.5 s; DBOC seeds the model's view so the first
             # requests already land right. Lag is only enforced in the reader hostgroup.
             if b.get("primary"):
-                st.append(f"INSERT INTO mysql_servers(hostgroup_id, hostname, port, weight, max_replication_lag, comment) "
-                          f"VALUES ({HG['writer']}, {sq(b['address'])}, {int(b['port'])}, {w}, 0, {c})")
+                st.append(f"INSERT INTO mysql_servers(hostgroup_id, hostname, port, {sc}weight, max_replication_lag, comment) "
+                          f"VALUES ({HG['writer']}, {sq(b['address'])}, {int(b['port'])}, {sv}{w}, 0, {c})")
             if b.get("primary") and not p["reads_on_writer"]:
                 continue
-            st.append(f"INSERT INTO mysql_servers(hostgroup_id, hostname, port, weight, max_replication_lag, comment) "
-                      f"VALUES ({HG['reader']}, {sq(b['address'])}, {int(b['port'])}, {w}, {lag}, {c})")
+            st.append(f"INSERT INTO mysql_servers(hostgroup_id, hostname, port, {sc}weight, max_replication_lag, comment) "
+                      f"VALUES ({HG['reader']}, {sq(b['address'])}, {int(b['port'])}, {sv}{w}, {lag}, {c})")
         elif topology == "galera":
             # every Synced node has read_only=0: ProxySQL picks max_writers of them (weight DESC, hostname DESC)
-            st.append(f"INSERT INTO mysql_servers(hostgroup_id, hostname, port, weight, comment) "
-                      f"VALUES ({HG['writer']}, {sq(b['address'])}, {int(b['port'])}, {w}, {c})")
+            st.append(f"INSERT INTO mysql_servers(hostgroup_id, hostname, port, {sc}weight, comment) "
+                      f"VALUES ({HG['writer']}, {sq(b['address'])}, {int(b['port'])}, {sv}{w}, {c})")
         else:
-            st.append(f"INSERT INTO mysql_servers(hostgroup_id, hostname, port, weight, comment) "
-                      f"VALUES ({HG['writer']}, {sq(b['address'])}, {int(b['port'])}, {w}, {c})")
+            st.append(f"INSERT INTO mysql_servers(hostgroup_id, hostname, port, {sc}weight, comment) "
+                      f"VALUES ({HG['writer']}, {sq(b['address'])}, {int(b['port'])}, {sv}{w}, {c})")
     if topology == "replication":
         st.append(f"INSERT INTO mysql_replication_hostgroups(writer_hostgroup, reader_hostgroup, check_type, comment) "
                   f"VALUES ({HG['writer']}, {HG['reader']}, 'read_only', 'dboc')")

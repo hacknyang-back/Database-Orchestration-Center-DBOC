@@ -86,14 +86,15 @@ def layers_of(db, cluster_id: int) -> list[dict]:
     return [layer_row(db, r["id"]) for r in db.all("SELECT id FROM proxy_layers WHERE cluster_id=? ORDER BY id", (cluster_id,))]
 
 
-def backends(db, cl: dict, ms: list[dict]) -> list[dict]:
-    """The database members as ProxySQL backends, from the DBOC model (the monitor corrects roles live)."""
+def backends(db, cl: dict, ms: list[dict], fenced: bool = False) -> list[dict]:
+    """The database members as ProxySQL backends, from the DBOC model (the monitor corrects roles live).
+    fenced=True also returns an isolated ex-primary, for a configuration that lists it as OFFLINE_HARD."""
     prim = primary_of(db, cl, ms) if cl["topology"] == "replication" else None
     seed = ((cl["desired"].get("galera") or {}).get("seed_service_id")) if cl["topology"] == "galera" else None
     out = []
     order = sorted(ms, key=lambda m: (m["id"] != seed, m["id"]))
     for i, m in enumerate(order):
-        if m["desired"].get("role") == "fenced":
+        if m["desired"].get("role") == "fenced" and not fenced:
             continue          # an isolated ex-primary must never receive traffic
         out.append({"service_id": m["id"], "host": m["host_name"], "address": m["address"], "port": m["port"],
                     "primary": bool(prim and m["id"] == prim["id"]),
@@ -230,7 +231,8 @@ def _users_rows(ctx: JobContext, layer: dict) -> list[tuple[str, str, int]]:
 
 async def apply_config(ctx: JobContext, layer: dict, inst: dict, cl: dict, ms: list[dict], peers: list[dict]) -> dict:
     policy = {**A.DEFAULT_POLICY, **(layer["desired"].get("policy") or {})}
-    bks = backends(ctx.db, cl, ms)
+    want = wanted_status(ctx.db, cl["id"], layer)
+    bks = [{**b, "status": want.get((b["address"], b["port"]))} for b in backends(ctx.db, cl, ms, fenced=True)]
     mon_pw = _secret(ctx, ref(layer["id"], "monitor"))
     cl_pw = _secret(ctx, ref(layer["id"], "cluster"))
     var = [("UPDATE global_variables SET variable_value=%s WHERE variable_name=%s", (v, k))
@@ -287,8 +289,9 @@ async def verify_layers(ctx: JobContext, inst: dict) -> dict:
         out[name] = vals
         if len(set(vals)) != 1:
             bad.append(f"{name} MEMORY/DISK{'/RUNTIME' if rt else ''} = {vals}")
-    r = await px(ctx, inst, ["SELECT DISTINCT hostname FROM mysql_servers WHERE hostgroup_id IN (10,20,30,40) ORDER BY 1",
-                             "SELECT DISTINCT hostname FROM runtime_mysql_servers WHERE hostgroup_id IN (10,20,30,40) ORDER BY 1",
+    # a fenced server (OFFLINE_HARD) is not part of the traffic set, whether or not this version still lists it at runtime
+    r = await px(ctx, inst, ["SELECT DISTINCT hostname FROM mysql_servers WHERE hostgroup_id IN (10,20,30,40) AND status<>'OFFLINE_HARD' ORDER BY 1",
+                             "SELECT DISTINCT hostname FROM runtime_mysql_servers WHERE hostgroup_id IN (10,20,30,40) AND status<>'OFFLINE_HARD' ORDER BY 1",
                              "SELECT COUNT(*) FROM runtime_mysql_users WHERE username=%s" % A.sq(A.PROBE_USER)], log=False)
     mem_hosts, rt_hosts = [x[0] for x in r[0].rows], [x[0] for x in r[1].rows]
     if mem_hosts != rt_hosts:
@@ -877,6 +880,8 @@ async def _backend_plan(ctx: JobContext) -> dict:
     m = next((x for x in ms if x["id"] == ctx.params.get("service_id")), None)
     if not m:
         raise PlanBlocked("이 클러스터의 구성원이 아닙니다")
+    if m["desired"].get("role") == "fenced":
+        raise PlanBlocked(f"{m['host_name']}는 격리된 서버입니다 — 접속 계층으로는 '재합류' 작업만 되돌립니다.")
     ctx.params.update(address=m["address"], port=m["port"], node=m["host_name"])
     ctx.host = host_row(ctx.db, m["host_id"])
     notes = []
@@ -901,6 +906,14 @@ def _backend_steps(ctx: JobContext) -> list[Step]:
     p = ctx.params
     status = "OFFLINE_SOFT" if p["action"] == "drain" else "ONLINE"
 
+    async def set_status(ctx: JobContext, i: dict) -> None:
+        r = await px(ctx, i, ("SELECT COUNT(*) FROM mysql_servers WHERE hostname=%s AND port=%s AND hostgroup_id IN (10,20,30,40)", (p["address"], p["port"])), log=False)
+        if not int(r[0].rows[0][0]):
+            raise StepFailed(f"{i['host_name']}: ProxySQL MEMORY에 {p['node']}가 없습니다 — 이대로 LOAD하면 실행 중인 백엔드가 사라질 수 있어 적용하지 않았습니다",
+                             "접속 계층 '재구성'으로 MEMORY를 DBOC 설정과 맞춘 뒤 다시 실행하세요.")
+        await px(ctx, i, [("UPDATE mysql_servers SET status=%s WHERE hostname=%s AND port=%s AND hostgroup_id IN (10,20,30,40)",
+                           (status, p["address"], p["port"])), "LOAD MYSQL SERVERS TO RUNTIME", "SAVE MYSQL SERVERS TO DISK"])
+
     async def apply(ctx: JobContext):
         ins = instances(ctx.db, p["layer_id"])
         first, err = None, None
@@ -911,8 +924,7 @@ def _backend_steps(ctx: JobContext) -> list[Step]:
                 break
         if not first:
             raise StepFailed(f"관리 접속 가능한 ProxySQL이 없습니다: {err}")
-        await px(ctx, first, [("UPDATE mysql_servers SET status=%s WHERE hostname=%s AND port=%s AND hostgroup_id IN (10,20,30,40)",
-                               (status, p["address"], p["port"])), "LOAD MYSQL SERVERS TO RUNTIME", "SAVE MYSQL SERVERS TO DISK"])
+        await set_status(ctx, first)
         ctx.data["applied_on"] = first["host_name"]
         synced, direct = [], []
         for i in ins:
@@ -931,8 +943,7 @@ def _backend_steps(ctx: JobContext) -> list[Step]:
             else:
                 ok, _ = await try_px(ctx, i, "SELECT 1")
                 if ok:
-                    await px(ctx, i, [("UPDATE mysql_servers SET status=%s WHERE hostname=%s AND port=%s AND hostgroup_id IN (10,20,30,40)",
-                                       (status, p["address"], p["port"])), "LOAD MYSQL SERVERS TO RUNTIME", "SAVE MYSQL SERVERS TO DISK"])
+                    await set_status(ctx, i)
                     direct.append(i["host_name"])
                 else:
                     direct.append(f"{i['host_name']}(접속 불가 — 미적용)")
@@ -1423,23 +1434,35 @@ async def sync_status(ctx: JobContext, layer: dict, inst: dict, want: dict) -> l
     return [f"{h}: {a} → {b}" for h, _, a, b in changes]
 
 
+async def sync_backends(ctx: JobContext, cluster_id: int, shut_out: dict | None = None) -> dict:
+    """Give every reachable ProxySQL the backend states of the model. shut_out: this member goes OFFLINE_HARD although the model does not
+    say so yet (a failover does this before it promotes). Returns {host: changes}; an unreachable ProxySQL is recorded, never an error."""
+    topo, todo = cluster_row(ctx.db, cluster_id)["topology"], []
+    for layer in layers_of(ctx.db, cluster_id):
+        if layer["desired"].get("status") == "active" and layer["desired"].get("topology") == topo:
+            want = wanted_status(ctx.db, cluster_id, layer)
+            if shut_out:
+                want[(shut_out["address"], shut_out["port"])] = "OFFLINE_HARD"
+            todo += [(layer, i, want) for i in instances(ctx.db, layer["id"])]
+
+    async def one(layer, i, want):
+        try:
+            return await sync_status(ctx, layer, i, want)
+        except StepFailed as e:
+            return [f"미적용 ({e})"]
+    out = {}
+    for (_, i, _), ch in zip(todo, await asyncio.gather(*(one(*t) for t in todo))):      # together: a dead proxy must not delay a promotion
+        if ch:
+            out[i["host_name"]] = ch
+            ctx.log("info", f"접속 계층 {i['host_name']}: 백엔드 상태 모델 반영 {ch}")
+    return out
+
+
 async def proxy_follow(ctx: JobContext, cluster_id: int, want_address: str | None, seconds: int = 20) -> dict | None:
     """After a database role change: align backend admin states with the model (fencing at the access layer),
     then record whether each ProxySQL's live writer followed. Never fails the calling database job."""
-    out = {}
     topo = cluster_row(ctx.db, cluster_id)["topology"]
-    for layer in layers_of(ctx.db, cluster_id):
-        if layer["desired"].get("status") != "active" or layer["desired"].get("topology") != topo:
-            continue
-        want = wanted_status(ctx.db, cluster_id, layer)
-        for i in instances(ctx.db, layer["id"]):
-            try:
-                ch = await sync_status(ctx, layer, i, want)
-            except StepFailed as e:
-                ch = [f"미적용 ({e})"]
-            if ch:
-                out.setdefault(f"status:{i['host_name']}", {"changed": ch})
-                ctx.log("info", f"접속 계층 {i['host_name']}: 백엔드 상태 모델 반영 {ch}")
+    out = {f"status:{h}": {"changed": ch} for h, ch in (await sync_backends(ctx, cluster_id)).items()}
     for layer in layers_of(ctx.db, cluster_id):
         if layer["desired"].get("status") != "active":
             continue

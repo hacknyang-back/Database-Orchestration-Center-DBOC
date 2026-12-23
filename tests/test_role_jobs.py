@@ -1,6 +1,8 @@
 """Role changes, backup and restore end to end against stand-in nodes (see fakes.py). Controller decisions only: 모의 검증."""
 import pytest
 
+from dboc.jobs import PlanBlocked
+
 from fakes import CNF, Unscripted, lab  # noqa: F401
 
 
@@ -259,3 +261,149 @@ def test_a_stopped_galera_conversion_reopens_the_source(lab, monkeypatch):
     lab.w.fault("lost", node=lab.n["db-01"], match=FREEZE)
     j = lab.go("galera-create", **p)
     assert j["status"] == "failed" and lab.w.writers() == ["db-01"]
+
+
+# ---- fenced: only that node's own rejoin may lift it ------------------------------------------------------------------------
+
+def test_rejoining_another_server_does_not_lift_the_fence_of_the_old_primary(lab):
+    lab.cluster()
+    lab.w.fault("refused", node=lab.n["db-01"], match="^STOP ALL")
+    j = lab.switchover()
+    assert j["status"] == "failed" and lab.role("db-01") == "fenced" and j["result"]["left"] == ["db-01", "db-03"]
+    assert lab.go("rejoin", cluster_id=lab.cid, service_id=lab.sid["db-03"])["status"] == "succeeded"
+    assert lab.role("db-01") == "fenced", "its config file would still start it writable"
+    with pytest.raises(PlanBlocked, match="격리"):
+        service(lab, "db-01")
+    assert lab.go("rejoin", cluster_id=lab.cid, service_id=lab.sid["db-01"])["status"] == "succeeded"
+    assert lab.role("db-01") == "replica" and lab.w.max_writers == 1 and lab.alerts() == []
+
+
+def test_a_planned_switchover_works_while_a_failed_primary_is_still_fenced(lab):
+    lab.cluster()
+    lab.w.app_write(lab.n["db-01"], 4)
+    lost = lab.n["db-01"]
+    lost.up = False
+    assert lab.go("failover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])["status"] == "succeeded"
+    lost.log.append((0, lost.sid, 99))              # committed there, never sent: it can only come back by a reseed
+    lost.restart()
+    jid = lab.plan("switchover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-03"])
+    assert any("db-01" in w and "격리" in w for w in lab.job(jid)["plan"]["warnings"])
+    j = lab.finish(jid)
+    assert j["status"] == "succeeded", j["error"]
+    assert lab.primary() == "db-03" and lab.role("db-01") == "fenced" and lost.channel is None and lost.read_only == 1
+    assert lab.w.writers() == ["db-03"] and lab.w.max_writers == 1
+
+
+def test_following_the_advice_before_the_next_collection_never_opens_two_writers(lab):
+    lab.cluster()
+    lab.w.fault("cut-lost", node=lab.n["db-02"], match=OPEN)
+    lab.switchover()
+    lab.w.aftermath()                               # db-02 answers again and is writable; no collection has seen it yet
+    lab.svc.db.execute("UPDATE services SET observed_json=json_set(observed_json, '$.read_only', 'ON') WHERE id=?", (lab.sid["db-01"],))
+    restart = lab.plan("service-control", host_id=lab.hid["db-01"], action="restart")
+    assert any("재합류" in n for n in lab.job(restart)["plan"]["notes"]), "the order given by the stopped job is repeated in the plan"
+    with pytest.raises(PlanBlocked, match="쓰기를 받는 서버는 db-02"):
+        lab.plan("rejoin", cluster_id=lab.cid, service_id=lab.sid["db-02"])
+    assert lab.primary() == "db-02" and lab.role("db-01") == "fenced"
+    assert lab.finish(restart)["status"] == "failed", "fenced since the plan was made"
+    assert lab.w.writers() == ["db-02"] and lab.w.max_writers == 1
+
+
+# ---- the access layer (ProxySQL) keeps a fenced or drained server out --------------------------------------------------------
+
+def lose_primary(lab, proxies=2):
+    """The primary stops answering and its config file cannot be changed: if it comes back it is writable."""
+    lab.cluster(proxies=proxies)
+    lab.n["db-01"].up = lab.n["db-01"].ssh_up = False
+
+
+def test_a_failover_shuts_the_old_primary_out_of_the_access_layer_before_it_promotes(lab):
+    lose_primary(lab)
+    assert lab.go("failover", cluster_id=lab.cid)["status"] == "succeeded"
+    ops = [(n, t) for n, t, _ in lab.w.trace]
+    out = [i for i, (n, t) in enumerate(ops) if n.startswith("px-") and "OFFLINE_HARD" in t]
+    assert {ops[i][0] for i in out} == {"px-01", "px-02"} and max(out) < ops.index(("db-02", OPEN))
+    lab.n["db-01"].restart()
+    assert lab.n["db-01"].writable and all(p.writers() == ["db-02"] for p in lab.w.proxies.values())
+
+
+def test_the_old_primary_stays_out_when_the_failover_fails_in_its_verification(lab):
+    lose_primary(lab)
+    lab.w.fault("refused", node=lab.n["db-02"], match="^INSERT INTO dboc_meta.deploy_check", times=9)
+    assert lab.go("failover", cluster_id=lab.cid)["status"] == "failed"
+    lab.n["db-01"].restart()
+    assert all(p.writers() == ["db-02"] for p in lab.w.proxies.values())
+
+
+def test_an_unreachable_proxy_does_not_stop_a_failover(lab):
+    lose_primary(lab)
+    lab.n["px-01"].reach = False
+    j = lab.go("failover", cluster_id=lab.cid)
+    assert j["status"] == "succeeded", j["error"]
+    assert lab.n["px-02"].status(lab.n["db-01"].addr) == {"OFFLINE_HARD"} and "px-01" in j["log"]
+
+
+def test_a_failover_that_does_not_promote_lets_the_primary_back_in(lab):
+    lab.cluster(proxies=2)
+    lab.n["db-01"].up = False
+    lab.w.fault("refused", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
+    assert lab.go("failover", cluster_id=lab.cid)["status"] == "failed"
+    lab.n["db-01"].restart()
+    assert lab.w.writers() == ["db-01"] and all(p.writers() == ["db-01"] for p in lab.w.proxies.values())
+
+
+def test_a_switchover_that_stops_after_the_promotion_shuts_the_old_primary_out(lab):
+    lab.cluster(proxies=2)
+    lab.w.fault("refused", node=lab.n["db-01"], match="^STOP ALL")
+    lab.switchover()
+    lab.n["db-01"].restart()                        # by hand on the server, against the advice
+    assert all(p.writers() == ["db-02"] for p in lab.w.proxies.values())
+    lab.w.set_read_only(lab.n["db-01"], True)
+    assert lab.go("rejoin", cluster_id=lab.cid, service_id=lab.sid["db-01"])["status"] == "succeeded"
+    assert all(p.status(lab.n["db-01"].addr) == {"ONLINE"} for p in lab.w.proxies.values()), "its own rejoin lets it back in"
+
+
+def reconfigure(lab, monkeypatch):
+    """Only the configuration step: accounts and routing probes need a real ProxySQL."""
+    d = lab.svc.jobs.definitions["proxy-configure"]
+    real = d.steps
+    monkeypatch.setattr(d, "steps", lambda ctx: [s for s in real(ctx) if s.key == "apply"])
+    return lab.go("proxy-configure", layer_id=lab.layer)
+
+
+def test_a_reconfiguration_keeps_fenced_and_drained_servers_out(lab, monkeypatch):
+    lose_primary(lab)
+    assert lab.go("failover", cluster_id=lab.cid)["status"] == "succeeded"
+    lab.n["db-01"].restart()
+    assert lab.go("proxy-backend", layer_id=lab.layer, service_id=lab.sid["db-03"], action="drain")["status"] == "succeeded"
+    j = reconfigure(lab, monkeypatch)
+    assert j["status"] == "succeeded", j["error"]
+    for p in lab.w.proxies.values():
+        assert p.status(lab.n["db-01"].addr) == {"OFFLINE_HARD"} and p.status(lab.n["db-03"].addr) == {"OFFLINE_SOFT"}
+        assert p.writers() == ["db-02"]
+
+
+def test_a_drained_candidate_is_refused_because_the_proxies_would_have_no_writer(lab):
+    lab.cluster(proxies=1)
+    assert lab.go("proxy-backend", layer_id=lab.layer, service_id=lab.sid["db-02"], action="drain")["status"] == "succeeded"
+    with pytest.raises(PlanBlocked) as e:
+        lab.plan("switchover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])
+    assert any("드레인" in r for r in e.value.reasons)
+
+
+def test_a_status_change_is_not_loaded_over_a_running_configuration_that_does_not_list_the_server(lab):
+    lab.cluster(proxies=1)
+    px = lab.n["px-01"]
+    px.memory = []                                  # someone emptied MEMORY without loading it: LOAD would drop every server
+    j = lab.go("proxy-backend", layer_id=lab.layer, service_id=lab.sid["db-02"], action="drain")
+    assert j["status"] == "failed" and "재구성" in j["log"] and px.writers() == ["db-01"]
+
+
+@pytest.mark.parametrize("ssh,shown", [(True, True), (False, False)])
+def test_a_failover_plan_warns_when_the_old_primary_server_is_still_alive(lab, ssh, shown):
+    lab.cluster()
+    lab.n["db-01"].reach, lab.n["db-01"].ssh_up = False, ssh
+    for x in ("db-02", "db-03"):
+        lab.n[x].channel["io"] = "No"               # the replicas lost it as well
+    plan = lab.job(lab.plan("failover", cluster_id=lab.cid))["plan"]
+    assert ("직접 접속하는 앱의 쓰기를 받을 수 있습니다" in (plan.get("warning") or "")) is shown

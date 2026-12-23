@@ -368,13 +368,10 @@ def prune_lag_observations(db) -> list[int]:
     return gone
 
 
-ROLE_JOBS = "('switchover','failover','rejoin','restore','galera-create')"     # jobs that stop or move writes
-
-
 def _writers(self, c: dict, svcs: list[dict]) -> list[dict]:
     """Managed replication clusters: exactly the model's primary must accept writes. Returns alerts; first completes the record of a
     role change that ended early, once the servers show that its promotion happened. Silent while such a job runs."""
-    from .mariadb.replication import adopt_promotion
+    from .mariadb.replication import ROLE_JOBS, adopt_promotion, open_action
     if c["mode"] != "managed" or self.db.one(f"SELECT 1 FROM jobs WHERE cluster_id=? AND status IN ('running','verifying') AND type IN {ROLE_JOBS}", (c["id"],)):
         return []
     obs = {s["id"]: jloads(s["observed_json"], {}) or {} for s in svcs}
@@ -404,10 +401,8 @@ def _writers(self, c: dict, svcs: list[dict]) -> list[dict]:
                         "why": f"DBOC 기록의 Primary는 {names.get(pid)}입니다. " + ("두 노드가 각각 쓰기를 받으면 데이터가 갈라집니다." if two else ""),
                         "action": f"애플리케이션이 {names[sid]}에 쓰지 않는지 확인하고 '재합류' 계획으로 갈라진 쓰기가 있는지 확인하세요."})
     if not writable and ro(pid) == "ON":
-        last = self.db.one(f"SELECT id, json_extract(result_json, '$.attention.action') AS action FROM jobs WHERE cluster_id=? AND type IN {ROLE_JOBS} "
-                           "AND started_at IS NOT NULL ORDER BY id DESC LIMIT 1", (c["id"],))
         out.append({"level": "bad", "host": names[pid], "what": "쓰기 가능한 노드 없음", "why": "Primary가 읽기 전용(read_only=ON)입니다.",
-                    "action": f"{last['action']} (작업 #{last['id']})" if last and last["action"] else
+                    "action": open_action(self.db, c["id"]) or
                               f"{names[pid]}의 MariaDB를 DBOC에서 다시 시작하세요. 그래도 읽기 전용이면 그 서버의 {adapter.DBOC_CNF}에 read_only = ON 줄이 있는지 확인하세요."})
     return out
 

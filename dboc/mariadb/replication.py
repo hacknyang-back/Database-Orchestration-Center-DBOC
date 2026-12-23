@@ -751,6 +751,9 @@ async def _switch_plan(ctx: JobContext) -> dict:
     for m in ms:
         if m["id"] == prim["id"]:
             continue
+        if m["desired"].get("role") == "fenced" and m["id"] != cand["id"]:
+            warnings.append(f"{m['host_name']}는 격리된 서버라 건너뜁니다 — 전환 뒤에도 격리된 채로 남고, '재합류'로만 돌아옵니다.")
+            continue
         try:
             sts[m["id"]] = await node_status(ctx, m)
         except StepFailed as e:
@@ -770,6 +773,10 @@ async def _switch_plan(ctx: JobContext) -> dict:
         behind = adapter.gtid_behind(pst["gtid_binlog_pos"], cst["gtid_slave_pos"])
         if behind is not None and behind > 10000:
             reasons.append(f"후보 지연이 큼 (GTID {behind}건 뒤)")
+    from ..proxysql.jobs import layers_of
+    for layer in layers_of(ctx.db, cl["id"]):
+        if cand["id"] in (layer["desired"].get("drained") or []):
+            reasons.append(f"후보 {cand['host_name']}는 접속 계층 '{layer['name']}'에서 드레인(사용 중지) 상태 — 전환하면 그 계층에 쓰기 대상이 없습니다. 먼저 '복귀(ONLINE)'하세요")
     if reasons:
         raise PlanBlocked("Switchover 사전 조건 불충족", reasons)
     others = [m for m in ms if m["id"] not in (prim["id"], cand["id"])]
@@ -807,7 +814,9 @@ def _switch_steps(ctx: JobContext) -> list[Step]:
         if cst["io"] != "Yes" or cst["sql"] != "Yes" or cst["master_host"] != old["address"]:
             raise StepFailed(f"후보 상태 변화: IO={cst['io']} SQL={cst['sql']} source={cst['master_host']}")
         for m in ms:                # found out here, before writes stop: waiting for a dead server must not lengthen the stop
-            if m["id"] not in (old["id"], cand["id"]):
+            if m["desired"].get("role") == "fenced":
+                ctx.data.setdefault("away", {})[m["id"]] = m["host_name"]
+            elif m["id"] not in (old["id"], cand["id"]):
                 try:
                     await node_status(ctx, m)
                 except StepFailed as e:
@@ -892,8 +901,12 @@ def _switch_steps(ctx: JobContext) -> list[Step]:
             Step("verify", "검증 (쓰기→전 노드 GTID 도달·errant·read_only)", verify, verify=True)]
 
 
-def _set_primary_model(db, job_id: int, cid: int, new_primary: int, replica_ids: list[int], fenced: int | None = None):
+def _set_primary_model(db, job_id: int, cid: int, new_primary: int, replica_ids: list[int], fenced: int | None = None, rejoined: int | None = None):
+    """fenced: this one becomes fenced. A node that already is stays so: only its own rejoin (`rejoined`) lifts it, because only that
+    compares its history and writes read_only into its config file."""
     with db.transaction() as db:
+        keep = {r["id"] for r in db.all("SELECT id FROM services WHERE cluster_id=? AND json_extract(desired_json, '$.role')='fenced'", (cid,))}
+        keep = (keep | {fenced}) - {rejoined}
         c = db.one("SELECT desired_json FROM clusters WHERE id=?", (cid,))
         d = jloads(c["desired_json"], {}) or {}
         hist = d.get("primary_history", [])
@@ -904,7 +917,7 @@ def _set_primary_model(db, job_id: int, cid: int, new_primary: int, replica_ids:
         db.execute("UPDATE services SET desired_json=json_set(COALESCE(desired_json,'{}'), '$.role', 'primary') WHERE id=?", (new_primary,))
         db.execute("DELETE FROM replication_links WHERE cluster_id=?", (cid,))
         for r in replica_ids:
-            if r == fenced:
+            if r in keep:
                 db.execute("UPDATE services SET desired_json=json_set(COALESCE(desired_json,'{}'), '$.role', 'fenced') WHERE id=?", (r,))
                 continue
             db.execute("UPDATE services SET desired_json=json_set(COALESCE(desired_json,'{}'), '$.role', 'replica') WHERE id=?", (r,))
@@ -1049,6 +1062,8 @@ async def _promotion_stays(ctx: JobContext, ms: list[dict], old: dict, cand: dic
         if not follows:
             left.append(m["host_name"])
     ctx.result["left"] = left
+    from ..proxysql.jobs import sync_backends
+    await sync_backends(ctx, int(ctx.params["cluster_id"]))
     try:
         now = "쓰기 가능 확인" if str((await node_status(ctx, cand))["read_only"]) in ("0", "OFF") else "지금은 읽기 전용"
     except StepFailed as e:
@@ -1105,6 +1120,16 @@ def _switch_interrupted(db, job: dict, started: set[str]):
     if "promote" in started:
         return _unknown_switch(old, cand)
     return f"Switchover가 승격 전에 멈췄습니다 — {old}의 쓰기가 멈춘 채일 수 있습니다(쓰기 가능한 노드 없음).", _reopen_action(old)
+
+
+ROLE_JOBS = "('switchover','failover','rejoin','restore','galera-create')"     # jobs that stop or move writes
+
+
+def open_action(db, cid: int) -> str | None:
+    """The next action left by the last job that stopped or moved the cluster's writes. Only meaningful while no node is writable."""
+    j = db.one(f"SELECT id, json_extract(result_json, '$.attention.action') AS action FROM jobs WHERE cluster_id=? AND type IN {ROLE_JOBS} "
+               "AND started_at IS NOT NULL ORDER BY id DESC LIMIT 1", (cid,))
+    return f"{j['action']} (작업 #{j['id']})" if j and j["action"] else None
 
 
 def adopt_promotion(db, cid: int, writable, closed) -> dict | None:
@@ -1207,6 +1232,8 @@ async def _fail_plan(ctx: JobContext) -> dict:
     lost = adapter.gtid_behind(lo.get("gtid_binlog_pos"), ce["gtid_io_pos"] or ce["slave_pos"])
     return {
         "summary": f"{cl['name']}: Primary {prim['host_name']} 장애 → {cand_name} 승격 (운영자 승인 Failover)",
+        "warning": (f"옛 Primary {prim['host_name']}가 살아 있으며 직접 접속하는 앱의 쓰기를 받을 수 있습니다 — 그 서버의 MariaDB를 먼저 멈추거나 앱의 직접 접속을 막으세요."
+                    if ev["ssh"] == "ok" and ev["systemd"] not in ("inactive", "failed") else None),
         "evidence": ev,
         "candidate": {"host": cand_name, "received": ce["gtid_io_pos"], "applied": ce["slave_pos"], "ranking": ranked},
         "data_loss": {
@@ -1217,7 +1244,7 @@ async def _fail_plan(ctx: JobContext) -> dict:
             "note": "마지막 관측 이후 Primary에서 커밋된 트랜잭션 수는 확인할 수 없습니다.",
         },
         "changes": [
-            {"kind": "fence", "detail": f"{prim['host_name']}: DBOC에서 '격리됨' 표시, 자동 재합류 금지. SSH 가능하면 60-dboc.cnf에 read_only=ON 기록(재기동 시 쓰기 차단)"},
+            {"kind": "fence", "detail": f"{prim['host_name']}: 접속 계층(ProxySQL)이 있으면 OFFLINE_HARD, DBOC에서 '격리됨' 표시, 자동 재합류 금지. SSH 가능하면 60-dboc.cnf에 read_only=ON 기록(재기동 시 쓰기 차단)"},
             {"kind": "drain", "detail": f"{cand_name}: 받은 relay log를 모두 적용(MASTER_GTID_WAIT(Gtid_IO_Pos))"},
             {"kind": "promote", "detail": f"{cand_name}: STOP SLAVE, RESET SLAVE ALL, read_only=OFF, cnf role=primary"},
         ] + [{"kind": "repoint", "detail": f"{m['host_name']}: CHANGE MASTER → {cand_name}"} for m in reps if m["id"] != cand["id"]] + [
@@ -1251,12 +1278,18 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
         ms, old, cand = ms_()
         ctx.data.update(frozen=True, old_state=old["host_state"])
         set_host_state(ctx.db, old["host_id"], "fenced", f"Failover #{ctx.job_id}: Primary 장애로 격리 — 자동 재합류 금지, '재합류' 작업으로만 복귀")
+        from ..proxysql.jobs import sync_backends
+        try:                        # first: from here on no application reaches it through ProxySQL, whatever happens to the node
+            px = await sync_backends(ctx, int(p["cluster_id"]), shut_out=old)
+        except Exception as e:  # noqa: BLE001 — the access layer must not stop a failover; the verification step tries again
+            px = {"접속 계층": [f"미적용 ({e})"]}
+        shut = "; 접속 계층 " + ", ".join(f"{h} {c}" for h, c in px.items()) if px else ""
         try:
             ctx.data["old_cnf"] = True
             msg = await set_cnf_role(ctx, old, "replica")
-            return f"DBOC 격리 표시; {msg} (재기동되어도 read_only로 시작)"
+            return f"DBOC 격리 표시{shut}; {msg} (재기동되어도 read_only로 시작)"
         except Exception as e:
-            return f"DBOC 격리 표시; 노드 설정 변경 불가({e}) — 노드가 돌아오면 쓰기 가능 상태로 시작할 수 있으니 재합류 전 확인 필요"
+            return f"DBOC 격리 표시{shut}; 노드 설정 변경 불가({e}) — 노드가 돌아오면 쓰기 가능 상태로 시작할 수 있으니 재합류 전 확인 필요"
 
     async def drain(ctx: JobContext):
         ms, old, cand = ms_()
@@ -1334,6 +1367,8 @@ async def _fail_failure(ctx: JobContext):
             return await _promotion_stays(ctx, ms, old, cand)
     # a second attempt found the mark of the first: unreachable is what the collector itself would set, and it clears it
     set_host_state(ctx.db, old["host_id"], "unreachable" if d["old_state"] == "fenced" else d["old_state"], f"Failover #{ctx.job_id} {_ended(ctx)} — 승격하지 않아 격리를 해제")
+    from ..proxysql.jobs import sync_backends
+    await sync_backends(ctx, int(ctx.params["cluster_id"]))
     note = ""
     if d.get("old_cnf"):
         try:
@@ -1354,7 +1389,8 @@ def _fail_interrupted(db, job: dict, started: set[str]):
         h = db.one("SELECT host_id FROM services WHERE id=?", (job["params"]["old_primary_service_id"],))
         set_host_state(db, h["host_id"], "unreachable", f"Failover #{job['id']} 중단 — 승격하지 않아 격리를 해제")
     return (f"Failover가 승격 전에 멈췄습니다 — Primary {old} 장애가 그대로이므로 쓰기 가능한 노드가 없습니다.",
-            f"Failover 계획을 다시 만드세요. {old}가 먼저 돌아왔는데 읽기 전용이면 {adapter.DBOC_CNF}의 read_only = ON 줄을 지우고 서버에서 MariaDB를 다시 시작하세요.")
+            f"Failover 계획을 다시 만드세요. {old}가 먼저 돌아왔는데 읽기 전용이면 {adapter.DBOC_CNF}의 read_only = ON 줄을 지우고 서버에서 MariaDB를 다시 시작하세요."
+            f" 접속 계층이 있으면 {old} 백엔드를 '복귀(ONLINE)'하세요.")
 
 
 FAILOVER = JobDefinition(
@@ -1387,6 +1423,12 @@ async def _rejoin_plan(ctx: JobContext) -> dict:
     if active == "active":
         nst = await node_status(ctx, node)
     p["start_needed"] = active != "active"
+    if nst and str(nst["read_only"]) in ("0", "OFF") and str(pst["read_only"]) in ("1", "ON"):
+        # the recorded primary is closed and this node is open: closing it would leave no writer and hide a promotion that did happen
+        found = adopt_promotion(ctx.db, cl["id"], lambda sid, t: sid == node["id"] and not nst["channels"], lambda sid, t, failover: sid == prim["id"])
+        raise PlanBlocked(f"지금 쓰기를 받는 서버는 {node['host_name']}이고 {prim['host_name']}는 읽기 전용입니다 — {node['host_name']}를 Replica로 만들면 안 됩니다.",
+                          [f"끝나지 않았던 작업 #{found['id']}의 승격이 적용된 것을 확인해 {node['host_name']}를 Primary로 기록했습니다. {prim['host_name']}에 '재합류'를 실행하세요."
+                           if found else "어느 쪽이 실제 Primary인지 확인한 뒤 진행하세요."])
     diverged = None
     if nst:
         d = []
@@ -1467,7 +1509,7 @@ def _rejoin_steps(ctx: JobContext) -> list[Step]:
 
     async def model(ctx: JobContext):
         ms, prim, node = ms_()
-        _set_primary_model(ctx.db, ctx.job_id, int(p["cluster_id"]), prim["id"], [m["id"] for m in ms if m["id"] != prim["id"]])
+        _set_primary_model(ctx.db, ctx.job_id, int(p["cluster_id"]), prim["id"], [m["id"] for m in ms if m["id"] != prim["id"]], rejoined=node["id"])
         set_host_state(ctx.db, node["host_id"], "operational", f"재합류 작업 #{ctx.job_id}")
         return f"{node['host_name']} role=replica, 격리 해제"
 
