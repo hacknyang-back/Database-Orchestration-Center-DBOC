@@ -2,6 +2,7 @@
 import pytest
 
 from dboc.jobs import PlanBlocked
+from dboc.mariadb import service as service_mod
 
 from fakes import CNF, Unscripted, lab  # noqa: F401
 
@@ -211,7 +212,7 @@ def test_a_start_that_starts_nothing_leaves_the_file_closed(lab, how):
     if how != "already running":
         lab.w.fault(how, node=lab.n["db-01"], match="systemctl restart")
     j = service(lab, "db-01", "start" if how == "already running" else "restart")
-    assert (j["status"] == "succeeded") == (how == "already running"), j["log"]
+    assert j["status"] == ("controller-died" if how == "died" else "failed"), j["log"]
     if how == "died":
         lab.boot()
     assert file_closed(lab)
@@ -221,6 +222,72 @@ def test_a_start_that_starts_nothing_leaves_the_file_closed(lab, how):
     lab.n["db-01"].restart()
     lab.w.links()
     assert lab.w.writers() == ["db-02"] and lab.w.max_writers == 1
+
+
+def test_a_start_of_the_running_primary_closes_the_candidate_that_it_settles_the_question_against(lab):
+    lab.cluster()
+    lab.w.fault("died", node=lab.n["db-01"], match="^STOP ALL")             # db-02 is promoted and its file is open
+    lab.switchover()
+    lab.n["db-02"].up = False                                               # MariaDB crashed; the server itself answers
+    lab.w.changed(lab.n["db-02"], "crash")
+    lab.boot()
+    a = lab.n["db-01"]
+    a.files[CNF] = a.files[CNF].replace("read_only = ON\n", "")             # somebody opens the old one on the server
+    a.restart()
+    lab.w.links()
+    lab.collect()
+    lab.w.max_writers = 1
+    assert service(lab, "db-01", "start")["status"] == "succeeded"
+    lab.n["db-02"].restart()
+    lab.w.links()
+    assert lab.w.writers() == ["db-01"] and lab.w.max_writers == 1
+
+
+def test_a_server_that_was_fenced_while_it_started_is_not_opened(lab, monkeypatch):
+    """The collector reaches the promoted candidate during the restart, records it, and loses it again before the last look at the others."""
+    in_doubt(lab)
+    real, once = service_mod.sql_ping, []
+
+    async def ping(ctx, svc, attempts=20):
+        r = await real(ctx, svc, attempts)
+        if not once:
+            once.append(1)
+            db02_is_back(lab)
+            await lab.svc.collector.collect_sql_all()
+            lab.n["db-02"].reach = lab.n["db-02"].ssh_up = False
+        return r
+    monkeypatch.setattr(service_mod, "sql_ping", ping)
+    j = service(lab, "db-01")
+    assert lab.primary() == "db-02" and lab.role("db-01") == "fenced", "the set-up"
+    assert j["status"] == "failed" and file_closed(lab) and lab.w.writers() == ["db-02"] and lab.w.max_writers == 1
+
+
+@pytest.mark.parametrize("op", ["ssh: cat", "ssh: install", "ssh: write"])
+def test_a_start_ends_with_an_open_primary_although_it_restarts_again_in_between(lab, op):
+    lab.cluster()
+    lab.w.fault("died", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
+    lab.switchover()
+    lab.boot()
+
+    def armed():
+        lab.w.fault("call", node=lab.n["db-01"], match=op, call=lab.n["db-01"].restart)
+    lab.w.fault("call", node=lab.n["db-01"], match=OPEN, call=armed)
+    assert service(lab, "db-01")["status"] == "succeeded" and lab.w.writers() == ["db-01"] and not file_closed(lab)
+
+
+@pytest.mark.parametrize("why", ["file not readable", "started before"])
+def test_a_start_that_leaves_the_primary_closed_is_no_success(lab, why):
+    lab.cluster()
+    lab.w.fault("died", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
+    lab.switchover()
+    lab.boot()
+    if why == "file not readable":
+        lab.w.fault("call", node=lab.n["db-01"], match="systemctl restart",
+                    call=lambda: lab.w.fault("refused", node=lab.n["db-01"], match="ssh: cat"))
+    j = service(lab, "db-01", "start" if why == "started before" else "restart")
+    assert lab.w.writers() == [] and j["status"] == "failed"
+    assert "쓰기를 받지 않" in j["error"] and "재시작" in j["log"] and CNF in j["log"], j["log"]
+    assert service(lab, "db-01")["status"] == "succeeded" and lab.w.writers() == ["db-01"]
 
 
 def test_a_primary_is_not_opened_next_to_a_candidate_that_came_back_while_it_started(lab):
@@ -244,9 +311,10 @@ def test_going_back_ends_with_an_open_primary_although_it_restarts_in_between(la
     assert lab.w.writers() == ["db-01"] and not file_closed(lab)
 
 
-def test_a_switchover_that_goes_back_leaves_the_line_of_somebody_else(lab):
+@pytest.mark.parametrize("line", ["read_only = ON", "read_only=on", "read_only = TRUE", "read_only=1"])
+def test_a_switchover_that_goes_back_leaves_the_line_of_somebody_else(lab, line):
     lab.cluster()
-    lab.n["db-01"].files[CNF] += "read_only = ON\n"
+    lab.n["db-01"].files[CNF] += line + "\n"
     before = lab.n["db-01"].files[CNF]
     lab.w.fault("refused", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
     assert lab.switchover()["status"] == "failed" and lab.w.writers() == ["db-01"]
@@ -315,7 +383,8 @@ def test_an_old_primary_stays_closed_when_the_switchover_ended_halfway(lab, mode
 def test_a_start_leaves_a_line_that_somebody_else_wrote(lab):
     lab.cluster()
     lab.n["db-01"].files[CNF] += "read_only = ON\n"
-    assert service(lab, "db-01")["status"] == "succeeded" and file_closed(lab) and lab.w.writers() == []
+    j = service(lab, "db-01")
+    assert file_closed(lab) and lab.w.writers() == [] and j["status"] == "failed" and CNF in j["log"], "and says that nobody accepts writes"
 
 
 def test_a_start_that_cannot_open_the_file_opens_writes_and_says_what_is_left(lab):

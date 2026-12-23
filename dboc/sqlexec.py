@@ -62,21 +62,17 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows,
     t0 = time.monotonic()
     conn = _connect(host, port, user, password, database, timeout)
     try:
-        with conn.cursor(None if hold else pymysql.cursors.SSCursor) as cur:
+        with conn.cursor() if hold else _row_by_row(conn) as cur:
             try:
                 cur.execute(sql, params)
-                fetched = cur.fetchmany(max_rows + 1) if cur.description else []
-                while not hold and cur.description and cur.fetchone() is not None:
+                rows, truncated = _first_rows(cur, max_rows, hold)
+                while truncated and not hold and cur.fetchone() is not None:
                     pass
             except pymysql.err.MySQLError as e:
                 code = e.args[0] if e.args else None        # 2xxx: the driver's own codes; some of its errors have only a text
                 answered = isinstance(code, int) and code and not 2000 <= code < 3000 and code not in _CUT_SHORT
                 raise _failed(e, StatementError if answered else ResultUnknown) from e
             cols = [d[0] for d in cur.description] if cur.description else []
-            rows, truncated = [], False
-            if cur.description:
-                truncated = len(fetched) > max_rows
-                rows = [list(_jsonable(v) for v in r) for r in fetched[:max_rows]]
             warnings, done = None, cur.rowcount
             if cur.warning_count if hasattr(cur, "warning_count") else False:
                 with contextlib.suppress(pymysql.err.MySQLError):       # the statement itself is done
@@ -87,7 +83,44 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows,
         conn.close()
 
 
-_MOST_BYTES = 8 * 2 ** 20
+_MOST_BYTES = 8 * 2 ** 20       # of one result on the screen; a value costs far more here than on the wire, so each counts for at least 64
+
+
+def _first_rows(cur, max_rows: int, hold: bool = False) -> tuple[list[list], bool]:
+    """What the console shows of a result, and whether there is more."""
+    rows, size = [], 0
+    while cur.description and (row := cur.fetchone()) is not None:
+        if len(rows) == max_rows or size > _MOST_BYTES and not hold:
+            return rows, True
+        rows.append([_jsonable(v) for v in row])
+        size += sum(64 + (len(v) if isinstance(v, str) else 0) for v in rows[-1])
+    return rows, False
+
+
+@contextlib.contextmanager
+def _row_by_row(conn):
+    """A cursor that does not hold the result. The driver would read the rest when it is closed or thrown away, also from a connection that is gone:
+    this one lets go of it, and the caller closes the connection."""
+    cur = conn.cursor(pymysql.cursors.SSCursor)
+    try:
+        yield cur
+    finally:
+        cur.connection = None
+        if result := getattr(cur, "_result", None):
+            result.unbuffered_active = False
+
+
+def _at_most(conn, left: int) -> None:
+    """One row is only counted after it has arrived: stop before that when the whole answer is larger than this."""
+    read = conn._read_bytes
+
+    def limited(n):
+        nonlocal left
+        left -= n
+        if left < 0:
+            raise SQLError(f"결과가 너무 큽니다(한 행이 {_MOST_BYTES // 2 ** 20}MiB를 넘음). 열을 줄이거나 LEFT()로 잘라서 조회하세요")
+        return read(n)
+    conn._read_bytes = limited
 
 
 def read_only(host, port, user, password, sql, max_rows=1000) -> SQLResult:
@@ -95,20 +128,17 @@ def read_only(host, port, user, password, sql, max_rows=1000) -> SQLResult:
     t0 = time.monotonic()
     conn = _connect(host, port, user, password, None, 10)
     try:
-        with conn.cursor(pymysql.cursors.SSCursor) as cur:
+        _at_most(conn, 2 * _MOST_BYTES)
+        with _row_by_row(conn) as cur:
             cur.execute("SET SESSION max_statement_time=30, sql_select_limit=1001")
             cur.execute("START TRANSACTION READ ONLY")
             cur.execute(sql)
-            cols, rows, size = [d[0] for d in cur.description or []], [], 0
-            while cols and (row := cur.fetchone()) is not None:
-                if len(rows) == max_rows or size > _MOST_BYTES:
-                    cur.connection = None       # closing the cursor would read the rest; closing the connection ends it
-                    return SQLResult(cols, rows, len(rows), time.monotonic() - t0, True)
-                rows.append([_jsonable(v) for v in row])
-                size += sum(len(v) for v in row if isinstance(v, (str, bytes)))
+            cols = [d[0] for d in cur.description or []]
+            rows, more = _first_rows(cur, max_rows)
             rc = len(rows) if cols else cur.rowcount
-            cur.execute("ROLLBACK")
-            return SQLResult(cols, rows, rc, time.monotonic() - t0)
+            if not more:
+                cur.execute("ROLLBACK")
+            return SQLResult(cols, rows, rc, time.monotonic() - t0, more)
     except pymysql.err.MySQLError as e:
         raise _failed(e) from e
     finally:

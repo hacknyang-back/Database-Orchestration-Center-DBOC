@@ -860,7 +860,7 @@ function bindRepl(v) {
     catch (e) {
       const d = e.detail && typeof e.detail === "object" ? e.detail : null;
       out.innerHTML = `<div class="callout small"><b>${esc(d ? d.message : e.message)}</b>${d && d.reasons ? `<ul>${d.reasons.map((r) => `<li>${escLines(r)}</li>`).join("")}</ul>` : ""}<p class="muted">Failover 계획을 만들지 않았습니다. Primary가 정상이면 Switchover를 사용하세요.</p></div>`;
-    } finally { b.disabled = false; }
+    } finally { b.disabled = !!$("[data-changed]", v); }
   }));
 }
 
@@ -963,7 +963,7 @@ function planOrReasons(btn, outSel, path, body, label) {
     catch (e) {
       const d = e.detail && typeof e.detail === "object" ? e.detail : null;
       out.innerHTML = `<div class="callout small"><b>${esc(d ? d.message : e.message)}</b>${d && d.reasons && d.reasons.length ? `<ul>${d.reasons.map((r) => `<li>${escLines(r)}</li>`).join("")}</ul>` : ""}<p class="muted">계획을 만들지 않았습니다. 원격 서버는 바뀌지 않았습니다.</p></div>`;
-    } finally { btn.disabled = false; }
+    } finally { btn.disabled = !!$("[data-changed]"); }
   };
 }
 
@@ -1273,7 +1273,7 @@ async function viewSQL(v) {
   const run = async () => {
     const write = $("#write", v).checked, sql = $("#sql", v).value, name = $("#svc", v).selectedOptions[0].textContent, head = sql.trim();
     if (write && !confirm(`${name}\n\n${head.slice(0, 80)}${head.length > 80 ? "…" : ""}\n\n쓰기 모드로 실행합니다. 데이터나 스키마가 바뀔 수 있습니다. 계속할까요?`)) return;
-    $("#run", v).disabled = true;
+    $("#run", v).disabled = true; $("#res", v).innerHTML = '<p class="muted">실행 중…</p>';
     const gone = (what) => { if (write && !v.isConnected) toast(`${name}의 쓰기: ${what}`, true); };      /* the console was left meanwhile */
     try { const r = await api("/sql", { method: "POST", body: { service_id: +$("#svc", v).value, sql, write } });
       gone("끝났습니다");
@@ -1284,8 +1284,8 @@ async function viewSQL(v) {
       const sent = write && e.detail?.sent, refused = !sent && [400, 401, 403, 404, 409, 422, 429].includes(e.status);
       gone(sent ? `오류로 끝났습니다. ${e.message}` : refused ? `실행하지 않았습니다. ${e.message}` : "결과를 모릅니다. 적용됐을 수 있습니다");
       $("#res", v).innerHTML = sent ? `<div class="callout bad"><b>오류로 끝났습니다</b><p>대상이 여럿인 문장(예: DROP TABLE a, b), CALL, 트랜잭션이 없는 테이블의 문장은 오류가 나기 전까지 바꾼 것이 남아 있을 수 있습니다. ${esc(name)}에서 확인한 뒤 다시 실행하세요.</p><pre>${esc(e.message)}</pre></div>`
-        : refused ? `<div class="callout bad"><b>실행하지 않았습니다</b><pre>${esc(e.message)}</pre></div>`
         : !write ? `<div class="callout bad"><b>결과를 받지 못했습니다</b><pre>${esc(e.message)}</pre></div>`
+        : refused ? `<div class="callout bad"><b>실행하지 않았습니다</b><pre>${esc(e.message)}</pre></div>`
         : `<div class="callout bad"><b>결과를 모릅니다. 적용됐을 수 있습니다</b><p>${esc(name)}에서 데이터를 확인한 뒤 다시 실행하세요. 감사 로그(관리자)에 이 문장이 오류 없이 남아 있으면 적용된 것입니다. 기록이 없거나 '모름'이면 데이터로만 알 수 있습니다.</p><pre>${esc(e.message)}</pre></div>`; }
     finally { $("#run", v).disabled = false; }
   };

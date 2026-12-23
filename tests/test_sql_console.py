@@ -1,7 +1,13 @@
 """The SQL console says what really happened: refused, failed, done, or not known. A stand-in connection answers instead of a server."""
+import contextlib
+import gc
 import json
 import re
+import socket
+import struct
+import sys
 import threading
+import time
 from itertools import count
 
 import pymysql
@@ -30,6 +36,9 @@ class Conn:
 
     def close(self):
         pass
+
+    def _read_bytes(self, n):
+        raise AssertionError("nothing is read from a network here")
 
     def execute(self, sql, params=None):
         self.log.append(sql)
@@ -182,11 +191,14 @@ def test_reads_of_the_console_wait_for_each_other_and_not_the_controller_for_the
     finally:
         go.set()
         [t.join() for t in ts]
-    assert codes == [200, 200] and all(n.startswith("sql-console") for n in names)
+    assert codes == [200, 200]
+    console.on["UPDATE"] = lambda: names.append(threading.current_thread().name) or []
+    console("UPDATE t SET a=1", write=True)
+    assert len(names) == 3 and all(n.startswith("sql-console") for n in names)
     assert console("SELECT b FROM t").status_code == 200, "a finished one gives its place back"
 
 
-PW = "hunter2secret"
+PW = "Hunter2xq"        # no word in it that the masking looks for
 
 
 @pytest.mark.parametrize("sql, err", [
@@ -201,17 +213,30 @@ PW = "hunter2secret"
     (f"CREATE TABLE f (a int) ENGINE=FEDERATED CONNECTION='mysql://bob:{PW}@192.0.2.9/d/t'", None),
     (f"SET @p = '{PW}'", None),
     (f"EXECUTE IMMEDIATE 'ALTER USER bob IDENTIFIED BY \"{PW}\"'", None),
+    (f"PASSWORD('{PW}')", (1064, f"... near 'PASSWORD('{PW}')' at line 1")),
+    (PW, (1064, f"... near '{PW}' at line 1")),
+    (f"PASSWORD {PW}", (1064, f"... near '{PW}' at line 1")),
+    (f"CREATE USER 'bob IDENTIFIED BY '{PW}'", LOST.args),
+    (f"SET PASSWORD FOR bob = {PW}", LOST.args),
+    (f"UPDATE t SET a=AES_DECRYPT(ssn,'{PW}')", None),
+    (f"UPDATE t SET a=PASWORD('{PW}')", (1305, "FUNCTION PASWORD does not exist")),
+    (f"UPDATE users SET pwd='{PW}'", None),
+    (f"CALL create_login('bob','{PW}')", None),
+    (f"PREPARE s FROM 'ALTER USER bob IDENTIFIED BY \"{PW}\"'", None),
+    (f"SET GLOBAL wsrep_sst_auth='sst:{PW}'", None),
     (f"GRANT ALL ON *.* TO bob IDENTIFIED BY '{PW}'", (2003, None)),
     (f"GRANT ALL ON *.* TO bob IDENTIFIED BY '{PW}'", (1133, f"no user for '{PW}'"))])
 def test_no_password_reaches_the_audit_log(console, sql, err):
-    if err and err[0] == 2003:
+    if err and err[0] == 2013:
+        console.on[sql[:6]] = LOST
+    elif err and err[0] == 2003:
         console.refuse.append(0)
     elif err:
         console.on[sql[:6]] = pymysql.err.ProgrammingError(*err)
     r = console(sql, write=True)
-    assert r.status_code == (400 if err else 200)
+    assert r.status_code == (504 if err and err[0] == 2013 else 400 if err else 200)
     [(_, d)] = console.audit()
-    assert PW not in json.dumps(d) and "secret" not in json.dumps(d), d
+    assert "unter" not in json.dumps(d), d
     assert not err or str(err[0]) in d["error"]
 
 
@@ -227,6 +252,18 @@ def test_the_audit_log_still_says_what_was_changed(console):
     console(f"CREATE USER 'bob'@'192.0.2.%' IDENTIFIED BY '{PW}'", write=True)
     a, b = [d["sql"] for _, d in console.audit()]
     assert "'kim'" in a and "'bob'@'192.0.2.%'" in b and PW not in b
+
+
+@pytest.mark.parametrize("sql", ["GRANT ALL PRIVILEGES ON *.* TO 'bob' WITH GRANT OPTION", "DROP USER 'bob'", "DROP USER IF EXISTS 'bob'", "REVOKE ALL ON d.* FROM 'bob'", "KILL USER 'bob'",
+                                 "CREATE ROLE 'bob'", "SET GLOBAL sql_mode='STRICT_TRANS_TABLES'", "SET GLOBAL init_connect='SET NAMES utf8mb4'", "UPDATE books SET author='kim'"])
+def test_the_audit_log_says_whose_rights_and_which_setting_changed(console, sql):
+    assert console(sql, write=True).status_code == 200 and console.audit()[0][1]["sql"] == sql
+
+
+def test_a_refused_setting_is_named_in_the_audit_log(console):
+    console.on["SELECT @@read_only"] = [(1,)]
+    console("SET GLOBAL read_only=OFF", write=True)
+    assert console.audit()[0][1]["sql"] == "SET GLOBAL read_only=OFF"
 
 
 @pytest.mark.parametrize("sql", ["SELECT 'a;b'", 'SELECT "a;b"', "SELECT `a;b` FROM t", "SELECT 1 -- a;b", "SELECT 1 /* a;b */ + 1", "SELECT 'it''s;'", "SELECT 1 --'a;b'", "SELECT 1;"])
@@ -252,22 +289,18 @@ def test_the_driver_never_offers_several_statements_per_call(monkeypatch):
     assert not (seen["client_flag"] | CLIENT.CAPABILITIES) & CLIENT.MULTI_STATEMENTS
 
 
-def test_the_rest_of_a_large_result_is_not_waited_for():
-    """The driver reads a result to its end when its cursor closes. This server speaks the protocol and never ends one."""
-    import asyncio
-    import socket
-    import struct
-
-    from dboc.app import _read_only_query
-    srv = socket.create_server(("127.0.0.1", 0))
+@contextlib.contextmanager
+def wire(row, rows=None, cols=1):
+    """A server that speaks the protocol, for what only the real driver shows: endless rows, or some and then a lost connection. Yields its address
+    and an event: the client closed the connection."""
+    srv, gone, end = socket.create_server(("127.0.0.1", 0)), threading.Event(), time.monotonic() + 15       # an end: a client that reads on must fail, not hang
     srv.settimeout(10)
-    gone = threading.Event()
 
-    def serve():
-        s, _ = srv.accept()
-        s.settimeout(10)
-
+    def session(s):
         def send(n, body):
+            while len(body) >= 0xFFFFFF:            # a packet holds no more: the rest follows in the next one
+                s.sendall(b"\xff\xff\xff" + bytes([n % 256]) + body[:0xFFFFFF])
+                n, body = n + 1, body[0xFFFFFF:]
             s.sendall(struct.pack("<I", len(body))[:3] + bytes([n % 256]) + body)
 
         def command():
@@ -279,19 +312,69 @@ def test_the_rest_of_a_large_result_is_not_waited_for():
         send(2, ok)
         while not command().startswith(b"\3SELECT"):
             send(1, ok)
-        send(1, b"\1")
-        send(2, b"\3def\0\0\0\1c\0\x0c" + struct.pack("<HIBHB", 45, 100, 253, 0, 0) + b"\0\0")
-        send(3, b"\xfe\0\0\2\0")
-        with pytest.raises(OSError):
-            for n in count(4):
-                send(n, bytes([100]) + b"x" * 100)
-        gone.set()
+        send(1, b"\xfc" + struct.pack("<H", cols))
+        for n in range(cols):
+            send(2 + n, b"\3def\0\0\0\1c\0\x0c" + struct.pack("<HIBHB", 45, 100, 253, 0, 0) + b"\0\0")
+        send(2 + cols, b"\xfe\0\0\2\0")
+        for n in count(3 + cols) if rows is None else range(3 + cols, 3 + cols + rows):
+            if time.monotonic() > end:
+                return
+            send(n, row * cols)
+
+    def serve():
+        with contextlib.suppress(OSError):
+            s, _ = srv.accept()
+            with s:
+                s.settimeout(10)
+                try:
+                    session(s)
+                except OSError:
+                    gone.set()
     t = threading.Thread(target=serve, daemon=True)
     t.start()
-
-    async def ask():
-        return await asyncio.wait_for(_read_only_query(*srv.getsockname(), "u", "p", "SELECT c FROM t LIMIT 99999999"), 8)
-    r = asyncio.run(ask())
-    assert r.truncated is True and len(r.rows) == 1000 and r.rows[0] == ["x" * 100] and r.rowcount == 1000
-    assert gone.wait(10), "the connection was not closed"
+    yield srv.getsockname(), gone
+    t.join(20)
     srv.close()
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    """Nothing may fail unseen while the driver's objects are thrown away."""
+    seen = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda u: seen.append(repr(u.exc_value)))
+    yield
+    gc.collect()
+    assert seen == []
+
+
+X = bytes([100]) + b"x" * 100
+
+
+def test_the_rest_of_a_large_result_is_not_waited_for(quiet):
+    """The driver reads a result to its end when its cursor closes."""
+    with wire(X) as (at, gone):
+        r = sqlexec.read_only(*at, "u", "p", "SELECT c FROM t LIMIT 99999999")
+        assert r.truncated is True and len(r.rows) == 1000 and r.rows[0] == ["x" * 100] and r.rowcount == 1000
+        assert gone.wait(10), "the connection was not closed"
+
+
+def test_a_connection_lost_in_the_middle_of_a_result_is_an_ordinary_error_of_a_read_and_an_unknown_write(quiet):
+    with wire(X, rows=3) as (at, _), pytest.raises(sqlexec.SQLError, match="2013"):
+        sqlexec.read_only(*at, "u", "p", "SELECT c FROM t")
+    with wire(X, rows=3) as (at, _), pytest.raises(sqlexec.ResultUnknown):
+        sqlexec._query(*at, "u", "p", "SELECT f(c) FROM t", None, None, 5, 1000, hold=False)
+
+
+def test_many_small_values_count_too(quiet):
+    """Each costs far more in the Controller than on the wire."""
+    with wire(b"\x011", cols=2000) as (at, _):
+        r = sqlexec.read_only(*at, "u", "p", "SELECT 1,1,1 FROM t")
+    assert r.truncated is True and 0 < len(r.rows) * 2000 <= 200_000
+
+
+def test_one_row_that_is_too_large_is_refused_before_it_is_read_whole(quiet):
+    size = 8 * 2 ** 20
+    with wire(b"\xfd" + size.to_bytes(3, "little") + b"x" * size, rows=1, cols=3) as (at, gone):
+        with pytest.raises(sqlexec.SQLError, match="너무 큽니다"):
+            sqlexec.read_only(*at, "u", "p", "SELECT c, c, c FROM t")
+        assert gone.wait(10), "it was read to its end"

@@ -190,6 +190,7 @@ async def ensure_repl_accounts(ctx: JobContext, cluster_id: int, ms: list[dict])
 
 
 _READ_ONLY = re.compile(r"^\s*read_only\s*=\s*(\S+)", re.M)
+_ON = (["on"], ["1"], ["true"])
 
 
 async def set_cnf_role(ctx: JobContext, m: dict, role: str, by: str = "") -> str:
@@ -200,7 +201,7 @@ async def set_cnf_role(ctx: JobContext, m: dict, role: str, by: str = "") -> str
         r = await c.run(f"cat {adapter.DBOC_CNF}", sudo=True, log=False)
         if not r.ok:
             raise StepFailed(f"{m['host_name']}: {adapter.DBOC_CNF} 읽기 실패", r.stderr)
-        if by and _READ_ONLY.findall(r.stdout)[-1:] in (["ON"], ["1"]):
+        if by and _READ_ONLY.findall(r.stdout.lower())[-1:] in _ON:
             return f"{m['host_name']}: 설정 파일이 이미 읽기 전용으로 시작하도록 되어 있어 그대로 둠"
         lines = [l for l in r.stdout.splitlines()
                  if not re.match(r"\s*(read_only|relay_log|relay_log_recovery)\s*=", l) and not l.startswith("# Replication (role:")]
@@ -222,6 +223,8 @@ async def closed_by_switchover(ctx: JobContext, m: dict) -> bool:
     """A switchover closed this server for its next start and did not take that back. A line that somebody else wrote, before or since, does not count."""
     async with await ctx.engine.ssh.connect(host_row(ctx.db, m["host_id"]), log=ctx.log) as c:
         r = await c.run(f"cat {adapter.DBOC_CNF}", sudo=True, log=False)
+        if not r.ok:
+            raise StepFailed(f"{m['host_name']}: {adapter.DBOC_CNF} 읽기 실패", r.stderr)
         return bool(re.search(r"^# Replication \(role: replica, switchover #\d+\)\nread_only = ON$", r.stdout, re.M)) and len(_READ_ONLY.findall(r.stdout)) == 1
 
 
@@ -235,15 +238,25 @@ async def open_after_start(ctx: JobContext, cid: int, sid: int) -> str:
     """The primary that the operator started comes up closed when a switchover left its line in the file. The line goes last: until the server
     is open, whoever starts it next must find it closed."""
     prim = next(m for m in members(ctx.db, cid) if m["id"] == sid)
-    if not await closed_by_switchover(ctx, prim):
-        return ""
-    if why := await before_opening(ctx, cid, sid):
+    try:
+        closed = await closed_by_switchover(ctx, prim)
+    except (StepFailed, SSHError) as e:     # the last step says whether it accepts writes
+        ctx.log("warn", str(e))
+        closed = False
+    why = await before_opening(ctx, cid, sid) if closed else []
+    if next(m for m in members(ctx.db, cid) if m["id"] == sid)["desired"].get("role") != "primary":
+        raise StepFailed(f"{prim['host_name']}를 시작하는 동안 DBOC 기록의 Primary가 다른 서버로 바뀌었습니다 — 쓰기를 열지 않습니다. 클러스터 화면에 나온 다음 행동을 확인하세요")
+    if why:
         raise StepFailed(f"{prim['host_name']}를 시작하는 동안 다른 서버가 쓰기를 받기 시작했습니다 — 읽기 전용으로 둡니다. " + " ".join(why))
+    if not closed:
+        return ""
     await set_writable(ctx, prim, True)
     try:
-        return f", 쓰기 엶; {await set_cnf_role(ctx, prim, 'primary')}"
+        done = await set_cnf_role(ctx, prim, "primary")
     except (StepFailed, SSHError) as e:
         raise StepFailed(*_line_left(prim["host_name"], e)) from e
+    await set_writable(ctx, prim, True)     # again: with the line still there, a restart since then came up closed
+    return f", 쓰기 엶; {done}"
 
 
 async def point_to(ctx: JobContext, m: dict, source: dict, *, slave_pos: str | None) -> dict:

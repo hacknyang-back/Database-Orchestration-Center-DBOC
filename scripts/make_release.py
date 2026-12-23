@@ -82,6 +82,8 @@ def match(path, patterns):
 
 def release_files():
     files = [p for p in git("ls-files").splitlines() if match(p, INCLUDE) and "__pycache__" not in p]
+    if gone := [p for p in INCLUDE if "*" not in p and p not in files]:
+        sys.exit("not committed: " + ", ".join(gone))
     return sorted(files)
 
 

@@ -313,7 +313,8 @@ def test_reopening_a_primary_whose_config_file_still_closes_it(lab):
     jid = lab.plan("restore", backup_id=b)
     lab.w.fault("lost", node=lab.n["db-02"], match=FREEZE)
     a = lab.finish(jid)["result"]["attention"]["action"]
-    assert lab.finish(restart_plan(lab, "db-02")["id"])["status"] == "succeeded" and lab.w.writers() == []
+    j = lab.finish(restart_plan(lab, "db-02")["id"])
+    assert j["status"] == "failed" and "쓰기를 받지 않" in j["error"] and lab.w.writers() == []
     assert "그래도 읽기 전용이면" in a and CNF in a
 
 
@@ -1354,15 +1355,23 @@ def test_the_rest_of_the_order_stays_on_the_screen_until_the_candidate_is_back(l
     both_took_writes(lab, kind)
     lab.w.set_read_only(lab.n["db-02"], True)
     remove_line(lab, "db-01")
+    foreign = "read_only = ON\n"            # a line of somebody else: DBOC leaves it
     if file == "closed":
-        lab.n["db-01"].files[CNF] += "read_only = ON\n"        # a line of somebody else: DBOC leaves it
+        lab.n["db-01"].files[CNF] += foreign
 
     def shown():
         return [a["action"] for a in lab.alerts() if "db-02에 '재합류'" in (a["action"] or "")]
     assert any("어느 쪽을 쓸지" in a["action"] for a in lab.alerts())
     assert lab.finish(restart_plan(lab, "db-02", "stop")["id"])["status"] == "succeeded"
     assert any("어느 쪽을 쓸지" in a["action"] for a in lab.alerts())
+    if file == "closed":                    # it was started and is not open: nothing is settled by that
+        assert lab.finish(restart_plan(lab)["id"])["status"] == "failed" and lab.w.writers() == []
+        assert any("어느 쪽을 쓸지" in a["action"] for a in lab.alerts())
+        remove_line(lab, "db-01")
     assert lab.finish(restart_plan(lab)["id"])["status"] == "succeeded"
+    if file == "closed":
+        lab.n["db-01"].files[CNF] += foreign
+        lab.n["db-01"].restart()
     lab.w.links()
     said = shown()
     assert len(said) == 1 and "'재구성'" in said[0] and "db-02의 MariaDB를 시작하지 마세요" in said[0], said

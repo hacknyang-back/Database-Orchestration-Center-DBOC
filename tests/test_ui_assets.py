@@ -272,6 +272,16 @@ def test_release_leak_patterns_catch_prefixed_json_and_env_secrets_but_not_code(
         assert "credential assignment" not in labels(code), code
 
 
+def test_a_release_names_a_promised_file_that_is_missing(monkeypatch):
+    m = _release_builder()
+    everything = m.git("ls-files") + "\nCHANGELOG.md\ndocs/TO_VERIFY.md"
+    monkeypatch.setattr(m, "git", lambda *a: everything)
+    assert "CHANGELOG.md" in m.release_files()
+    monkeypatch.setattr(m, "git", lambda *a: "\n".join(p for p in everything.splitlines() if p != "CHANGELOG.md"))
+    with pytest.raises(SystemExit, match="CHANGELOG.md"):
+        m.release_files()
+
+
 def test_release_build_refuses_to_remove_paths_outside_the_checkout(tmp_path, monkeypatch):
     m = _release_builder()
     target = tmp_path / "pub"

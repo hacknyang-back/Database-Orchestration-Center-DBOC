@@ -894,7 +894,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             code, sent = e.code, b.write and isinstance(e, sqlexec.StatementError)
         finally:
             running[u["username"]] -= 1
-        shown = redact_sql(stmt, not err or unknown or bool(sent) and code != 1064)
+        shown = redact_sql(stmt, not err or bool(sent) and code != 1064)         # without an answer nobody checked its quotes
         svc.db.audit(u["username"], "sql.write" if b.write else "sql.read", f"{x['host_name']}:{x['port']}",
                      {"sql": shown[:2000], "as": user_, "error": err if shown == stmt or not err else f"SQL 오류 {code} (문장을 인용할 수 있어 내용은 적지 않음)", "ms": round((time.time() - t0) * 1000), **({"result": "모름 (적용됐을 수 있음)"} if unknown else {})})
         if unknown:
@@ -903,8 +903,9 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             raise HTTPException(400, {"message": err, "sent": True} if sent else err)
         # a browser reads numbers as doubles: larger integers go as text
         rows = [[str(v) if isinstance(v, int) and abs(v) > 2 ** 53 - 1 else v for v in row] for row in r.rows]
-        return {"columns": r.columns, "rows": rows, "rowcount": r.rowcount, "truncated": r.truncated,
-                "duration_ms": round(r.duration * 1000, 1), "executed_as": user_, "host": x["host_name"]}
+        # a response of its own: the framework's encoder takes seconds for a wide result, and everybody waits
+        return JSONResponse({"columns": r.columns, "rows": rows, "rowcount": r.rowcount, "truncated": r.truncated,
+                             "duration_ms": round(r.duration * 1000, 1), "executed_as": user_, "host": x["host_name"]})
 
     # ---- access layer: ProxySQL (phase 4) ------------------------------------------------
     def layer_or_404(layer_id: int) -> dict:
@@ -1188,10 +1189,12 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
 
 _COMMENT_RE = re.compile(r"(/\*.*?\*/)|(--[^\n]*)|(#[^\n]*)", re.S)
 _READ_RE = re.compile(r"^\s*(SELECT|SHOW|DESC|DESCRIBE|EXPLAIN|WITH)\b", re.I)
-# The audit log keeps the text of data and table statements. Anything else that has a string in it, known or mistyped, may hold a password.
-_PLAIN_STMT_RE = re.compile(r"\s*(SELECT|SHOW|DESC|DESCRIBE|EXPLAIN|WITH|INSERT|REPLACE|UPDATE|DELETE|TRUNCATE|CALL|"
+# The audit log keeps the text of data and table statements and of settings. Any other statement that has a string in it, known or mistyped, may hold a password.
+_PLAIN_STMT_RE = re.compile(r"\s*(SELECT|SHOW|DESC|DESCRIBE|EXPLAIN|WITH|INSERT|REPLACE|UPDATE|DELETE|TRUNCATE|SET\s+(GLOBAL|SESSION)|"
                             r"(CREATE|ALTER|DROP)\s+(OR\s+REPLACE\s+)?(TEMPORARY\s+)?(TABLE|INDEX|VIEW|DATABASE|SCHEMA))\b", re.I)
-_SECRET_WORD_RE = re.compile(r"PASSW|IDENTIF|CONNECTION|ENCRYPT|SECRET", re.I)
+_SECRET_WORD_RE = re.compile(r"PASS|PAS+W|PWD|PW\b|IDENTIF|CONNECTION|CRYPT|SECRET|_AUTH\b|AUTHENTICATION_STRING|TOKEN|API_?KEY", re.I)
+_FIRST_WORDS_RE = re.compile(r"\s*((?:(?:CREATE|ALTER|DROP|RENAME|SET|GRANT|REVOKE|CHANGE|EXECUTE|PREPARE|KILL|CALL|START|STOP|RESET|FLUSH|OR|REPLACE|IMMEDIATE|USER|ROLE|"
+                             r"PASSWORD|SERVER|MASTER|PROCEDURE|FUNCTION|EVENT|TRIGGER|TABLE|SELECT|SHOW|INSERT|UPDATE|DELETE|GLOBAL|SESSION)\b\s*)*)", re.I)
 _TOKEN_RE = re.compile(r"/\*.*?(?:\*/|\Z)|(?:--(?=\s|\Z)|#)[^\n]*|`[^`]*(?:`|\Z)|'(?:[^'\\]|\\.)*(?:'|\\?\Z)|\"(?:[^\"\\]|\\.)*(?:\"|\\?\Z)", re.S)
 
 
@@ -1241,11 +1244,12 @@ def redact_sql(stmt: str, parsed: bool = True) -> str:
     if _PLAIN_STMT_RE.match(stmt) and not _SECRET_WORD_RE.search(stmt):
         return stmt
     if not parsed:
-        return " ".join(re.findall(r"\w+", stmt)[:2]) + " … (실행되지 않은 문장: 비밀번호가 있을 수 있어 나머지는 적지 않음)"
+        return _FIRST_WORDS_RE.match(stmt).group(1).strip() + " … (비밀번호가 있을 수 있어 나머지는 적지 않음)"
 
     def hide(m):
         t, s = m.group(0), m.string
-        if t[0] == "`" or t[0] in "'\"" and "@" in (s[m.end():m.end() + 1], s[m.start() - 1:m.start()]):       # 'user'@'host'
+        if t[0] == "`" or t[0] in "'\"" and ("@" in (s[m.end():m.end() + 1], s[m.start() - 1:m.start()])         # 'user'@'host', or a name alone
+                                             or re.fullmatch(r"[\w.$-]+", t[1:-1]) and re.search(r"\b(USER|ROLE|TO|FROM|FOR|EXISTS)\s+$", s[max(0, m.start() - 20):m.start()], re.I)):
             return t
         return "'******'" if t[0] in "'\"" else " "
     return _TOKEN_RE.sub(hide, stmt)
