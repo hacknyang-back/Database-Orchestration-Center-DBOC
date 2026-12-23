@@ -158,7 +158,7 @@ class Node:
     def restart(self):
         """mariadbd starts again: runtime variables come from the config file."""
         self.up, self.pid, self.waiting = True, self.pid + 1, {}
-        self.read_only = int(bool(re.search(r"^read_only = ON", self.files[CNF], re.M)))
+        self.read_only = int(bool(re.search(r"^read[_-]only *= *[\"']?ON", self.files[CNF], re.M)))
         self.w.changed(self, "restart")
 
 

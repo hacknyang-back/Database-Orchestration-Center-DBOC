@@ -2,7 +2,7 @@
 import pytest
 
 from dboc.jobs import PlanBlocked
-from dboc.mariadb import service as service_mod
+from dboc.mariadb import replication, service as service_mod
 
 from fakes import CNF, Unscripted, lab  # noqa: F401
 
@@ -263,7 +263,7 @@ def test_a_server_that_was_fenced_while_it_started_is_not_opened(lab, monkeypatc
 
 
 @pytest.mark.parametrize("op", ["ssh: cat", "ssh: install", "ssh: write"])
-def test_a_start_ends_with_an_open_primary_although_it_restarts_again_in_between(lab, op):
+def test_a_primary_that_restarts_again_before_its_file_is_open_is_said_to_be_closed(lab, op):
     lab.cluster()
     lab.w.fault("died", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
     lab.switchover()
@@ -272,7 +272,39 @@ def test_a_start_ends_with_an_open_primary_although_it_restarts_again_in_between
     def armed():
         lab.w.fault("call", node=lab.n["db-01"], match=op, call=lab.n["db-01"].restart)
     lab.w.fault("call", node=lab.n["db-01"], match=OPEN, call=armed)
+    j = service(lab, "db-01")
+    assert j["status"] == "failed" and "쓰기를 받지 않" in j["error"] and "그런 줄이 없으면" in j["log"] and lab.w.writers() == []
     assert service(lab, "db-01")["status"] == "succeeded" and lab.w.writers() == ["db-01"] and not file_closed(lab)
+
+
+def test_a_primary_that_was_fenced_after_it_was_opened_is_not_opened_again(lab, monkeypatch):
+    """Before its file is changed it restarts by itself, closed, and the promoted candidate is found and recorded."""
+    in_doubt(lab)
+    real = replication.set_cnf_role
+
+    async def set_cnf_role(ctx, m, role, by=""):
+        if m["host_name"] == "db-01" and role == "primary":
+            lab.n["db-01"].restart()
+            db02_is_back(lab)
+            await lab.svc.collector.collect_sql_all()
+            assert lab.w.writers() == ["db-02"] == [lab.primary()] and lab.role("db-01") == "fenced", "the set-up"
+            lab.w.max_writers = 1
+        return await real(ctx, m, role, by)
+    monkeypatch.setattr(replication, "set_cnf_role", set_cnf_role)
+    j = service(lab, "db-01")
+    assert lab.w.writers() == ["db-02"] and lab.w.max_writers == 1 and j["status"] == "failed" and "다른 서버로 바뀌었습니다" in j["error"]
+
+
+def test_one_lost_answer_does_not_turn_a_good_restart_into_a_failure(lab, monkeypatch):
+    lab.cluster()
+    real = service_mod.set_host_state
+
+    def armed(*a, **k):
+        lab.w.fault("refused", node=lab.n["db-01"], match="SELECT @@read_only")
+        return real(*a, **k)
+    monkeypatch.setattr(service_mod, "set_host_state", armed)
+    j = service(lab, "db-01")
+    assert j["status"] == "succeeded" and lab.w.writers() == ["db-01"], j["log"]
 
 
 @pytest.mark.parametrize("why", ["file not readable", "started before"])
@@ -311,7 +343,7 @@ def test_going_back_ends_with_an_open_primary_although_it_restarts_in_between(la
     assert lab.w.writers() == ["db-01"] and not file_closed(lab)
 
 
-@pytest.mark.parametrize("line", ["read_only = ON", "read_only=on", "read_only = TRUE", "read_only=1"])
+@pytest.mark.parametrize("line", ["read_only = ON", "read_only=on", "read_only = TRUE", "read_only=1", 'read_only = "ON"', "read_only='on'", "read-only = ON"])
 def test_a_switchover_that_goes_back_leaves_the_line_of_somebody_else(lab, line):
     lab.cluster()
     lab.n["db-01"].files[CNF] += line + "\n"
@@ -321,8 +353,9 @@ def test_a_switchover_that_goes_back_leaves_the_line_of_somebody_else(lab, line)
     assert lab.n["db-01"].files[CNF] == before
 
 
+@pytest.mark.parametrize("line", ["read_only = ON", 'read_only = "ON"', "read-only = ON"])
 @pytest.mark.parametrize("ours", ["removed", "still there"])
-def test_a_line_that_somebody_wrote_later_is_not_taken_for_ours(lab, ours):
+def test_a_line_that_somebody_wrote_later_is_not_taken_for_ours(lab, ours, line):
     lab.cluster()
     lab.w.fault("call", node=lab.n["db-01"], match=FREEZE, call=lambda: setattr(lab.n["db-01"], "ssh_up", False))
     lab.w.fault("refused", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
@@ -330,9 +363,9 @@ def test_a_line_that_somebody_wrote_later_is_not_taken_for_ours(lab, ours):
     lab.n["db-01"].ssh_up = True
     if ours == "removed":
         lab.n["db-01"].files[CNF] = lab.n["db-01"].files[CNF].replace("read_only = ON\n", "")
-    lab.n["db-01"].files[CNF] += "read_only = ON\n"
+    lab.n["db-01"].files[CNF] += line + "\n"
     service(lab, "db-01")
-    assert file_closed(lab) and lab.w.writers() == []
+    assert line in lab.n["db-01"].files[CNF] and lab.w.writers() == []
 
 
 def test_the_file_is_opened_again_when_nobody_heard_that_it_was_closed(lab):

@@ -37,6 +37,9 @@ class Conn:
     def close(self):
         pass
 
+    def nextset(self):
+        return None
+
     def _read_bytes(self, n):
         raise AssertionError("nothing is read from a network here")
 
@@ -224,6 +227,13 @@ PW = "Hunter2xq"        # no word in it that the masking looks for
     (f"CALL create_login('bob','{PW}')", None),
     (f"PREPARE s FROM 'ALTER USER bob IDENTIFIED BY \"{PW}\"'", None),
     (f"SET GLOBAL wsrep_sst_auth='sst:{PW}'", None),
+    (f"SET GLOBAL wsrep_sst_atuh='sst:{PW}'", (1193, "Unknown system variable 'wsrep_sst_atuh'")),
+    (f"SET GLOBAL wsrep_sst_atuh=sst:{PW}", (1064, f"... near ':{PW}' at line 1")),
+    (f"CREATE USER 'bob IDENTIFIED BY '{PW}'", (1470, f"String '{PW}' is too long")),
+    (f"UPDATE member SET pw_hash=SHA2('{PW}',256)", None),
+    (f"UPDATE member SET h=MD5('{PW}')", None),
+    (f"UPDATE member SET 비밀번호='{PW}'", None),
+    (f"UPDATE member SET 암호='{PW}'", None),
     (f"GRANT ALL ON *.* TO bob IDENTIFIED BY '{PW}'", (2003, None)),
     (f"GRANT ALL ON *.* TO bob IDENTIFIED BY '{PW}'", (1133, f"no user for '{PW}'"))])
 def test_no_password_reaches_the_audit_log(console, sql, err):
@@ -254,7 +264,7 @@ def test_the_audit_log_still_says_what_was_changed(console):
     assert "'kim'" in a and "'bob'@'192.0.2.%'" in b and PW not in b
 
 
-@pytest.mark.parametrize("sql", ["GRANT ALL PRIVILEGES ON *.* TO 'bob' WITH GRANT OPTION", "DROP USER 'bob'", "DROP USER IF EXISTS 'bob'", "REVOKE ALL ON d.* FROM 'bob'", "KILL USER 'bob'",
+@pytest.mark.parametrize("sql", ["GRANT ALL PRIVILEGES ON *.* TO 'bob' WITH GRANT OPTION", "DROP USER 'bob'", "DROP USER IF EXISTS 'bob'", "REVOKE ALL ON d.* FROM 'bob'", "KILL USER 'bob'", "GRANT 'app_ro' TO 'kim'@'%'", "REVOKE 'app_ro' FROM 'kim'@'%'", "DROP USER 'a', 'b'", "DROP ROLE IF EXISTS 'a', 'b'", "SET GLOBAL max_connections=500",
                                  "CREATE ROLE 'bob'", "SET GLOBAL sql_mode='STRICT_TRANS_TABLES'", "SET GLOBAL init_connect='SET NAMES utf8mb4'", "UPDATE books SET author='kim'"])
 def test_the_audit_log_says_whose_rights_and_which_setting_changed(console, sql):
     assert console(sql, write=True).status_code == 200 and console.audit()[0][1]["sql"] == sql
@@ -290,9 +300,9 @@ def test_the_driver_never_offers_several_statements_per_call(monkeypatch):
 
 
 @contextlib.contextmanager
-def wire(row, rows=None, cols=1):
+def wire(row, rows=None, cols=1, then=()):
     """A server that speaks the protocol, for what only the real driver shows: endless rows, or some and then a lost connection. Yields its address
-    and an event: the client closed the connection."""
+    and an event: the client closed the connection. then: what a procedure sends, a moment later, after its first result."""
     srv, gone, end = socket.create_server(("127.0.0.1", 0)), threading.Event(), time.monotonic() + 15       # an end: a client that reads on must fail, not hang
     srv.settimeout(10)
 
@@ -310,7 +320,7 @@ def wire(row, rows=None, cols=1):
         send(0, b"\x0a5.5.5-stand-in\0" + b"\1\0\0\0" + b"a" * 8 + b"\0" + struct.pack("<HBHH", 0xF7FF, 45, 2, 0x81FF) + bytes([21]) + bytes(10) + b"b" * 12 + b"\0mysql_native_password\0")
         command()
         send(2, ok)
-        while not command().startswith(b"\3SELECT"):
+        while not command().startswith((b"\3SELECT", b"\3CALL")):
             send(1, ok)
         send(1, b"\xfc" + struct.pack("<H", cols))
         for n in range(cols):
@@ -320,6 +330,12 @@ def wire(row, rows=None, cols=1):
             if time.monotonic() > end:
                 return
             send(n, row * cols)
+        if then:
+            send(n + 1, b"\xfe\0\0\x0a\0")          # the end of the rows; more results follow
+            time.sleep(.3)
+            for k, body in enumerate(then, n + 2):
+                send(k, body)
+            command()
 
     def serve():
         with contextlib.suppress(OSError):
@@ -363,6 +379,32 @@ def test_a_connection_lost_in_the_middle_of_a_result_is_an_ordinary_error_of_a_r
         sqlexec.read_only(*at, "u", "p", "SELECT c FROM t")
     with wire(X, rows=3) as (at, _), pytest.raises(sqlexec.ResultUnknown):
         sqlexec._query(*at, "u", "p", "SELECT f(c) FROM t", None, None, 5, 1000, hold=False)
+
+
+MORE = [b"\1", b"\3def\0\0\0\1c\0\x0c" + struct.pack("<HIBHB", 45, 100, 253, 0, 0) + b"\0\0", b"\xfe\0\0\x0a\0", X, X, b"\xfe\0\0\x0a\0"]        # a second result, and more follows
+
+
+@pytest.mark.parametrize("more", [[], MORE], ids=["one result", "two results"])
+@pytest.mark.parametrize("rows", [1, 1500])
+def test_a_procedure_is_waited_for_until_it_ends(quiet, more, rows):
+    """It answers with a result, works on, and only then says how it ended."""
+    def call(last):
+        with wire(X, rows=rows, then=more + last) as (at, _):
+            return sqlexec._query(*at, "u", "p", "CALL p()", None, None, 5, 1000, hold=False)
+    r = call([b"\0\0\0\2\0\0\0"])
+    assert r.columns == ["c"] and len(r.rows) == r.rowcount == min(rows, 1000) and r.truncated is (rows > 1000)
+    with pytest.raises(sqlexec.StatementError, match="1213"):
+        call([b"\xff" + struct.pack("<H", 1213) + b"#40001Deadlock found"])
+    if more:
+        with pytest.raises(sqlexec.ResultUnknown):
+            call([])
+
+
+def test_the_limit_counts_bytes_and_cuts_a_result_of_ordinary_rows(quiet):
+    text = "가" * 6000
+    with wire(b"\xfd" + len(text.encode()).to_bytes(3, "little") + text.encode()) as (at, _):
+        r = sqlexec.read_only(*at, "u", "p", "SELECT c FROM t")
+    assert r.truncated is True and 400 < len(r.rows) < 1000 and r.rows[-1] == [text]
 
 
 def test_many_small_values_count_too(quiet):

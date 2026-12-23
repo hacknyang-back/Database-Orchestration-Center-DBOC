@@ -58,22 +58,22 @@ def _failed(e: Exception, kind=SQLError) -> SQLError:
 
 
 def _query(host, port, user, password, sql, params, database, timeout, max_rows, hold=True) -> SQLResult:
-    """hold=False: rows past max_rows are read, so that the statement ends, but not kept."""
+    """hold=False: rows past max_rows and further results are read, so that the statement ends, but not kept."""
     t0 = time.monotonic()
     conn = _connect(host, port, user, password, database, timeout)
     try:
         with conn.cursor() if hold else _row_by_row(conn) as cur:
             try:
                 cur.execute(sql, params)
+                cols, done = [d[0] for d in cur.description or []], cur.rowcount
                 rows, truncated = _first_rows(cur, max_rows, hold)
-                while truncated and not hold and cur.fetchone() is not None:
-                    pass
+                while not hold and (cur.description and cur.fetchone() is not None or cur.nextset()):
+                    pass                    # a procedure works on after its first result, and can still fail
             except pymysql.err.MySQLError as e:
                 code = e.args[0] if e.args else None        # 2xxx: the driver's own codes; some of its errors have only a text
                 answered = isinstance(code, int) and code and not 2000 <= code < 3000 and code not in _CUT_SHORT
                 raise _failed(e, StatementError if answered else ResultUnknown) from e
-            cols = [d[0] for d in cur.description] if cur.description else []
-            warnings, done = None, cur.rowcount
+            warnings = None
             if cur.warning_count if hasattr(cur, "warning_count") else False:
                 with contextlib.suppress(pymysql.err.MySQLError):       # the statement itself is done
                     cur.execute("SHOW WARNINGS")
@@ -93,7 +93,7 @@ def _first_rows(cur, max_rows: int, hold: bool = False) -> tuple[list[list], boo
         if len(rows) == max_rows or size > _MOST_BYTES and not hold:
             return rows, True
         rows.append([_jsonable(v) for v in row])
-        size += sum(64 + (len(v) if isinstance(v, str) else 0) for v in rows[-1])
+        size += sum(64 + (len(v.encode()) if isinstance(v, str) else 0) for v in rows[-1])
     return rows, False
 
 

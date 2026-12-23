@@ -190,7 +190,7 @@ def _steps(ctx: JobContext) -> list[Step]:
         if cur["mode"] != "managed":
             raise StepFailed("실행 시점에 이 서비스는 관리 모드가 아닙니다 — 변경하지 않습니다")
         host_now = ctx.db.one("SELECT state, state_reason FROM hosts WHERE id=?", (ctx.host["id"],)) or {}
-        role_now = (json.loads(cur["desired_json"] or "{}") or {}).get("role")
+        role_now = ctx.data["role"] = (json.loads(cur["desired_json"] or "{}") or {}).get("role")
         if _fenced(role_now, host_now) and action in ("start", "restart"):
             raise StepFailed("실행 시점에 이 노드는 격리(fenced) 상태입니다 — '재합류' 작업을 사용하세요")
         active = ctx.data["before"].get("ActiveState") == "active"
@@ -296,13 +296,17 @@ def _steps(ctx: JobContext) -> list[Step]:
                 raise StepFailed(f"기동 후 복제가 재개되지 않았습니다: IO={rep and rep.get('Slave_IO_Running')} SQL={rep and rep.get('Slave_SQL_Running')}",
                                  rep and (rep.get("Last_IO_Error") or rep.get("Last_SQL_Error")))
             ctx.result["replication"] = {k: rep.get(k) for k in ("Slave_IO_Running", "Slave_SQL_Running", "Gtid_Slave_Pos", "Seconds_Behind_Master")}
-        set_host_state(ctx.db, ctx.host["id"], "operational", f"서비스 {ACTIONS[action]} 검증 (작업 #{ctx.job_id})")
-        if (json.loads(svc["desired_json"] or "{}") or {}).get("role") == "primary":
+        if primary := ctx.data["role"] == "primary":
             from .replication import _open_now, members
-            if not await _open_now(ctx, next(m for m in members(ctx.db, svc["cluster_id"]) if m["id"] == svc["id"])):
+            me = next(m for m in members(ctx.db, svc["cluster_id"]) if m["id"] == svc["id"])
+            if me["desired"].get("role") != "primary":
+                raise StepFailed(f"작업하는 동안 DBOC 기록의 Primary가 {ctx.host['name']}에서 다른 서버로 바뀌었습니다", "클러스터 화면에 나온 다음 행동을 확인하세요")
+        set_host_state(ctx.db, ctx.host["id"], "operational", f"서비스 {ACTIONS[action]} 검증 (작업 #{ctx.job_id})")
+        if primary:
+            if not (await _open_now(ctx, me) or await _open_now(ctx, me)):          # twice: one lost answer says nothing
                 raise StepFailed("MariaDB는 실행 중이지만 이 Primary가 쓰기를 받지 않습니다(read_only=ON이거나 확인하지 못함)",
                                  f"읽기 전용으로 두려는 것이 아니면 {ctx.host['name']}의 {adapter.DBOC_CNF}에서 read_only 줄을 확인하세요. 바로 위에 'switchover #번호' 표시가 있으면 교대 작업이 적은 줄입니다: "
-                                 "DBOC에서 '재시작'하면 쓰기를 열고 그 줄을 지웁니다. 표시가 없으면 DBOC 밖에서 적은 줄입니다: 지운 뒤 '재시작'하세요.")
+                                 "DBOC에서 '재시작'하면 쓰기를 열고 그 줄을 지웁니다. 표시가 없으면 DBOC 밖에서 적은 줄입니다: 지운 뒤 '재시작'하세요. 그런 줄이 없으면 '재시작'만 하세요.")
         extra = f", 자동 복구 {ctx.result['recovery_s']}초" if action == "crash" else ""
         extra += f", 복제 재개 slave_pos {ctx.result['replication']['Gtid_Slave_Pos']}" if ctx.result.get("replication") else ""
         if ctx.result.get("galera"):

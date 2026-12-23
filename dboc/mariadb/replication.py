@@ -189,7 +189,7 @@ async def ensure_repl_accounts(ctx: JobContext, cluster_id: int, ms: list[dict])
     return "; ".join(done) + (" (신규 비밀번호 저장)" if new else " (기존 비밀번호)")
 
 
-_READ_ONLY = re.compile(r"^\s*read_only\s*=\s*(\S+)", re.M)
+_READ_ONLY = re.compile(r"^\s*read[_-]only\s*=\s*[\"']?(\w+)", re.M)
 _ON = (["on"], ["1"], ["true"])
 
 
@@ -204,7 +204,7 @@ async def set_cnf_role(ctx: JobContext, m: dict, role: str, by: str = "") -> str
         if by and _READ_ONLY.findall(r.stdout.lower())[-1:] in _ON:
             return f"{m['host_name']}: 설정 파일이 이미 읽기 전용으로 시작하도록 되어 있어 그대로 둠"
         lines = [l for l in r.stdout.splitlines()
-                 if not re.match(r"\s*(read_only|relay_log|relay_log_recovery)\s*=", l) and not l.startswith("# Replication (role:")]
+                 if not re.match(r"\s*(read[_-]only|relay_log|relay_log_recovery)\s*=", l) and not l.startswith("# Replication (role:")]
         while lines and not lines[-1].strip():
             lines.pop()
         lines += ["", f"# Replication (role: {role}{by})", *["read_only = ON"] * bool(by), "relay_log = mariadb-relay-bin", "relay_log_recovery = ON"]
@@ -236,7 +236,8 @@ def _line_left(old: str, e: Exception) -> tuple[str, str]:
 
 async def open_after_start(ctx: JobContext, cid: int, sid: int) -> str:
     """The primary that the operator started comes up closed when a switchover left its line in the file. The line goes last: until the server
-    is open, whoever starts it next must find it closed."""
+    is open, whoever starts it next must find it closed. It is opened once: when it restarts before the line is gone it stays closed, the last step
+    says so, and by then another server may be the primary."""
     prim = next(m for m in members(ctx.db, cid) if m["id"] == sid)
     try:
         closed = await closed_by_switchover(ctx, prim)
@@ -252,11 +253,9 @@ async def open_after_start(ctx: JobContext, cid: int, sid: int) -> str:
         return ""
     await set_writable(ctx, prim, True)
     try:
-        done = await set_cnf_role(ctx, prim, "primary")
+        return f", 쓰기 엶; {await set_cnf_role(ctx, prim, 'primary')}"
     except (StepFailed, SSHError) as e:
         raise StepFailed(*_line_left(prim["host_name"], e)) from e
-    await set_writable(ctx, prim, True)     # again: with the line still there, a restart since then came up closed
-    return f", 쓰기 엶; {done}"
 
 
 async def point_to(ctx: JobContext, m: dict, source: dict, *, slave_pos: str | None) -> dict:
