@@ -125,6 +125,7 @@ flowchart LR
 | 4차 · ProxySQL | 접속 계층 구축, 라우팅, 부하 중 Switchover(중단 4.3초)·Failover·Proxy 장애(0.2초 재연결), Galera 연동, 예약 백업 | 확인된 쓰기 손실 0 |
 | 5차 · 감수·Maestro | 11개 아키텍처 설명 문장 공식 문서 대조, 운영 정책 비교, Maestro 브랜딩 | 실노드·브라우저 회귀 |
 | 1.1 · 디자인·보안 | HADS 화면, 공개 보안 요약, 공통 10개 분야 보안 검사와 수정, 설치 시 pip·setuptools 교체 | 격리 환경 |
+| 1.2 · 안전성 | 역할 전환 중 고장, 결과를 모르는 승격, 계획 재확인, 예약 백업·복원, SQL 콘솔, 오래된 화면 값 | 대역 노드 |
 
 세부 수치와 등급은 [검증 이력](docs/VERIFICATION.md)에 있습니다.
 
@@ -132,34 +133,35 @@ flowchart LR
 
 | 구분 | 결과 | 등급 |
 | --- | --- | --- |
-| 단위·API 테스트 (`pytest tests`) | 139 / 139 (최종 코드 `7a73590`: 등록 해제 35, 계정 복구 9 포함) | L0 테스트만 |
-| 브라우저 화면 회귀 | 등록 해제 41/41, 디자인(라이트·다크 × 1440/1024/390) 145/145, 정책 46/46, Explorer 64/64, 화면 이동 경합 10/10, 공개 요약 38/38, 접속 계층 34/35 | 격리 인스턴스 |
-| 설치 스크립트 | 일회용 Ubuntu 22.04 컨테이너에서 29 / 29 | 격리 컨테이너 |
+| 단위·API·대역 노드 시험 (`pytest tests`) | 573 / 573 (1.2.0) | 단위 테스트, 모의 검증 |
+| 1.2에서 바뀐 화면 | 24 / 24 (대역 노드에 연결한 앱) | 모의 검증 |
+| 브라우저 화면 회귀 (1.1) | 등록 해제 41/41, 디자인(라이트·다크 × 1440/1024/390) 145/145, 정책 46/46, Explorer 64/64, 화면 이동 경합 10/10, 공개 요약 38/38, 접속 계층 34/35 | 격리 인스턴스 |
+| 설치 스크립트 (1.1, 이후 바뀌지 않음) | 일회용 Ubuntu 22.04 컨테이너에서 29 / 29 | 격리 컨테이너 |
 | 실노드 회귀 | 20 / 20 (2026-12-09, 5차) | 실노드 검증됨 |
-| 1.1 변경분의 실노드 검증 | 하지 않음(DB 노드 꺼짐) | 미검증 |
+| 1.1과 1.2 변경분의 실노드 검증 | 하지 않음 | 미검증 |
 
 접속 계층 1건은 관측기가 없는 격리 인스턴스라 '미측정'으로 나온 결과입니다. 기본 UI 흐름 검사는 실제 SSH 시험 단계에서 멈춥니다(노드 필요).
 
 ## 보안 검증 (Security & Trust)
 
-HackNyang Suite 공통 Security Assurance 기준의 10개 분야를 2026-12-15에 실제로 실행했습니다. 동적 검사는 외부 경로가 없는 별도 네트워크에서 합성 데이터로 했습니다. 전체 기록은 [보안 검증 보고서](docs/SECURITY_AND_TRUST.md), 도구 출력 요약은 [증거 요약](docs/evidence/20261215/)에 있습니다.
+HackNyang Suite 공통 Security Assurance 기준의 10개 분야를 1.1.0에서 실제로 실행했고, 1.2.0에서는 6개 분야를 다시 실행했습니다. **나머지 4개 분야는 1.2.0 코드로 다시 검사해야 합니다.** 동적 검사는 외부 경로가 없는 별도 네트워크에서 합성 데이터로 했습니다. 전체 기록은 [보안 검증 보고서](docs/SECURITY_AND_TRUST.md), 도구 출력 요약은 [증거 요약](docs/evidence/20261215/)에 있습니다.
 
-| 분야 | 결과 | 도구 |
+| 분야 | 1.2.0 결과 | 도구 |
 | --- | --- | --- |
-| 01 SAST | PASS | Bandit 1.9.4, Semgrep 1.189.0, ShellCheck 0.11.0 |
+| 01 SAST | PASS | Bandit 1.9.4, Semgrep 1.189.0 |
 | 02 SCA | PASS | pip-audit 2.10.1 |
 | 03 Secret Scanning | PASS | Gitleaks 8.30.1 |
-| 04 DAST | **ACCEPTED RISK** | OWASP ZAP 2.17.1 |
-| 05 Malware Scanning | PASS | ClamAV 1.5.5 |
-| 06 Network Analysis | PASS | 패킷 캡처, strace, Playwright |
-| 07 Behavior Analysis | PASS | strace 5.16 |
+| 04 DAST | **RETEST REQUIRED** (1.1.0: ACCEPTED RISK) | OWASP ZAP 2.17.1 |
+| 05 Malware Scanning | **RETEST REQUIRED** (1.1.0: PASS) | ClamAV 1.5.5 |
+| 06 Network Analysis | **RETEST REQUIRED** (1.1.0: PASS) | 패킷 캡처, strace, Playwright |
+| 07 Behavior Analysis | **RETEST REQUIRED** (1.1.0: PASS) | strace 5.16 |
 | 08 Integrity Check | PASS | sha256sum, GnuPG |
-| 09 Input Validation | PASS | pytest, ZAP |
+| 09 Input Validation | PASS | pytest |
 | 10 Access Control | PASS | pytest (API·역할 행렬) |
 
 - **찾아서 고친 문제 (1.1)**: 로그인 시도 제한 없음, 없는 계정의 응답 시간 차이, API 입력 검증 누락, 운영자의 장애 주입 허용 지정, 가상환경의 오래된 pip·setuptools, 같은 이름 SSH 키의 500 오류와 고아 비밀, CSP 지시어 누락, 복제 수집 중단, 로그인 제한의 동시 요청 경합 (SF-07~SF-15). 미해결 중대 위험은 없습니다.
-- **DAST가 ACCEPTED RISK인 이유**: HSTS 헤더를 보내지 않는 Low 경보를 수용했습니다. 기본 접속이 SSH 포워딩으로 연 localhost라, HSTS를 주면 같은 브라우저의 다른 localhost 포트까지 HTTPS가 강제됩니다. 수용한 위험은 통과가 아닙니다.
-- **남은 위험**: 자체 서명 인증서, 실습용 NOPASSWD sudo, ProxySQL 6032 무암호화 LAN 노출, 백업 단일 위치, mysql_native_password(SHA1 형식), 메모리 기반 로그인 제한, 1.1 변경분 실노드 미검증, 되돌릴 수 없는 등록 해제, 복구 CLI의 권한 모델 등 15개(R1~R15).
+- **1.1.0에서 DAST가 ACCEPTED RISK였던 이유**: HSTS 헤더를 보내지 않는 Low 경보를 수용했습니다. 기본 접속이 SSH 포워딩으로 연 localhost라, HSTS를 주면 같은 브라우저의 다른 localhost 포트까지 HTTPS가 강제됩니다. 수용한 위험은 통과가 아닙니다.
+- **남은 위험**: 자체 서명 인증서, 실습용 NOPASSWD sudo, ProxySQL 6032 무암호화 LAN 노출, 백업 단일 위치, mysql_native_password(SHA1 형식), 메모리 기반 로그인 제한, 1.1과 1.2 변경분 실노드 미검증, 되돌릴 수 없는 등록 해제, 복구 CLI의 권한 모델 등 15개(R1~R15).
 - **하지 않은 것**: 실제 DB 노드 대상 보안 검사, 수동 침투 테스트, 외부 감사, 코드 서명.
 
 ## 빠른 시작
