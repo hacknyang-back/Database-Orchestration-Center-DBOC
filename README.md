@@ -214,7 +214,7 @@ sudo systemctl status dboc.service --no-pager
 1. 관리자 PC에서 `ssh -N -L 8004:127.0.0.1:8004 <사용자>@<Controller>`로 포워딩하고 `https://localhost:8004`를 엽니다. 인증서 지문은 Controller 콘솔에서 확인합니다.
 2. **초기 설정**에서 관리자 계정을 만듭니다(비밀번호 10자 이상).
 3. **서버**에서 SSH 키를 만들고 공개키를 DB 노드 3대에 설치한 뒤, 콘솔에서 확인한 지문으로 호스트 키를 신뢰하고 SSH 테스트·Preflight를 실행합니다.
-4. **구축**에서 첫 노드를 Standalone으로 계획·승인하고, **클러스터 → Replica 추가**를 두 번 실행합니다. Galera가 필요하면 3노드 Replication에서 **Galera로 전환**을 실행합니다.
+4. **구축**에서 첫 노드를 Standalone으로 계획·승인하고 Replica를 두 번 추가합니다. **첫 Replica는 아직 화면에서 추가할 수 없어** API로 계획을 만들고([절차](docs/QUICKSTART.md#4-standalone과-replication)) 작업 화면에서 승인합니다. 두 번째부터는 **클러스터 → Replica 추가**를 씁니다. Galera가 필요하면 3노드 Replication에서 **Galera로 전환**을 실행합니다.
 5. **복제·일관성 점검** 또는 **Galera 점검**으로 확인하고, 필요하면 **접속 계층**에서 ProxySQL을 계획합니다.
 
 상세 절차: [Controller 설치와 운영](docs/INSTALL.md) · [SSH 노드 등록과 3노드 구축](docs/QUICKSTART.md)

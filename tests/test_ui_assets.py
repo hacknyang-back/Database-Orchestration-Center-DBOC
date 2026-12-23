@@ -366,3 +366,18 @@ def test_advice_is_shown_one_case_per_line():
     for shown in ("a.action", "j.result.attention.action", "w", "r"):
         assert f"escLines({shown})" in js, shown
     assert "esc(a.action)" not in js and "esc(j.result.attention.action)" not in js
+
+
+def test_no_text_sends_the_first_replica_to_a_button_that_is_not_there():
+    """The cluster screen offers 'Replica 추가' only once the cluster replicates; until then the API is the only way."""
+    app = (ROOT / "dboc/static/app.js").read_text()
+    for path, old in (("dboc/static/app.js", "Replica를 추가하려면 복제 클러스터로 구축해야 합니다"),
+                      ("dboc/static/app.js", "화면의 'Replica 추가'로 만듭니다"),
+                      ("dboc/static/explorer.js", "클러스터 화면에서 'Replica 추가' (GTID"),
+                      ("dboc/static/arch-data.js", "클러스터 화면에서 Replica 추가(GTID"),
+                      ("README.md", "**클러스터 → Replica 추가**를 두 번"),
+                      ("docs/QUICKSTART.md", "**클러스터 → Replica 추가**에서 `db-02`")):
+        assert old not in (ROOT / path).read_text(), f"{path}: {old}"
+    for path in ("dboc/static/app.js", "README.md", "docs/QUICKSTART.md"):
+        assert "아직 화면에서 추가할 수 없" in (ROOT / path).read_text(), path
+    assert "/api/clusters/${c.id}/replicas" in app and "/api/clusters/{env['CLUSTER']}/replicas" in (ROOT / "docs/QUICKSTART.md").read_text()

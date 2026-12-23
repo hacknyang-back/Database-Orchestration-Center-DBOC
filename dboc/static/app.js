@@ -454,7 +454,7 @@ async function viewOverview(v, _arg, refresh = false) {
         ${clusters.map((c) => `<section class="rack"><div class="rack-head">${topoGlyph(c.topology)}<h2><a href="#/topology">${esc(c.name)}</a></h2>
             <div class="meta"><span class="tag">${esc(c.topology)}</span><span class="tag">${c.origin === "deployed" ? "DBOC 배포" : "가져옴"}</span><span class="tag">${c.mode === "managed" ? "관리" : "관찰 전용"}</span><span class="tag">${esc(c.support_tier)}</span><span class="tag">자동화 ${esc(c.automation_level)}</span></div></div>
           <div class="rack-body">${c.services.map((s) => nodeTile(s, byId[s.host_id], sparks[s.host_id])).join("")}
-            ${c.topology === "standalone" ? '<p class="note">단일 노드 구성입니다. 복제 링크가 없으며, Replica 추가는 2차 개발 범위입니다.</p>' : ""}</div></section>`).join("")
+            ${c.topology === "standalone" ? '<p class="note">단일 노드 구성입니다. 첫 Replica를 추가하는 방법은 <a href="#/topology">클러스터</a> 화면에 있습니다.</p>' : ""}</div></section>`).join("")
           || `<section class="rack">${empty("아직 클러스터가 없습니다", `<p>서버를 등록하고 Preflight를 통과하면 <a href="#/deploy">새 클러스터를 구축</a>하거나 <a href="#/import">기존 DB를 가져올</a> 수 있습니다.</p>`)}</section>`}
         ${strip && strip.layers ? `<section class="rack"><div class="rack-head">${topoGlyph("proxysql")}<h2><a href="#/proxy">접속 계층</a></h2><div class="meta"><span class="tag">ProxySQL</span><span class="tag">앱 → Proxy → DB</span></div></div><div class="rack-body">${strip.layers}</div></section>` : ""}
         ${spare.length ? `<section class="rack"><div class="rack-head"><h2>클러스터에 속하지 않은 서버</h2></div><div class="rack-body">${spare.map((h) => `<a class="tile ${stOf(HOST_STATE, h.state)[0]}" href="#/hosts/${h.id}">
@@ -652,7 +652,7 @@ async function viewDeploy(v) {
   v.innerHTML = `${page("새 클러스터 구축", "프리셋과 노드를 고르면 실제로 바뀔 내용을 계획으로 먼저 보여 줍니다. 계획을 승인하면 DBOC Job Engine이 SSH로 원격 설치합니다.")}
     <section class="panel"><h3>프리셋</h3><div class="row">
       <label class="row"><input type="radio" name="preset" checked> Standalone <span class="muted small">(1차, 실노드 검증 완료)</span></label></div>
-      <p class="small">Primary + Replica는 여기서 Standalone을 먼저 구축한 뒤 <a href="#/topology">클러스터</a> 화면의 'Replica 추가'로 만듭니다 (2차, 실노드 검증 완료).</p>
+      <p class="small">Primary + Replica는 여기서 Standalone을 먼저 구축한 뒤 Replica를 추가해 만듭니다. <b>첫 Replica는 아직 화면에서 추가할 수 없고 API로만 됩니다</b>(<a href="#/topology">클러스터</a> 화면의 안내). 두 번째부터는 그 화면의 'Replica 추가'를 씁니다.</p>
       <p class="small">Galera 3노드는 3노드 복제 클러스터를 만든 뒤 <a href="#/topology">클러스터</a> 화면의 'Galera로 전환'으로 만듭니다 (3차, 실노드 검증 완료 — 빈 서버에서 바로 만드는 프리셋은 없음).</p>
       <p class="small">ProxySQL 접속 계층은 클러스터가 있을 때 <a href="#/proxy">접속 계층</a> 화면에서 구축합니다 (4차, 실노드 검증 완료).</p>
       <p class="small muted">자동 구축 미지원: <span class="tag todo">VIP·Keepalived·HAProxy</span> 구조와 동작은 <a href="#/explore">아키텍처 탐색</a>에서 학습·설계할 수 있습니다.</p></section>
@@ -715,7 +715,7 @@ function topologyHTML({ clusters, rules, hosts, byId, repl, gal }) {
     ${clusters.map((c) => `<section class="panel section"><div class="section-head"><h2 class="with-tg">${topoGlyph(c.topology)}${esc(c.name)}</h2>
         <div class="row"><span class="tag">${esc(c.topology)}</span><span class="tag">${c.origin === "deployed" ? "DBOC 배포" : "가져옴"}</span><span class="tag">${c.mode === "managed" ? "관리" : "관찰 전용"}</span><span class="tag">${esc(c.support_tier)}</span><span class="tag">자동화 ${esc(c.automation_level)}</span></div></div>
       <div class="topo-canvas" data-live="tiles-${c.id}">${c.services.map((s) => nodeTile(s, byId[s.host_id], null)).join("")}</div>
-      ${c.topology === "replication" ? replPanel(c, repl[c.id], hosts) : c.topology === "galera" ? galeraPanel(c, gal[c.id]) : `<p class="small muted">복제 없음 (Standalone). Replica를 추가하려면 복제 클러스터로 구축해야 합니다.</p>`}
+      ${c.topology === "replication" ? replPanel(c, repl[c.id], hosts) : c.topology === "galera" ? galeraPanel(c, gal[c.id]) : `<p class="small muted">복제 없음 (Standalone).${c.mode === "managed" ? ` 첫 Replica는 아직 화면에서 추가할 수 없습니다. API로 계획을 만들고(<span class="mono">POST /api/clusters/${c.id}/replicas</span>, 절차는 docs/QUICKSTART.md 4절) <a href="#/jobs">작업</a> 화면에서 승인합니다. 두 번째 Replica부터는 이 화면에 'Replica 추가'가 나옵니다.` : ""}</p>`}
       <div data-live="errors-${c.id}">${c.services.map((s) => s.observed.sql_error ? `<div class="callout bad small">${esc(s.host_name)} SQL: ${esc(s.observed.sql_error)}</div>` : "").join("")}</div>
       ${c.observed && c.observed.evidence ? `<h3 class="mt">가져오기 근거</h3><ul class="small">${c.observed.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>${(c.observed.warnings || []).map((w) => `<div class="callout small">${esc(w)}</div>`).join("")}` : ""}
       ${ME.role === "admin" ? `<hr class="sep"><div class="row"><button class="danger" data-forget="${c.id}">DBOC에서 등록 해제</button><span class="small muted">영향 범위를 먼저 보여 줍니다. DBOC 메타데이터와 저장된 DB 자격 증명만 지우고 원격 MariaDB는 그대로입니다.</span></div><div data-unreg-slot="${c.id}"></div>` : ""}

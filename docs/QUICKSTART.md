@@ -75,7 +75,31 @@ sudo -u dboc-ops sudo -n true
 
 1. **구축 → Standalone**에서 `db-01`, MariaDB 11.8, 포트 3306, 원하는 클러스터 이름을 선택합니다.
 2. **계획 만들기**를 누릅니다. 작업 상세에서 대상·저장소·설정·계정·서비스 변경 계획을 읽고 승인합니다. 완료 후 클러스터 화면에서 MariaDB 활성, SQL 관측 성공 및 한 대의 서비스를 확인합니다.
-3. 복제 구성이 필요하면 **클러스터 → Replica 추가**에서 `db-02`를 선택하고 계획을 승인합니다. 성공 후 `db-03`에 반복합니다. DBOC가 설치 후 Primary 스냅샷을 시딩하고 GTID 복제를 시작합니다.
+3. 복제 구성이 필요하면 Replica를 추가합니다. DBOC가 설치 후 Primary 스냅샷을 시딩하고 GTID 복제를 시작합니다.
+   - **첫 Replica(`db-02`)는 아직 화면에서 추가할 수 없습니다.** 아래처럼 API로 계획을 만든 뒤 **작업** 화면에서 내용을 읽고 승인합니다. `CLUSTER`는 클러스터 화면의 안내에 나온 번호, `HOST`는 `db-02` 상세 화면 주소 끝의 번호입니다. 관리자나 운영자 계정이 필요합니다. 이 API로 첫 Replica를 추가한 실노드 기록은 아직 없습니다([확인할 것](TO_VERIFY.md)).
+   - 두 번째(`db-03`)부터는 **클러스터 → Replica 추가**에서 선택하고 계획을 승인합니다.
+
+```bash
+# Controller에서 실행합니다. 비밀번호는 화면과 명령 기록에 남지 않습니다.
+# 인증서(공개 정보)를 읽을 수 있게 복사합니다. 소스 체크아웃으로 실행 중이면 var/tls/cert.pem입니다.
+sudo install -m 0644 /var/lib/dboc/tls/cert.pem /tmp/dboc-cert.pem
+CERT=/tmp/dboc-cert.pem URL=https://localhost:8004 DBOC_USER=admin CLUSTER=1 HOST=2 python3 - <<'EOF'
+import getpass, http.cookiejar, json, os, ssl, urllib.request
+env = os.environ
+web = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=env["CERT"])),
+                                  urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+def post(path, body):
+    req = urllib.request.Request(env["URL"] + path, json.dumps(body).encode(), {"Content-Type": "application/json", "X-DBOC": "1"})
+    try:
+        return json.load(web.open(req, timeout=120))
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"거절됨 ({e.code}): {e.read().decode()}")
+post("/api/login", {"username": env["DBOC_USER"], "password": getpass.getpass("DBOC 비밀번호: ")})
+job = post(f"/api/clusters/{env['CLUSTER']}/replicas", {"host_id": int(env["HOST"])})
+print(f"계획을 만들었습니다. 작업 #{job['id']}을 화면에서 확인하고 승인하세요.")
+EOF
+```
+
 4. **복제·일관성 점검**을 실행합니다. Primary 1·Replica 2, Replica마다 IO/SQL 실행 상태, GTID·지연과 체크섬 결과를 확인합니다. 추가로 노드의 신뢰된 콘솔에서 Replica에 다음 읽기 전용 명령을 실행할 수 있습니다.
 
 ```bash

@@ -865,13 +865,13 @@ function buildPath(a, hosts, clusters) {
     const r = repl[0];
     steps = step("서버 등록·호스트 키 신뢰 (2대 이상)", "#/inventory", trusted.length >= 2, `${trusted.length}대 신뢰`)
       + step("Standalone으로 첫 노드 구축 (Primary가 됨)", "#/deploy", hosts.some((h) => h.services.length), "")
-      + step("클러스터 화면에서 'Replica 추가' (GTID·TLS·시딩)", "#/topology", !!r, r ? `${r.name}: ${r.services.length}대` : "")
+      + step("첫 Replica 추가: 아직 화면에 없음, API로 계획 (GTID·TLS·시딩). 두 번째부터 클러스터 화면", "#/topology", !!r, r ? `${r.name}: ${r.services.length}대` : "")
       + step("복제·일관성 점검, Switchover·Failover·재합류", "#/topology", false, "실제 클러스터에서 계획·승인 후 실행")
       + `<li class="faint small">앱 접속: '접속 계층'에서 ProxySQL을 앞에 두면 Primary가 바뀌어도 앱 주소는 그대로입니다(VIP는 미구현).</li>`;
   } else if (a.id === "galera-3") {
     const g = (clusters || []).find((c) => c.topology === "galera"), r = repl.find((c) => c.services.length >= 3);
     steps = step("서버 등록·호스트 키 신뢰 (3대, 홀수)", "#/inventory", trusted.length >= 3, `${trusted.length}대 신뢰`)
-      + step("Standalone 구축 + 'Replica 추가' 2회로 3노드 복제 클러스터", "#/topology", !!r || !!g, r ? `${r.name}: ${r.services.length}대` : g ? "이미 Galera로 전환됨" : "")
+      + step("Standalone 구축 + Replica 추가 2회(첫 번째는 API)로 3노드 복제 클러스터", "#/topology", !!r || !!g, r ? `${r.name}: ${r.services.length}대` : g ? "이미 Galera로 전환됨" : "")
       + step("클러스터 화면 'Galera로 전환' — 사전 점검(패키지·포트·디스크·InnoDB·복제 따라잡음) → 계획 → 원본 호스트 이름으로 승인", "#/topology", !!g, g ? `${g.name}: Galera ${g.services.length}대` : "관리자 전용")
       + step("멤버십·쿼럼 관측, 점검(교차 쓰기·CHECKSUM·충돌 시험), 노드 중지·장애 주입, 복구(Bootstrap), 강제 SST", "#/topology", false, "실제 클러스터에서 계획·승인 후 실행")
       + `<li class="faint small">빈 서버에서 바로 Galera를 만드는 경로, 네트워크 분할 시험, Galera 트래픽·SST 암호화, VIP는 포함되지 않습니다. ProxySQL 접속 계층은 '접속 계층'에서 추가합니다.</li>`;
