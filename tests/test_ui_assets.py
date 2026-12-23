@@ -345,3 +345,8 @@ def test_the_cluster_screen_shows_the_next_action_of_a_replication_alert():
     panel = js[js.index("function replPanel("):js.index("function replPanel(") + 6000]
     line = next(l for l in panel.splitlines() if "alerts.map(" in l)
     assert "a.action" in line
+
+
+def test_a_backup_verified_without_checksums_is_not_shown_as_verified():
+    js = (STATIC / "app.js").read_text()
+    assert 'loaded: ["warn", "적재만 확인"]' in js and '!vd.checksum_compared ? "loaded" : b.verify_status' in js

@@ -958,7 +958,7 @@ function bindGalera(v) {
    Backups
    ====================================================================== */
 const BK_STATUS = { ok: ["good", "완료"], running: ["info", "진행 중"], failed: ["bad", "실패"] };
-const BK_VERIFY = { verified: ["good", "복원 검증됨"], unverified: ["warn", "미검증"], failed: ["bad", "검증 실패"] };
+const BK_VERIFY = { verified: ["good", "복원 검증됨"], loaded: ["warn", "적재만 확인"], unverified: ["warn", "미검증"], failed: ["bad", "검증 실패"] };
 const fmtBytes = (n) => (n == null ? "-" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1048576).toFixed(1)} MiB`);
 async function viewBackups(v) {
   const [list, clusters, policies, store] = await Promise.all([api("/backups"), api("/clusters"), api("/backup-policies"), api("/backups/storage")]);
@@ -999,7 +999,7 @@ async function viewBackups(v) {
           <td class="nowrap">${esc(b.cluster_name || "-")} · ${esc(b.source_host)}<div class="small muted">${m.source_role === "replica" ? "Replica (시점 고정)" : m.source_role === "primary" ? "Primary (DB별 시점)" : ""}</div></td>
           <td class="small nowrap">${esc(PURPOSE[b.purpose] || b.purpose)}${b.policy_id ? ` (정책 #${b.policy_id})` : ""}</td><td class="mono small nowrap">${esc(b.gtid || "-")}</td>
           <td class="small">${esc((m.databases || []).join(", "))}</td><td class="num small nowrap">${fmtBytes(b.size)}</td><td>${b.pruned_at ? `${status({ p: ["none", "파일 정리됨"] }, "p")}<div class="small muted">${ago(b.pruned_at)}</div>` : status(BK_STATUS, b.status)}</td>
-          <td>${status(BK_VERIFY, b.verify_status)}${b.verified_at ? `<div class="small muted">${ago(b.verified_at)}${vd.host ? ` · ${esc(vd.host)}` : ""}${vd.checksum_compared ? ` · 테이블 ${vd.checksum_compared}개` : ""}</div>` : ""}</td>
+          <td>${status(BK_VERIFY, b.verify_status === "verified" && !vd.checksum_compared ? "loaded" : b.verify_status)}${b.verified_at ? `<div class="small muted">${ago(b.verified_at)}${vd.host ? ` · ${esc(vd.host)}` : ""}${vd.checksum_compared ? ` · 테이블 ${vd.checksum_compared}개` : ""}</div>` : ""}</td>
           <td class="nowrap">${can && b.status === "ok" && !b.pruned_at ? `<button class="small-btn" data-verify="${b.id}">복원 검증</button>` : ""}${adm && b.status === "ok" && !b.pruned_at && b.verify_status === "verified" ? ` <button class="small-btn" data-restore="${b.id}">복원…</button>` : ""}</td></tr>
           <tr class="hidden rsrow" data-rsrow="${b.id}"><td></td><td colspan="9"><div class="callout bad small"><b>복원은 선택한 DB의 테이블을 이 백업 시점 내용으로 덮어씁니다.</b> 백업 이후 쓰인 데이터는 사라지고, 복제로 모든 Replica에도 반영됩니다. 실행 전 같은 DB의 현재 상태를 자동으로 백업합니다. 다음 화면에서 영향 테이블을 확인하고 서버 이름을 입력해 승인해야 실행됩니다.</div>
             <div class="row wrap">${(m.databases || []).map((d) => `<label class="inl"><input type="checkbox" value="${esc(d)}" ${d === "dboc_meta" ? "disabled" : ""}> ${esc(d)}${d === "dboc_meta" ? " (제외: DBOC 내부)" : ""}</label>`).join("")}

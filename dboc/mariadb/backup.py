@@ -175,6 +175,28 @@ def _pick_source(ctx: JobContext, cluster_id: int, wanted: int | None) -> dict:
     return reps[-1] if reps else prim
 
 
+async def _live_replicas(ctx: JobContext, cluster_id: int) -> tuple[list[dict], dict[str, str]]:
+    """The replicas that follow the primary right now, and for each other one why it does not: {service id: text}."""
+    good, away = [], {}
+    for m in members(ctx.db, cluster_id):
+        if m["desired"].get("role") != "replica":
+            continue
+        try:
+            st = await node_status(ctx, m)
+        except StepFailed:
+            away[str(m["id"])] = f"{m['host_name']}(응답 없음)"
+            continue
+        if st["channels"] and st["io"] == st["sql"] == "Yes":
+            good.append(m)
+        else:
+            away[str(m["id"])] = f"{m['host_name']}(IO={st['io']} SQL={st['sql']})"
+    return good, away
+
+
+def _stay_stopped(away: dict[str, str]) -> str:
+    return f"복제가 멈춘 Replica {', '.join(away.values())}는 복원 뒤에도 멈춘 채입니다 — 복제를 재개하면 복원 내용이 적용됩니다"
+
+
 def _check_room(db, cluster_id: int) -> None:
     """The next copy will be about as large as the last one; a full Controller disk also stops DBOC's own records."""
     last = db.one("SELECT size FROM backups WHERE cluster_id=? AND status='ok' AND size IS NOT NULL ORDER BY id DESC LIMIT 1", (cluster_id,))
@@ -431,7 +453,7 @@ def _verify_steps(ctx: JobContext) -> list[Step]:
         v = ctx.result.get("verify", {})
         ctx.db.execute("UPDATE backups SET verify_status='verified', verified_at=?, verify_detail=?, verify_job_id=? WHERE id=?",
                        (time.time(), jdumps({"host": ctx.host["name"], **v}), ctx.job_id, int(p["backup_id"])))
-        return "카탈로그: 검증됨"
+        return "카탈로그: 검증됨" if v.get("checksum_compared") else "카탈로그: 적재만 확인 (비교할 체크섬 없음)"
 
     return [Step("prepare", "격리 datadir 초기화", prepare), Step("start", "임시 인스턴스 기동", start),
             Step("load", "백업 적재", load), Step("compare", "매니페스트와 비교", compare, verify=True),
@@ -488,10 +510,14 @@ async def _restore_plan(ctx: JobContext) -> dict:
         raise PlanBlocked("dboc_meta(DBOC 하트비트·검증 테이블)는 복원 대상에서 제외합니다")
     cl = cluster_row(ctx.db, b["cluster_id"])
     ms = members(ctx.db, cl["id"])
+    if cl["topology"] == "galera":
+        raise PlanBlocked("Galera 클러스터에는 복원하지 않습니다 — 한 구성원의 쓰기를 멈춰도 다른 구성원이 쓰기를 받아, 적재하는 동안의 쓰기와 섞입니다.",
+                          ["DBOC에는 Galera 복원 기능이 없습니다. 필요한 행은 백업 파일을 별도 서버에 직접 적재해 확인하세요 (DBOC 밖의 작업)."])
     prim = primary_of(ctx.db, cl, ms)
     pst = await node_status(ctx, prim)
     if str(pst["read_only"]) not in ("0", "OFF"):
         raise PlanBlocked(f"Primary {prim['host_name']}가 read_only — 복원 대상이 될 수 없습니다")
+    _, away = await _live_replicas(ctx, cl["id"])
     _check_room(ctx.db, cl["id"])         # the pre-restore copy needs room too
     current = await _table_facts(ctx, prim, dbs)
     p.update(databases=dbs, host_id=prim["host_id"], cluster_id=cl["id"], primary_service_id=prim["id"], backup_label=f"#{b['id']}")
@@ -501,9 +527,11 @@ async def _restore_plan(ctx: JobContext) -> dict:
         "summary": f"{cl['name']}: 백업 #{b['id']}(GTID {b['gtid']})의 {', '.join(dbs)}를 Primary {prim['host_name']}에 복원",
         "warning": "백업에 들어 있는 테이블은 백업 시점 내용으로 덮어씁니다 (DROP TABLE IF EXISTS → CREATE → INSERT). "
                    "백업 이후 그 테이블에 쓰인 데이터는 사라집니다. 복제로 모든 Replica에도 같은 변경이 적용됩니다.",
-        "safety": "실행 직전에 같은 DB의 현재 상태를 'pre-restore' 백업으로 자동 보관합니다 (되돌릴 수 있는 지점).",
+        "safety": "실행 직전에 같은 DB의 현재 상태를 'pre-restore' 백업으로 자동 보관합니다 (되돌릴 수 있는 지점). "
+                  "사본을 만드는 동안 들어온 쓰기는 사본에 없습니다 — 그 사이 앱의 쓰기를 멈춰 두면 빠지는 쓰기가 없습니다.",
+        "notes": [_stay_stopped(away)] if away else [],
         "tables": affected,
-        "changes": [{"kind": "backup", "detail": "pre-restore 백업 (Replica 원천, 시점 고정)"},
+        "changes": [{"kind": "backup", "detail": "pre-restore 백업 (Primary를 따라잡은 Replica 원천, 시점 고정 — 없으면 Primary)"},
                     {"kind": "freeze", "detail": f"{prim['host_name']}: read_only=ON (애플리케이션 쓰기 일시 중지)"},
                     {"kind": "restore", "detail": f"{', '.join(dbs)}: 덤프 적재 (binlog 기록 → Replica 자동 반영)"},
                     {"kind": "verify", "detail": "Primary 테이블 CHECKSUM·행 수 = 매니페스트, 모든 Replica 체크섬 일치"},
@@ -519,9 +547,17 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
         return next(m for m in members(ctx.db, int(p["cluster_id"])) if m["id"] == p["primary_service_id"])
 
     async def safety(ctx: JobContext):
-        src = _pick_source(ctx, int(p["cluster_id"]), None)
+        good, away = await _live_replicas(ctx, int(p["cluster_id"]))
+        ctx.data["away"] = away
+        src, pos = prim(), (await node_status(ctx, prim()))["gtid_binlog_pos"]
+        for m in reversed(good):            # the way back must hold what the primary has now, not what a late replica had
+            if await wait_gtid(ctx, m, pos, 30):
+                src = m
+                break
         bid = await take_backup(ctx, int(p["cluster_id"]), src, list(p["databases"]), "pre-restore")
         ctx.result["pre_restore_backup_id"] = bid
+        if away:
+            ctx.log("warn", _stay_stopped(away))
         return f"pre-restore 백업 #{bid} ({src['host_name']})"
 
     async def freeze(ctx: JobContext):
@@ -555,7 +591,7 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
         if mism:
             raise StepFailed(f"Primary 내용이 백업과 다릅니다: {mism}")
         ms = members(ctx.db, int(p["cluster_id"]))
-        reps = [m for m in ms if m["id"] != p["primary_service_id"] and m["desired"].get("role") == "replica"]
+        reps = [m for m in ms if m["id"] != p["primary_service_id"] and m["desired"].get("role") == "replica" and str(m["id"]) not in ctx.data["away"]]
         for m in reps:
             if not await wait_gtid(ctx, m, ctx.data["pos"], 60):
                 raise StepFailed(f"{m['host_name']}이 복원 GTID에 도달하지 못했습니다")
@@ -563,7 +599,9 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
         ctx.result["consistency"] = cons
         if cons["verdict"] == "mismatch":
             raise StepFailed(f"Replica 불일치: {cons['mismatched']}")
-        return f"Primary 테이블 {len(now)}개 = 매니페스트, Replica {len(reps)}대 체크섬 일치"
+        same = sum(t in man["tables"] for t in now)
+        return ((f"Primary 테이블 {same}개 = 매니페스트" if same else f"적재만 확인: 테이블 {len(now)}개 (백업에 체크섬이 없어 내용은 비교하지 못함)")
+                + f", Replica {len(reps)}대 체크섬 일치" + (f". {_stay_stopped(ctx.data['away'])}" if ctx.data["away"] else ""))
 
     async def unfreeze(ctx: JobContext):
         await admin(ctx, prim(), "SET GLOBAL read_only=OFF")
@@ -587,7 +625,8 @@ async def _restore_failure(ctx: JobContext):
     await _backup_failure(ctx)
     if ctx.data.get("frozen"):
         prim = next(m for m in members(ctx.db, int(ctx.params["cluster_id"])) if m["id"] == ctx.params["primary_service_id"])
-        ctx.attention(*_restore_left(prim["host_name"], ctx.result.get("pre_restore_backup_id"), bool(ctx.data.get("loading")), _ended(ctx)))
+        why, action = _restore_left(prim["host_name"], ctx.result.get("pre_restore_backup_id"), bool(ctx.data.get("loading")), _ended(ctx))
+        ctx.attention(why + (f" {_stay_stopped(ctx.data['away'])}." if ctx.data.get("away") else ""), action)
 
 
 def _restore_interrupted(db, job: dict, started: set[str]):
