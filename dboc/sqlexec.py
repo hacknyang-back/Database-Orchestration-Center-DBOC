@@ -57,13 +57,17 @@ def _failed(e: Exception, kind=SQLError) -> SQLError:
     return kind(f"SQL 오류 {code}: {e.args[1] if len(e.args) > 1 else e}", code)
 
 
-def _query(host, port, user, password, sql, params, database, timeout, max_rows) -> SQLResult:
+def _query(host, port, user, password, sql, params, database, timeout, max_rows, hold=True) -> SQLResult:
+    """hold=False: rows past max_rows are read, so that the statement ends, but not kept."""
     t0 = time.monotonic()
     conn = _connect(host, port, user, password, database, timeout)
     try:
-        with conn.cursor() as cur:
+        with conn.cursor(None if hold else pymysql.cursors.SSCursor) as cur:
             try:
                 cur.execute(sql, params)
+                fetched = cur.fetchmany(max_rows + 1) if cur.description else []
+                while not hold and cur.description and cur.fetchone() is not None:
+                    pass
             except pymysql.err.MySQLError as e:
                 code = e.args[0] if e.args else None        # 2xxx: the driver's own codes; some of its errors have only a text
                 answered = isinstance(code, int) and code and not 2000 <= code < 3000 and code not in _CUT_SHORT
@@ -71,15 +75,14 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows)
             cols = [d[0] for d in cur.description] if cur.description else []
             rows, truncated = [], False
             if cur.description:
-                fetched = cur.fetchmany(max_rows + 1)
                 truncated = len(fetched) > max_rows
                 rows = [list(_jsonable(v) for v in r) for r in fetched[:max_rows]]
-            warnings = None
+            warnings, done = None, cur.rowcount
             if cur.warning_count if hasattr(cur, "warning_count") else False:
                 with contextlib.suppress(pymysql.err.MySQLError):       # the statement itself is done
                     cur.execute("SHOW WARNINGS")
                     warnings = [list(r) for r in cur.fetchall()]
-            return SQLResult(cols, rows, cur.rowcount, time.monotonic() - t0, truncated, warnings)
+            return SQLResult(cols, rows, len(rows) if cols and not hold else done, time.monotonic() - t0, truncated, warnings)
     finally:
         conn.close()
 
@@ -193,7 +196,7 @@ def _guarded_write(host, port, user, password, sql, timeout, max_rows, model_rol
         raise _failed(e) from e
     finally:
         conn.close()
-    return _query(host, port, user, password, sql, None, None, timeout, max_rows)
+    return _query(host, port, user, password, sql, None, None, timeout, max_rows, hold=False)
 
 
 class WriteRefused(SQLError):

@@ -19,6 +19,7 @@ class Conn:
         self.log, self.on, self.warning_count, self.rowcount, self.description, self.rows = log, on, 0, 0, None, iter(())
 
     def cursor(self, kind=None):
+        self.kind = kind
         return self
 
     def __enter__(self):
@@ -37,6 +38,9 @@ class Conn:
         if isinstance(r, Exception):
             raise r
         self.warning_count, self.rowcount = 1 if sql.startswith("UPDATE") else 0, 1
+        if self.kind is not pymysql.cursors.SSCursor and r != []:       # the driver's ordinary cursor holds a whole result
+            r = list(r)
+            self.on["held"] = max(self.on.get("held", 0), len(r))
         self.rows, self.description = iter(r), None if r == [] else [("c",)]
 
     def fetchone(self):
@@ -139,6 +143,24 @@ def test_a_select_with_a_large_limit_of_its_own_is_not_read_whole(console, value
     console.on["SELECT a"] = lambda: ((value,) for _ in read)            # without an end
     r = console("SELECT a FROM t LIMIT 99999999").json()
     assert r["truncated"] is True and 0 < len(r["rows"]) <= 1000 and next(read) <= most + 1
+
+
+def test_a_select_in_write_mode_runs_to_its_end_without_being_held(console):
+    """It may call a function that writes: cutting it off would undo that."""
+    read = count()
+    console.on["SELECT f"] = lambda: ((n,) for n in iter(lambda: next(read), 5000))
+    r = console("SELECT f(a) FROM t", write=True).json()
+    assert len(r["rows"]) == 1000 and r["truncated"] is True and r["rowcount"] == 1000
+    assert next(read) == 5001 and console.on.get("held", 0) <= 1
+
+
+def test_a_select_in_write_mode_that_fails_later_is_no_success(console):
+    def rows():
+        yield from ((n,) for n in range(1500))
+        raise LOST
+    console.on["SELECT f"] = rows
+    r = console("SELECT f(a) FROM t", write=True)
+    assert r.status_code == 504 and r.json()["detail"]["unknown"] is True
 
 
 def test_reads_of_the_console_wait_for_each_other_and_not_the_controller_for_them(console):
