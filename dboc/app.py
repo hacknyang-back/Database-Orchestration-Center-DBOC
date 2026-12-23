@@ -30,7 +30,7 @@ from .collector import Collector
 from .config import Settings, settings as default_settings
 from .db import Database, jloads
 from .inventory import STATE_LABELS, generate_credential, import_credential, public_host, set_host_state
-from .jobs import JobEngine, PlanBlocked
+from .jobs import JobEngine, PlanBlocked, StepFailed
 from .hostops import HOST_IDENTITY
 from .mariadb.backup import BACKUP, BACKUP_VERIFY, RESTORE
 from .mariadb.replication import ADD_REPLICA, FAILOVER, REJOIN, REPL_APPLY, REPL_CHECK, SWITCHOVER
@@ -150,9 +150,13 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             jid = await svc.jobs.create(job_type, params, actor)
         except PlanBlocked as e:
             raise HTTPException(409, {"message": str(e), "reasons": e.reasons})
-        except SSHError as e:
-            raise HTTPException(502, {"message": f"계획 수립 중 SSH 오류({e.kind}): {e}", "reasons": []})
+        except (StepFailed, SSHError) as e:
+            raise unreachable(e)
         return job_detail(jid)
+
+    def unreachable(e: Exception) -> HTTPException:
+        what = f"SSH 오류({e.kind})" if isinstance(e, SSHError) else "서버 응답 오류"
+        return HTTPException(502, {"message": f"계획 수립 중 {what}: {e}", "reasons": [h] if (h := getattr(e, "hint", None)) else []})
 
     def job_detail(jid: int) -> dict:
         j = svc.db.one("SELECT j.*, h.name AS host_name FROM jobs j LEFT JOIN hosts h ON h.id=j.host_id WHERE j.id=?", (jid,))
@@ -1105,7 +1109,10 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         if svc.db.one("SELECT id FROM jobs WHERE type IN ('backup','backup-verify') AND status IN ('awaiting-approval','queued','running','verifying') "
                       "AND json_extract(params_json, '$.policy_id')=?", (policy_id,)):
             raise HTTPException(409, "이 정책의 백업/검증이 이미 진행 중입니다")
-        jid = await svc.scheduler.run_now(pol, actor=u["username"])
+        try:
+            jid = await svc.scheduler.run_now(pol, actor=u["username"])
+        except (StepFailed, SSHError) as e:
+            raise unreachable(e)
         if not jid:
             raise HTTPException(409, "백업 계획이 거부되었습니다 — 이벤트에서 이유를 확인하세요")
         return job_detail(jid)

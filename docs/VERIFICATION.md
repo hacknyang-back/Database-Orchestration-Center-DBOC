@@ -110,3 +110,17 @@
 | 실노드 검증 | **하지 않음**(DB 노드 꺼짐, 운영 데이터 보호). 등록 해제의 성공 경로는 DAST가 도달하지 못했고 단위 테스트와 화면 검증으로 확인 | 미검증 |
 
 세부 내용은 [보안 검증 보고서](SECURITY_AND_TRUST.md)와 [증거 요약](evidence/20261215/)에 있습니다.
+
+## 1.1.0 이후 개선 — 한 서버의 문제가 번지지 않게 하기 (2026-12-22, 릴리스 전)
+
+실제 DB 서버에 연결하지 않고 대역 노드(`tests/fakes.py`, 문서용 주소 192.0.2.0/24)로 확인했습니다. Controller의 판단만 증명하며 MariaDB·ProxySQL의 실제 동작은 증명하지 않습니다.
+
+| 바뀐 동작 | 시험 (`tests/test_outages.py`) | 등급 |
+| --- | --- | --- |
+| 응답 없는 DB 하나가 다른 예약 백업을 막지 않음. 차례를 유지하고 7분마다 다시 시도하며 장애마다 이벤트 1건 | `test_one_unreachable_database…`, `test_an_unreachable_database_is_not_planned_again…`, `test_a_database_that_is_off_every_night…`, `test_an_unexpected_error_in_one_policy…` | 모의 검증 |
+| 응답 없는 DB에 계획을 만들면 500 대신 502와 이유 | `test_planning_against_a_dead_database…` | 모의 검증 |
+| 데이터 파일이 잠겨 거래를 시작하지 못해도 Controller가 멈추지 않음. 비밀번호 복구의 비교에서 측정값 표 제외 | `test_a_failed_begin…`, `test_the_password_reset…` | 모의 검증 |
+| 저장 공간이 가득 차도 Replica 적용을 재개하고 반쪽 사본을 지운 뒤 실패로 끝남. 공간이 모자라면 계획에서 거부 | `test_a_full_disk…`, `test_a_failed_log_write…`, `test_a_backup_that_cannot_fit…`, `test_a_result_that_cannot_be_stored…` | 모의 검증 |
+| 수집기는 SSH 연결을 최대 4개만 사용(전체 8개) | `test_the_collector_never_takes_every_ssh_slot` | 모의 검증 |
+
+전체 시험 155 / 155 (기존 139 + 새 16). 실노드 검증은 하지 않았습니다.

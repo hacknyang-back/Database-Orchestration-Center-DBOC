@@ -1,7 +1,7 @@
 """Collector (design §7.7). Observation only — it never changes a node.
 
 - OS over SSH every `collect_os_interval` s; MariaDB over SQL (monitor account) every
-  `collect_sql_interval` s. Hosts are collected in parallel (bounded by the SSH semaphore).
+  `collect_sql_interval` s. Hosts are collected in parallel (bounded by SSH_SLOTS).
 - Every observation carries source, timestamp and failure reason. A failed collection is stored
   as "unmeasured" (error set, value NULL), never as 0.
 - Health derives from consecutive failures, not a single miss (design §7.8).
@@ -29,6 +29,7 @@ HB_SQL = ("INSERT INTO dboc_meta.heartbeat (source_server_id, source_host, ts, s
           "SELECT @@server_id, COALESCE(@@report_host, @@hostname), UTC_TIMESTAMP(6), 1 FROM DUAL WHERE @@read_only = 0 "
           "ON DUPLICATE KEY UPDATE source_host=VALUES(source_host), ts=VALUES(ts), seq=seq+1")
 LAG_ALERT_S = 30
+SSH_SLOTS = 4          # of the shared SSH connections (Settings.ssh_max_concurrency): dead servers hold a slot until they time out, and jobs must still get one
 PROXY_INTERVAL = 5.0   # ProxySQL admin is cheap to read; routing changes within seconds during failovers
 
 OS_SCRIPT = r"""
@@ -62,6 +63,7 @@ class Collector:
         self._prev_cpu: dict[int, list[int]] = {}
         self._ssh_fail: dict[int, int] = {}
         self._sql_fail: dict[int, int] = {}
+        self.ssh_slots = asyncio.Semaphore(SSH_SLOTS)
         self._tasks: list[asyncio.Task] = []
         self.last_cycle: dict[str, float] = {}
         self._hb: dict[int, dict] = {}          # service_id -> heartbeat rows read on that node
@@ -167,7 +169,7 @@ class Collector:
         hid = host["id"]
         now = time.time()
         try:
-            async with await self.ssh.connect(host) as c:
+            async with self.ssh_slots, await self.ssh.connect(host) as c:
                 t0 = time.time()
                 r = await c.run("bash -s", input=OS_SCRIPT, timeout=20)
                 rtt = time.time() - t0

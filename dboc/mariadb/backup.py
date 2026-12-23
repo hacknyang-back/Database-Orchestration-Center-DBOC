@@ -79,7 +79,6 @@ async def take_backup(ctx: JobContext, cluster_id: int, source: dict, dbs: list[
     ms = members(ctx.db, cluster_id)
     prim = primary_of(ctx.db, cl, ms)
     st = await node_status(ctx, source)
-    is_replica = bool(st["channels"])
     r = await admin(ctx, source, "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY 1", log=False)
     existing = [x[0] for x in r[0].rows if x[0] not in SYSTEM_DBS]
     if dbs is None:
@@ -95,6 +94,15 @@ async def take_backup(ctx: JobContext, cluster_id: int, source: dict, dbs: list[
                                                      time.time(), ctx.job_id))
     out = backup_root() / f"b{bid:05d}"
     out.mkdir(mode=0o700)
+    try:
+        return await _copy(ctx, cl, prim, source, st, dbs, purpose, bid, out)
+    except BaseException:           # a partial copy is worthless and may be what filled the disk
+        shutil.rmtree(out, ignore_errors=True)
+        raise
+
+
+async def _copy(ctx: JobContext, cl: dict, prim: dict | None, source: dict, st: dict, dbs: list[str], purpose: str, bid: int, out: Path) -> int:
+    is_replica = bool(st["channels"])
     frozen = False
     try:
         if is_replica:
@@ -167,6 +175,16 @@ def _pick_source(ctx: JobContext, cluster_id: int, wanted: int | None) -> dict:
     return reps[-1] if reps else prim
 
 
+def _check_room(db, cluster_id: int) -> None:
+    """The next copy will be about as large as the last one; a full Controller disk also stops DBOC's own records."""
+    last = db.one("SELECT size FROM backups WHERE cluster_id=? AND status='ok' AND size IS NOT NULL ORDER BY id DESC LIMIT 1", (cluster_id,))
+    free = shutil.disk_usage(backup_root()).free
+    need = int(last["size"] * 1.2) + (256 << 20) if last else 0
+    if free < need:
+        raise PlanBlocked(f"Controller 저장 공간이 모자랍니다: 남은 공간 {free >> 20} MiB < 필요 추정 {need >> 20} MiB (지난 백업 크기 + 여유)",
+                          ["오래된 백업을 정리하거나 보관 개수를 줄인 뒤 다시 실행하세요."])
+
+
 # ---- backup job -------------------------------------------------------------------------------
 
 async def _backup_plan(ctx: JobContext) -> dict:
@@ -186,6 +204,7 @@ async def _backup_plan(ctx: JobContext) -> dict:
         bad = [d for d in p["databases"] if d not in existing or not adapter.SAFE_DB_RE.match(str(d))]
         if bad or not p["databases"]:
             raise PlanBlocked("백업할 수 없는 DB가 지정되었습니다", [f"{d!r}: 원천에 없거나 허용되지 않는 이름" for d in bad] or ["빈 목록"])
+    _check_room(ctx.db, cl["id"])
     p.update(source_service_id=src["id"], host_id=src["host_id"], cluster_name=cl["name"])
     ctx.host = host_row(ctx.db, src["host_id"])
     return {"summary": f"{cl['name']}: {src['host_name']}에서 논리 백업 → Controller 저장",
@@ -460,6 +479,7 @@ async def _restore_plan(ctx: JobContext) -> dict:
     pst = await node_status(ctx, prim)
     if str(pst["read_only"]) not in ("0", "OFF"):
         raise PlanBlocked(f"Primary {prim['host_name']}가 read_only — 복원 대상이 될 수 없습니다")
+    _check_room(ctx.db, cl["id"])         # the pre-restore copy needs room too
     current = await _table_facts(ctx, prim, dbs)
     p.update(databases=dbs, host_id=prim["host_id"], cluster_id=cl["id"], primary_service_id=prim["id"], backup_label=f"#{b['id']}")
     ctx.host = host_row(ctx.db, prim["host_id"])

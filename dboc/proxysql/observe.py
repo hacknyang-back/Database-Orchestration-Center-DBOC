@@ -44,7 +44,7 @@ async def _instance(col, layer: dict, inst: dict, pw: str) -> dict:
         svc = None
         try:
             h = col.db.one("SELECT * FROM hosts WHERE id=?", (inst["host_id"],))
-            async with await col.ssh.connect(h) as c:
+            async with col.ssh_slots, await col.ssh.connect(h) as c:
                 r = await c.run(f"systemctl is-active {A.SERVICE}", log=False)
                 svc = r.stdout.strip() or None
         except Exception as e2:  # noqa: BLE001 — SSH may be down as well: then it is simply unmeasured

@@ -10,7 +10,8 @@ What it does, in this order:
   2. a consistent online copy (sqlite backup API) in <data>/recovery/pre-reset-<time>/ (0700/0600), integrity-checked;
   3. ONE write transaction (BEGIN IMMEDIATE, so the running Controller cannot write meanwhile) that sets that account's
      pw_hash with the same hash function the web login uses, ends that account's sessions and appends one audit row;
-     inside it, a fingerprint of every other table must be unchanged, otherwise the transaction is rolled back;
+     inside it, a fingerprint of every other table (except the collector's measurements) must be unchanged, otherwise the
+     transaction is rolled back;
   4. after the commit, the new password is verified against the stored hash with the login's own verify function.
 
 It opens the file with plain sqlite3, not Database: no schema step runs, so nothing but the rows above can change.
@@ -31,8 +32,9 @@ from pathlib import Path
 
 from .auth import hash_password, validate_new_password, verify_password
 
-# Rows the reset is allowed to change: the target's pw_hash, that user's sessions, one appended audit row.
-_ALLOWED_TABLES = {"sessions", "audit_log"}
+# Not compared: what the reset may change (sessions, one appended audit row; the target's pw_hash is masked) and the collector's
+# measurements, which grow without limit — hashing them would keep the running Controller locked out for the whole time.
+_ALLOWED_TABLES = {"sessions", "audit_log", "metrics", "observations"}
 
 
 class RecoveryError(Exception):
@@ -52,7 +54,7 @@ def _tables(c: sqlite3.Connection) -> list[str]:
 
 
 def fingerprint(c: sqlite3.Connection, mask_user_id: int | None = None) -> dict[str, str]:
-    """sha256 of every row of every table (users: the target's pw_hash masked) except sessions and audit_log."""
+    """sha256 of every row of every table (users: the target's pw_hash masked) except _ALLOWED_TABLES."""
     out = {}
     for t in _tables(c):
         if t in _ALLOWED_TABLES:

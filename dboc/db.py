@@ -347,7 +347,11 @@ class _Tx:
 
     def __enter__(self):
         self.db._lock.acquire()
-        self.db._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.db._conn.execute("BEGIN IMMEDIATE")
+        except BaseException:       # locked file: __exit__ will not run, so nobody else would ever release the lock
+            self.db._lock.release()
+            raise
         return self.db
 
     def __exit__(self, exc_type, exc, tb):

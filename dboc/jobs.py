@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -29,6 +30,7 @@ from .ssh import SSHConnection, SSHError, SSHManager
 log = logging.getLogger("dboc.jobs")
 
 ACTIVE = ("queued", "running", "verifying")
+FINISH_RETRY_S = 30.0
 _HASH_RE = __import__("re").compile(r"(PASSWORD\s+)'\*?[0-9A-Fa-f]{40}'")
 FINAL = ("succeeded", "failed", "cancelled", "interrupted")
 
@@ -105,12 +107,17 @@ class JobContext:
         return _HASH_RE.sub(r"\1'******'", msg)
 
     def log(self, level: str, message: str) -> None:
+        """Never raises: a log line that cannot be stored (full disk) must not stop the remote command that follows it,
+        which may be the one that resumes replication or writes."""
         message = self._clean(message)
         if self.job_id is None:
             self.data.setdefault("_planlog", []).append((level, message))
             return
-        self.db.insert("INSERT INTO job_logs(job_id, step_seq, ts, level, message) VALUES (?,?,?,?,?)",
-                       (self.job_id, self.step_seq, time.time(), level, message))
+        try:
+            self.db.insert("INSERT INTO job_logs(job_id, step_seq, ts, level, message) VALUES (?,?,?,?,?)",
+                           (self.job_id, self.step_seq, time.time(), level, message))
+        except sqlite3.Error as e:
+            log.error("job #%s: log line not stored (%s): %s", self.job_id, e, message[:500])
 
     async def ssh(self) -> SSHConnection:
         if self._ssh is None:
@@ -297,10 +304,10 @@ class JobEngine:
         if any(lk.locked() for lk in locks):
             ctx.log("info", "같은 호스트/클러스터의 다른 작업이 끝나기를 기다립니다…")
         async with _AllLocks(locks):
-            self.db.execute("UPDATE jobs SET status='running', started_at=? WHERE id=?", (time.time(), job_id))
             steps = d.steps(ctx)
-            failed_at = None
+            seq = step = failed_at = None
             try:
+                self.db.execute("UPDATE jobs SET status='running', started_at=? WHERE id=?", (time.time(), job_id))
                 for seq, step in enumerate(steps, 1):
                     if job_id in self._cancel_requested:
                         self._cancel_requested.discard(job_id)
@@ -333,12 +340,8 @@ class JobEngine:
                 if d.on_success:
                     await d.on_success(ctx)
                 self._finish(job_id, "succeeded", None, ctx)
-            except Exception:
-                seq, step, msg, hint = failed_at or (None, None, "알 수 없는 오류", None)
-                if seq is not None:
-                    self.db.execute("UPDATE job_steps SET status='failed', finished_at=?, detail=? WHERE job_id=? AND seq=?",
-                                    (time.time(), ctx._clean(msg + (f"\n조치 힌트: {hint}" if hint else "")), job_id, seq))
-                    self.db.execute("UPDATE job_steps SET status='not-run' WHERE job_id=? AND status='pending'", (job_id,))
+            except Exception as e:
+                seq, step, msg, hint = failed_at or (seq, step, f"예상하지 못한 오류: {e!r}", None)
                 ctx.step_seq = seq
                 ctx.log("error", f"✖ 실패: {msg}" + (f"\n조치 힌트: {hint}" if hint else ""))
                 ctx.result["stopped_at"] = {"seq": seq, "step": step.key if step else None, "title": step.title if step else None}
@@ -349,16 +352,27 @@ class JobEngine:
                         await d.on_failure(ctx)
                     except Exception as e:
                         ctx.log("error", f"실패 후처리 오류: {e!r}")
-                self._finish(job_id, "failed", ctx._clean(msg), ctx)
+                # recorded last: with a full disk or a locked file these fail, and the undo above must have run by then
+                self._finish(job_id, "failed", ctx._clean(msg), ctx, seq, hint)
             finally:
                 await ctx.close()
 
-    def _finish(self, job_id: int, status: str, error: str | None, ctx: JobContext) -> None:
-        self.db.execute("UPDATE jobs SET status=?, finished_at=?, error=?, result_json=? WHERE id=?",
-                        (status, time.time(), error, jdumps(ctx.result), job_id))
+    def _finish(self, job_id: int, status: str, error: str | None, ctx: JobContext, failed_seq: int | None = None, hint: str | None = None) -> None:
+        try:
+            with self.db.transaction() as db:
+                if status == "failed":
+                    db.execute("UPDATE job_steps SET status='failed', finished_at=?, detail=? WHERE job_id=? AND seq=?",
+                               (time.time(), ctx._clean((error or "") + (f"\n조치 힌트: {hint}" if hint else "")), job_id, failed_seq))
+                    db.execute("UPDATE job_steps SET status='not-run' WHERE job_id=? AND status='pending'", (job_id,))
+                db.execute("UPDATE jobs SET status=?, finished_at=?, error=?, result_json=? WHERE id=?",
+                           (status, time.time(), error, jdumps(ctx.result), job_id))
+                db.audit(ctx.actor, f"job.finish:{status}", f"job#{job_id}", {"error": error} if error else None)
+        except sqlite3.Error as e:      # a job that never reaches a final state blocks its servers for every later job
+            log.error("job #%s: result '%s' not stored (%s), trying again", job_id, status, e)
+            asyncio.get_running_loop().call_later(FINISH_RETRY_S, self._finish, job_id, status, error, ctx, failed_seq, hint)
+            return
         ctx.step_seq = None
         ctx.log("info" if status == "succeeded" else "error", f"작업 종료: {status}")
-        self.db.audit(ctx.actor, f"job.finish:{status}", f"job#{job_id}", {"error": error} if error else None)
 
 
 class _AllLocks:
