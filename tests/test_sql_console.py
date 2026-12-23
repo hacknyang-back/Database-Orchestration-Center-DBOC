@@ -2,6 +2,7 @@
 import contextlib
 import gc
 import json
+import random
 import re
 import socket
 import struct
@@ -13,7 +14,7 @@ from itertools import count
 import pymysql
 import pytest
 
-from dboc import sqlexec
+from dboc import sqlexec, sqlmask
 from tests.test_security_api import W, _as, ctl  # noqa: F401 (fixture)
 
 LOST = pymysql.err.OperationalError(2013, "Lost connection to MySQL server during query (timed out)")
@@ -264,13 +265,93 @@ def test_the_audit_log_still_says_what_was_changed(console):
     console("UPDATE t SET name='kim' WHERE id=1", write=True)
     console(f"CREATE USER 'bob'@'192.0.2.%' IDENTIFIED BY '{PW}'", write=True)
     a, b = [d["sql"] for _, d in console.audit()]
-    assert "'kim'" in a and "'bob'@'192.0.2.%'" in b and PW not in b
+    assert a == "UPDATE t SET name='******' WHERE ?=?" and "'bob'@'192.0.2.%'" in b and PW not in b
 
 
-@pytest.mark.parametrize("sql", ["GRANT ALL PRIVILEGES ON *.* TO 'bob' WITH GRANT OPTION", "DROP USER 'bob'", "DROP USER IF EXISTS 'bob'", "REVOKE ALL ON d.* FROM 'bob'", "KILL USER 'bob'", "GRANT 'app_ro' TO 'kim'@'%'", "REVOKE 'app_ro' FROM 'kim'@'%'", "DROP USER 'a', 'b'", "DROP ROLE IF EXISTS 'a', 'b'", "SET GLOBAL max_connections=500",
-                                 "CREATE ROLE 'bob'", "SET GLOBAL sql_mode='STRICT_TRANS_TABLES'", "SET GLOBAL init_connect='SET NAMES utf8mb4'", "UPDATE books SET author='kim'"])
-def test_the_audit_log_says_whose_rights_and_which_setting_changed(console, sql):
+@pytest.mark.parametrize("sql", ["GRANT ALL PRIVILEGES ON *.* TO 'bob' WITH GRANT OPTION", "DROP USER 'bob'", "DROP USER IF EXISTS 'bob'", "REVOKE ALL ON d.* FROM 'bob'", "KILL USER 'bob'", "GRANT 'app_ro' TO 'kim'@'%'", "REVOKE 'app_ro' FROM 'kim'@'%'", "DROP USER 'a', 'b'", "DROP ROLE IF EXISTS 'a', 'b'",
+                                 "CREATE ROLE 'bob'", "SET GLOBAL read_only=ON", "DROP TABLE a, d.b", "CALL d.pay_all()", "TRUNCATE TABLE d.t", "RENAME TABLE a TO b", "DROP INDEX i ON d.t"])
+def test_the_audit_log_says_whose_rights_and_which_object_changed(console, sql):
     assert console(sql, write=True).status_code == 200 and console.audit()[0][1]["sql"] == sql
+
+
+@pytest.mark.parametrize("sql, kept", [
+    ("SET GLOBAL max_connections=500", "SET GLOBAL max_connections=?"),
+    ("SET GLOBAL sql_mode='STRICT_TRANS_TABLES'", "SET GLOBAL sql_mode='******'"),
+    ("SET GLOBAL init_connect='SET NAMES utf8mb4'", "SET GLOBAL init_connect='******'"),
+    ("UPDATE books SET author='kim', year=2026 WHERE id IN (1, 2)", "UPDATE books SET author='******', year=? WHERE ? IN (?, ?)"),
+    ("INSERT INTO d.t (a, b) VALUES (1, 'x')", "INSERT INTO d.t (?, ?) VALUES (?, '******')"),
+    ("DELETE FROM `d`.`t` WHERE a = 0x41 -- note", "DELETE FROM `d`.`t` WHERE ? = ?"),
+    ("ALTER USER 'a'@'h' IDENTIFIED BY 'p1', 'b'@'h' IDENTIFIED BY 'p2'", "ALTER USER 'a'@'h' IDENTIFIED BY '******', 'b'@'h' IDENTIFIED BY '******'")])
+def test_the_audit_log_keeps_the_shape_and_the_target_and_no_value(console, sql, kept):
+    assert console(sql, write=True).status_code == 200 and console.audit()[0][1]["sql"] == kept
+
+
+@pytest.mark.parametrize("sql", [
+    f"UPDATE t SET note='{PW}'", f'UPDATE t SET note="{PW}"', f"UPDATE t SET note=N'{PW}', b=_utf8mb4'{PW}'", f"UPDATE t SET note={PW}", f"UPDATE t SET note=`{PW}`",
+    "UPDATE t SET pin=739154", "UPDATE t SET pin=-7391.54e2", "UPDATE t SET note=0x739154", "UPDATE t SET note=X'739154'", "UPDATE t SET note=.739154",
+    f"UPDATE t SET a=1 /* {PW} */", f"UPDATE t SET a=1 -- {PW}", f"UPDATE t SET a=1 # {PW}", f"UPDATE t /* {PW} */ SET a=1", f"UPDATE t SET a=1 --\x01{PW}", f"UPDATE t SET a=1 /* {PW}",
+    f"SET GLOBAL init_file={PW}", f"SET GLOBAL init_file=({PW})", f"SET GLOBAL a=1, init_file={PW}", f"SET GLOBAL init_file={PW}.cnf", f"SET GLOBAL init_file:={PW}", "SET GLOBAL wsrep_sst_auth=MASTER_739154",
+    f"INSERT INTO t VALUES ('a', '{PW}')", f"INSERT INTO t SELECT '{PW}'", f"REPLACE INTO t SET a='{PW}'", f"DELETE FROM t WHERE a='{PW}'", f"DO f('{PW}')", f"CALL p('{PW}', 739154)",
+    f"CREATE TABLE f (a int) ENGINE=CONNECT PASSWD={PW}", f"CREATE TABLE f (a int COMMENT '{PW}')", f"ALTER TABLE t COMMENT='{PW}'", f"CREATE VIEW v AS SELECT '{PW}' AS a", f"CREATE PROCEDURE p() SET GLOBAL init_file={PW}",
+    f"UPDATE t SET a='x\\' , b='{PW}'", f"UPDATE t SET a='x\\\\' , b='{PW}'", f"UPDATE t SET a='it''s', b='{PW}'", f"UPDATE t SET a=\"it's\", b='{PW}'", f"UPDATE t SET a='\"', b='{PW}'",
+    f"UPDATE t SET a='x\n{PW}'", f"UPDATE t SET a=1\u3000{PW}", f"XYZZY {PW}", f"HELP {PW}", f"UPDATE t SET a=1 {PW}", f"GRANT ALL ON *.* TO bob IDENTIFIED BY '{PW}'", f"SELECT 1 {PW}",
+    f"SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='{PW}'", f"LOAD DATA INFILE '/{PW}' INTO TABLE t", f"PREPARE s FROM '{PW}'", f"XA START '{PW}'"])
+@pytest.mark.parametrize("err", [None, (1062, f"Duplicate entry '{PW}-739154' for key 'PRIMARY'")], ids=["done", "failed"])
+def test_no_value_reaches_the_audit_log_wherever_it_stands(console, sql, err):
+    """Whether it is a password cannot be told from the names around it."""
+    if err:
+        console.on[sql[:6]] = pymysql.err.IntegrityError(*err)
+    console(sql, write=True)
+    kept = json.dumps(console.audit())
+    assert "unter" not in kept and "7391" not in kept, kept
+
+
+@pytest.mark.parametrize("sql", [f"SELECT * FROM t WHERE ssn='{PW}'", f"SELECT TRIM(LEADING 'x' FROM '{PW}')", "SELECT * FROM t WHERE ssn=739154", f"SELECT {PW} FROM t", f"SHOW TABLES LIKE '{PW}'"])
+@pytest.mark.parametrize("err", [None, (1054, f"Unknown column '{PW}' in 'SELECT'")], ids=["done", "failed"])
+def test_no_value_of_a_read_reaches_the_audit_log(console, sql, err):
+    if err:
+        console.on[sql[:6]] = pymysql.err.ProgrammingError(*err)
+    r = console(sql)
+    assert r.status_code == (400 if err else 200)
+    [(action, d)] = console.audit()
+    assert action == "sql.read" and "unter" not in json.dumps(d) and "7391" not in json.dumps(d), d
+    assert not err or d["error"] == "SQL 오류 1054"
+
+
+def test_an_error_of_the_server_is_logged_as_its_number_only(console):
+    """A statement without a value in it can still be answered with data of the table."""
+    console.on["UPDATE"] = pymysql.err.IntegrityError(1062, f"Duplicate entry '{PW}' for key 'PRIMARY'")
+    r = console("UPDATE t SET a=b", write=True)
+    assert PW in r.json()["detail"]["message"], "the person who ran it still reads the whole error"
+    assert console.audit()[0][1]["error"] == "SQL 오류 1062"
+
+
+def test_a_statement_without_an_answer_still_names_its_table(console):
+    console.on["UPDATE"] = LOST
+    console(f"UPDATE d.accounts SET note='{PW}'", write=True)
+    kept = console.audit()[0][1]["sql"]
+    assert kept.startswith("UPDATE d.accounts …") and PW not in kept
+
+
+def test_only_known_words_and_targets_are_kept():
+    """Random pieces in any order: every word that stays is a keyword or stands where a name of an object does."""
+    rnd, pieces = random.Random(7), ["UPDATE", "SET", "WHERE", "FROM", "TO", "USER", "GRANT", "SELECT", "INTO", "VALUES", "TABLE", "IDENTIFIED BY", "GLOBAL", "ON", "FOR", "AS", "=", ",", "(", ")", ".", "@", "+", "*", "''", "'zq1'", '"zq2"', "`zq3`", "zq4", "0xabc", "12.5",
+                                     "/*zq5*/", "-- zq6\n", "#zq7\n", "'", '"', "`", "\\", "/*", "*/", "\x00", "\u3000", "가나", "N'zq8'", "x'99'"]
+    for _ in range(20000):
+        sql = " ".join(rnd.choice(pieces) for _ in range(rnd.randint(1, 12)))
+        for done in (True, False):
+            kept = sqlmask.redact_sql(sql, done)
+            assert not re.search(r"zq[125678]|abc|12|99", re.sub("'zq1'|\"zq2\"", "", kept) if re.match(r"\s*(GRANT|SET)\b", sql) else kept), (sql, kept)
+            assert done or not re.search("zq3|zq4|가나", re.sub(r"^UPDATE \S+", "", kept)), (sql, kept)
+
+
+def test_masking_a_long_statement_takes_no_time():
+    """It runs where every other request waits for it."""
+    for sql in ("(" * 20000, "'" * 19999, "a " * 10000, "/*" * 10000, "UPDATE t SET a=" + "'x'," * 4900, "." * 20000, "UPDATE " + "a." * 9900, "SET " + "(" * 19000, "\\'" * 10000, "SELECT " * 2800, "-- " * 6000):
+        for done in (True, False):
+            t0 = time.process_time()
+            sqlmask.redact_sql(sql, done)
+            assert time.process_time() - t0 < .5, sql[:20]
 
 
 def test_a_refused_setting_is_named_in_the_audit_log(console):

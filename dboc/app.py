@@ -45,6 +45,7 @@ from .proxysql import adapter as pxa
 from .scheduler import Scheduler
 from .preflight import PREFLIGHT
 from .secrets import SecretStore
+from .sqlmask import redact_sql
 from .ssh import SSHError, SSHManager, known_hosts_match, scan_host_key
 from .topology import valid_name, validate as validate_topology
 
@@ -894,9 +895,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             code, sent = e.code, b.write and isinstance(e, sqlexec.StatementError)
         finally:
             running[u["username"]] -= 1
-        shown = redact_sql(stmt, not err)
         svc.db.audit(u["username"], "sql.write" if b.write else "sql.read", f"{x['host_name']}:{x['port']}",
-                     {"sql": shown[:2000], "as": user_, "error": err if shown == stmt or not err else f"SQL 오류 {code} (문장을 인용할 수 있어 내용은 적지 않음)", "ms": round((time.time() - t0) * 1000), **({"result": "모름 (적용됐을 수 있음)"} if unknown else {})})
+                     {"sql": redact_sql(stmt, not err)[:2000], "as": user_, "error": err and f"SQL 오류 {code if isinstance(code, int) else '번호 없음'}", "ms": round((time.time() - t0) * 1000), **({"result": "모름 (적용됐을 수 있음)"} if unknown else {})})
         if unknown:
             raise HTTPException(504, {"message": err, "unknown": True})
         if err:
@@ -1189,16 +1189,6 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
 
 _COMMENT_RE = re.compile(r"(/\*.*?\*/)|(--[^\n]*)|(#[^\n]*)", re.S)
 _READ_RE = re.compile(r"^\s*(SELECT|SHOW|DESC|DESCRIBE|EXPLAIN|WITH)\b", re.I)
-# The audit log keeps the text of data and table statements and of settings. Any other statement that has a string in it, known or mistyped, may hold a password.
-_PLAIN_STMT_RE = re.compile(r"\s*((SELECT|SHOW|DESC|DESCRIBE|EXPLAIN|WITH|INSERT|REPLACE|UPDATE|DELETE|TRUNCATE|DROP\s+(USER|ROLE)|"
-                            r"(CREATE|ALTER|DROP)\s+(OR\s+REPLACE\s+)?(TEMPORARY\s+)?(TABLE|INDEX|VIEW|DATABASE|SCHEMA))\b|"
-                            r"SET\s+(GLOBAL|SESSION)\s+\w+\s*=\s*(ON|OFF|\d+)\s*\Z)", re.I)
-_SETTING_RE = re.compile(r"\s*SET\s+(GLOBAL|SESSION)\b", re.I)
-_SECRET_WORD_RE = re.compile(r"PASS|PAS+W|PWD|(?<![A-Z])PW|PW(?![A-Z])|IDENTIF|CONNECTION|CRYPT|SECRET|CREDENTIAL|(?<![A-Z])AUTH(?![A-Z])|AUTHENTICATION|TOKEN|"
-                             r"(API|PRIVATE|ACCESS|AUTH)_?KEY|://[^/\s'\"@]*@|SHA\d?\s*\(|MD5|HASH|비밀번호|비번|암호|패스워드", re.I)
-_FIRST_WORDS_RE = re.compile(r"\s*((?:(?:CREATE|ALTER|DROP|RENAME|SET|GRANT|REVOKE|CHANGE|EXECUTE|PREPARE|KILL|CALL|START|STOP|RESET|FLUSH|OR|REPLACE|IMMEDIATE|USER|ROLE|"
-                             r"PASSWORD|SERVER|MASTER|PROCEDURE|FUNCTION|EVENT|TRIGGER|TABLE|SELECT|SHOW|INSERT|UPDATE|DELETE|GLOBAL|SESSION)\b\s*)*)", re.I)
-_TOKEN_RE = re.compile(r"/\*.*?(?:\*/|\Z)|(?:--(?=\s|\Z)|#)[^\n]*|`[^`]*(?:`|\Z)|'(?:[^'\\]|\\.)*(?:'|\\?\Z)|\"(?:[^\"\\]|\\.)*(?:\"|\\?\Z)", re.S)
 
 
 def strip_sql(sql: str) -> str:
@@ -1240,22 +1230,6 @@ def _write_like(text: str) -> bool:
         elif w == "UPDATE" and first_for is not None:
             return True
     return False
-
-
-def redact_sql(stmt: str, done: bool = True) -> str:
-    """The statement for the audit log. done: the server carried it out, so its quotes and names are what they seem to be; otherwise only its first words stay."""
-    if (_PLAIN_STMT_RE.match(stmt) or done and _SETTING_RE.match(stmt)) and not _SECRET_WORD_RE.search(stmt):
-        return stmt
-    if not done:
-        return _FIRST_WORDS_RE.match(stmt).group(1).strip() + " … (비밀번호가 있을 수 있어 나머지는 적지 않음)"
-
-    def hide(m):
-        t, s = m.group(0), m.string
-        if t[0] == "`" or t[0] in "'\"" and ("@" in (s[m.end():m.end() + 1], s[m.start() - 1:m.start()])         # 'user'@'host', or a name alone
-                                             or re.fullmatch(r"[\w.$-]+", t[1:-1]) and re.search(r"\b(USER|ROLE|GRANT|REVOKE|TO|FROM|FOR|EXISTS)\s+$", s[max(0, m.start() - 20):m.start()], re.I)):
-            return t
-        return "'******'" if t[0] in "'\"" else " "
-    return _TOKEN_RE.sub(hide, stmt)
 
 
 def _strip_comments_outside_literals(stmt: str) -> str:
