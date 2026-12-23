@@ -37,6 +37,13 @@ def verified_backup(lab):
     return b
 
 
+def open_by_hand(lab):
+    """Somebody opens db-01 on the server itself, against the advice: a start by itself leaves it closed since a switchover closes its file first."""
+    remove_line(lab, "db-01")
+    lab.n["db-01"].restart()
+    lab.w.links()
+
+
 def restart_plan(lab, name="db-01", action="restart"):
     return lab.job(lab.plan("service-control", host_id=lab.hid[name], action=action))
 
@@ -327,21 +334,21 @@ def test_an_interruption_that_was_settled_long_ago_blocks_nothing(lab):
 
 # ---- the write stop is checked again before the step that cannot be taken back --------------------------------------------------
 
-def test_a_primary_that_restarted_during_the_catch_up_is_not_replaced(lab):
+def test_a_primary_that_was_opened_during_the_catch_up_is_not_replaced(lab):
     lab.cluster()
     lab.w.traffic = True
-    lab.w.fault("call", node=lab.n["db-02"], match="MASTER_GTID_WAIT", call=lab.n["db-01"].restart)
+    lab.w.fault("call", node=lab.n["db-02"], match="MASTER_GTID_WAIT", call=lambda: open_by_hand(lab))
     j = lab.switchover()
     assert j["status"] == "failed" and "다시 쓰기를 받았습니다" in j["error"]
     assert lab.w.writers() == ["db-01"] == [lab.primary()] and lab.w.max_writers == 1 and lab.w.lost_writes(lab.n["db-01"]) == []
 
 
-def test_an_old_primary_that_restarts_while_it_is_demoted_is_closed_again(lab):
+def test_an_old_primary_that_restarts_while_it_is_demoted_stays_closed(lab):
     lab.cluster(proxies=1)
     old = lab.n["db-01"]
-    lab.w.fault("call", node=old, match="cat " + CNF, call=old.restart)
+    lab.w.fault("call", node=old, match="CHANGE MASTER", call=old.restart)
     j = lab.switchover()
-    assert lab.w.writers() == ["db-02"] == [lab.primary()] == lab.n["px-01"].writers(), (j["status"], j["error"])
+    assert lab.w.writers() == ["db-02"] == [lab.primary()] == lab.n["px-01"].writers() and lab.w.max_writers == 1, (j["status"], j["error"])
 
 
 def test_a_primary_that_restarted_after_the_write_stop_is_not_overwritten(lab, monkeypatch):
@@ -490,7 +497,7 @@ def test_a_server_that_was_set_aside_starts_read_only(lab):
 
 def abandoned(lab, ssh=True):
     """db-02 was promoted, then lost; the operator went on with db-01 as documented. ssh=False: db-02's config file could not be closed."""
-    lab.w.fault("died", node=lab.n["db-01"], match="cat " + CNF)
+    lab.w.fault("died-lost", node=lab.n["db-01"], match="^START SLAVE")
     lab.switchover()
     lab.n["db-02"].up = False
     lab.w.links()
@@ -549,11 +556,11 @@ def test_a_candidate_seen_following_the_primary_settles_the_question_for_good(la
     assert lab.go("failover", cluster_id=lab.cid)["status"] == "succeeded" and lab.primary() == "db-03"
 
 
-def test_a_primary_that_restarted_by_itself_does_not_settle_the_question(lab):
+def test_a_primary_that_was_opened_by_hand_does_not_settle_the_question(lab):
     """Nobody made sure that db-02 is off."""
     lab.cluster()
     unknown_switch(lab)
-    lab.n["db-01"].restart()
+    open_by_hand(lab)
     lab.collect()
     lab.n["db-01"].up = False
     lab.w.links()
@@ -764,7 +771,7 @@ def test_a_retry_of_a_job_from_the_released_version_chooses_again(lab):
 # ---- both servers took writes: the operator chooses ---------------------------------------------------------------------------
 
 def both_took_writes(lab, kind):
-    """The promotion of db-02 is unknown, db-01 comes back writable by itself, then db-02 answers."""
+    """The promotion of db-02 is unknown, db-01 comes back writable (by itself, or opened by hand after a switchover), then db-02 answers."""
     lab.cluster(proxies=1)
     if kind == "failover":
         lab.n["db-01"].ssh_up = False       # its config file could not be closed
@@ -773,8 +780,7 @@ def both_took_writes(lab, kind):
     else:
         unknown_switch(lab)
     lab.w.app_write(lab.n["db-02"], 700)
-    lab.n["db-01"].restart()
-    lab.w.links()
+    open_by_hand(lab)
     lab.collect()
     lab.n["db-02"].reach = lab.n["db-02"].ssh_up = True
     lab.collect()
@@ -1114,15 +1120,10 @@ def test_a_job_of_the_released_version_that_failed_after_its_promotion_is_a_ques
 @pytest.mark.parametrize("kind", ["switchover", "failover"])
 def test_keeping_the_old_primary_ends_with_one_writer_everywhere(lab, monkeypatch, kind, own):
     lab.cluster(proxies=1)
-    if kind == "failover":
-        unknown_failover(lab)
-        remove_line(lab, "db-01")
-    else:
-        unknown_switch(lab)
+    (unknown_failover if kind == "failover" else unknown_switch)(lab)
     if own:
         lab.w.app_write(lab.n["db-02"], 700)
-    lab.n["db-01"].restart()
-    lab.w.links()
+    open_by_hand(lab)
     lab.collect()
     lab.n["db-02"].reach = lab.n["db-02"].ssh_up = True
     lab.collect()
@@ -1352,9 +1353,7 @@ def test_an_old_failure_of_the_released_version_is_no_question_once_the_candidat
 def test_the_rest_of_the_order_stays_on_the_screen_until_the_candidate_is_back(lab, monkeypatch, kind, file):
     both_took_writes(lab, kind)
     lab.w.set_read_only(lab.n["db-02"], True)
-    remove_line(lab, "db-01")
-    if file == "closed":
-        lab.n["db-01"].files[CNF] += "read_only = ON\n"
+    lab.n["db-01"].files[CNF] = "[mariadb]\nserver_id = 1001\n" + ("read_only = ON\n" if file == "closed" else "")       # a line of somebody else: DBOC leaves it
 
     def shown():
         return [a["action"] for a in lab.alerts() if "db-02에 '재합류'" in (a["action"] or "")]
@@ -1675,7 +1674,7 @@ def test_no_other_server_is_promoted_next_to_a_candidate_that_refuses_connection
 
 def test_a_switchover_whose_old_primary_never_returns_shows_the_way_to_the_new_one(lab):
     lab.cluster()
-    lab.w.fault("died", node=lab.n["db-01"], match="cat " + CNF)
+    lab.w.fault("died-lost", node=lab.n["db-01"], match="^START SLAVE")
     lab.switchover()
     lab.n["db-01"].up = lab.n["db-01"].ssh_up = False
     lab.w.links()
@@ -1708,7 +1707,7 @@ def test_the_replicas_that_are_linked_still_forbid_a_failover(lab):
 
 def test_taking_the_candidate_after_all_shows_what_is_left_and_its_closed_file(lab):
     lab.cluster(proxies=1)
-    lab.w.fault("died", node=lab.n["db-01"], match="cat " + CNF)
+    lab.w.fault("died-lost", node=lab.n["db-01"], match="^START SLAVE")
     lab.switchover()
     lab.n["db-02"].reach = False            # SQL only: its config file is closed when the operator goes on with db-01
     lab.w.links()
@@ -1740,12 +1739,11 @@ def move_on(lab):
 
 @pytest.mark.parametrize("why", [None, "no SSH", "disk"])
 def test_a_switchover_away_from_an_open_question_closes_the_file_of_the_candidate(lab, why):
-    """db-02 was promoted, the Controller died, db-01 came back writable by itself."""
+    """db-02 was promoted, the Controller died, db-01 was opened by hand."""
     lab.cluster()
-    lab.w.fault("died", node=lab.n["db-01"], match="cat " + CNF)
+    lab.w.fault("died-lost", node=lab.n["db-01"], match="^START SLAVE")
     lab.switchover()
-    lab.n["db-01"].restart()
-    lab.w.links()
+    open_by_hand(lab)
     lab.boot()
     lab.collect()
     lab.n["db-02"].ssh_up, lab.n["db-02"].disk_ro = why != "no SSH", why == "disk"
@@ -1831,13 +1829,12 @@ def test_a_new_primary_whose_file_could_not_be_written_is_recorded_with_what_is_
 
 
 def both_write(lab):
-    """The Controller died right after db-02's file was opened, db-02 took writes, db-01 came back writable by itself."""
+    """The Controller died right after db-02's file was opened, db-02 took writes, db-01 was opened by hand."""
     lab.w.fault("died-lost", node=lab.n["db-02"], match="write ")
     lab.switchover()
     for row in range(700, 703):
         lab.w.app_write(lab.n["db-02"], row)
-    lab.n["db-01"].restart()
-    lab.w.links()
+    open_by_hand(lab)
     lab.w.app_write(lab.n["db-01"], 600)
     lab.boot()
     lab.collect()

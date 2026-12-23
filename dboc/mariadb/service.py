@@ -10,6 +10,7 @@ from ..db import jdumps
 from ..inventory import set_host_state
 from ..jobs import JobContext, JobDefinition, PlanBlocked, Step, StepFailed
 from ..sqlexec import SQLError, query
+from ..ssh import SSHError
 from . import adapter
 
 ACTIONS = {"start": "시작", "stop": "중지", "restart": "재시작", "crash": "장애 주입(kill -9)",
@@ -68,11 +69,16 @@ async def _plan(ctx: JobContext) -> dict:
         notes.append("이 노드는 복제 클러스터의 Primary입니다. 중지 동안 클러스터 쓰기가 멈추고 Replica IO 스레드가 재연결을 시도합니다. "
                      "자동 Failover는 하지 않습니다(L1) — 장시간 장애면 클러스터 화면에서 Failover 계획을 검토하세요.")
     if role == "primary" and action in ("start", "restart"):
-        from .replication import before_opening, loose_candidate, open_action
+        from .replication import before_opening, closed_by_switchover, loose_candidate, members, open_action
         ctx.data["doubt"] = loose_candidate(ctx.db, svc["cluster_id"])
         todo = open_action(ctx.db, svc["cluster_id"])
         if why := await before_opening(ctx, svc["cluster_id"], svc["id"]):
             raise PlanBlocked("다른 서버가 쓰기를 받고 있어 이 Primary를 시작하지 않습니다.", why + ([todo] if todo else []))
+        try:
+            if await closed_by_switchover(ctx, next(m for m in members(ctx.db, svc["cluster_id"]) if m["id"] == svc["id"])):
+                notes.append(f"끝나지 않은 교대가 이 서버의 {adapter.DBOC_CNF}에 적은 read_only = ON을 지우고 시작합니다 — 다시 시작하면 쓰기가 열립니다.")
+        except SSHError:
+            pass                    # the job needs the same connection and says so
         if todo:
             notes.append(f"끝나지 않은 작업이 이 클러스터에 할 일을 남겼습니다. 이 Primary를 다시 시작하면 쓰기가 열릴 수 있으니 그 순서를 먼저 확인하세요: {todo}")
     if role == "replica" and action in ("start", "restart"):

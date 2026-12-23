@@ -102,6 +102,8 @@ def inject(tmp, op, mode, start=switch):
         at = len(lab.w.trace) + op[0]
         if mode == "cancel":
             lab.w.fault("call", at=at, call=lambda: lab.svc.jobs.cancel(jid, "admin1"))
+        elif mode in ("old restarts", "old stops"):         # the old primary, whatever server this statement is for
+            lab.w.fault("call", at=at, call=lambda: by_itself(lab, mode == "old restarts"))
         else:
             lab.w.fault(mode, at=at)
         j = lab.finish(jid)
@@ -119,6 +121,16 @@ def inject(tmp, op, mode, start=switch):
         lab.close()
         assert unscripted == []
         return first, later, summary
+
+
+def by_itself(lab, again):
+    """The old primary stops, and its service manager starts it again: at once, or after the job (World.aftermath)."""
+    old = lab.n["db-01"]
+    old.up = False
+    lab.w.changed(old, "crash")
+    if again:
+        old.restart()
+    lab.w.links()
 
 
 READS = re.compile(r"^(SELECT|SHOW|ssh: (cat|systemctl (is-active|show)))")
@@ -140,3 +152,11 @@ def test_a_fault_anywhere_leaves_one_known_writer_or_a_reason_and_a_way_out(tmp_
     bad = [f"{op[1]} / {op[2]} / {op[3][:70]!r}: {first or later} ({summary})"
            for op, first, later, summary in sweep(tmp_path_factory, FAULTS[name], start) if first or later]
     assert not bad, "\n" + "\n".join(bad)
+
+
+@pytest.mark.parametrize("mode", ["old restarts", "old stops", "crash"])
+def test_an_old_primary_that_starts_again_by_itself_is_no_second_writer(tmp_path_factory, mode):
+    """At every statement of a switchover. "crash": the server that statement is for."""
+    two = [f"{op[1]} / {op[2]} / {op[3][:70]!r}: {first or later} ({summary})"
+           for op, first, later, summary in sweep(tmp_path_factory, mode) if "쓰기 노드 2개" in first + later]
+    assert not two, "\n" + "\n".join(two)

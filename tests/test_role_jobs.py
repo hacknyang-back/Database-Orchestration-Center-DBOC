@@ -134,6 +134,114 @@ def test_a_write_stop_that_is_still_waiting_on_the_server_is_ended_before_writes
     assert lab.w.writers() == ["db-01"]
 
 
+# ---- the old primary is closed for its next start before anybody else is opened ------------------------------------------------
+
+def file_closed(lab, name="db-01"):
+    return "read_only = ON" in lab.n[name].files[CNF]
+
+
+def test_the_file_of_the_old_primary_is_closed_before_writes_stop(lab):
+    """Before the promotion for safety, before the write stop so that it does not last longer."""
+    lab.cluster()
+    assert lab.switchover()["status"] == "succeeded"
+    ops = [(n, t) for n, t, _ in lab.w.trace]
+    assert ops.index(("db-01", f"ssh: write {CNF}")) < ops.index(("db-01", FREEZE)) < ops.index(("db-02", OPEN))
+
+
+def test_an_old_primary_that_restarts_during_the_catch_up_does_not_stop_the_switchover(lab):
+    lab.cluster()
+    lab.w.traffic = True
+    lab.w.fault("call", node=lab.n["db-02"], match="MASTER_GTID_WAIT", call=lab.n["db-01"].restart)
+    j = lab.switchover()
+    assert j["status"] == "succeeded", (j["error"], j["log"])
+    assert lab.w.writers() == ["db-02"] == [lab.primary()] and lab.w.max_writers == 1 and lab.w.lost_writes(lab.n["db-02"]) == []
+
+
+@pytest.mark.parametrize("why", ["disk", "no SSH"])
+def test_nobody_is_promoted_and_no_write_is_stopped_when_the_file_cannot_be_closed(lab, why):
+    lab.cluster()
+    lab.n["db-01"].disk_ro, lab.n["db-01"].ssh_up = why == "disk", why != "no SSH"
+    j = lab.switchover()
+    said = [t for n, t, _ in lab.w.trace if FREEZE in t or (n == "db-02" and OPEN in t)]
+    assert j["status"] == "failed" and said == [] and lab.w.writers() == ["db-01"] == [lab.primary()]
+    assert "승격하지 않습니다" in j["error"] and "Failover" in j["log"], j["log"]
+    assert not file_closed(lab) and lab.alerts() == []
+
+
+@pytest.mark.parametrize("how", ["failed", "cancelled"])
+def test_a_switchover_that_goes_back_opens_the_file_again(lab, how):
+    lab.cluster()
+    before = lab.n["db-01"].files[CNF]
+    lab.jid = lab.plan("switchover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])
+    if how == "failed":
+        lab.w.fault("refused", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
+    else:
+        cancel_at(lab, "db-01", FREEZE)
+    assert lab.finish(lab.jid)["status"] == how
+    assert "db-01" in [n for n, t, _ in lab.w.trace if t == f"ssh: write {CNF}"] and before.strip() in lab.n["db-01"].files[CNF]
+    lab.n["db-01"].restart()
+    assert lab.w.writers() == ["db-01"] == [lab.primary()]
+
+
+def test_going_back_opens_writes_before_it_connects_for_the_file(lab):
+    """Applications wait, and an SSH connection may have to wait for a free slot."""
+    lab.cluster()
+    lab.w.fault("refused", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
+    lab.switchover()
+    ops = [(n, t) for n, t, _ in lab.w.trace]
+    assert ops.index(("db-01", OPEN)) < max(i for i, x in enumerate(ops) if x == ("db-01", f"ssh: write {CNF}")) and not file_closed(lab)
+
+
+def test_a_line_that_could_not_be_taken_back_is_reported_and_a_start_through_dboc_removes_it(lab):
+    lab.cluster()
+    lab.w.fault("call", node=lab.n["db-01"], match=FREEZE, call=lambda: setattr(lab.n["db-01"], "ssh_up", False))
+    lab.w.fault("refused", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
+    j = lab.switchover()
+    assert j["status"] == "failed" and lab.w.writers() == ["db-01"], "writes do not wait for the file"
+    a = j["result"]["attention"]["action"]
+    assert CNF in a and "읽기 전용으로 시작" in a
+    lab.n["db-01"].ssh_up = True
+    lab.n["db-01"].restart()                        # by itself, before anybody did that
+    lab.w.links()
+    assert lab.w.writers() == []
+    assert any(x["what"] == "쓰기 가능한 노드 없음" and "db-01의 MariaDB를 DBOC에서 다시 시작" in x["action"] for x in lab.alerts())
+    jid = lab.plan("service-control", host_id=lab.hid["db-01"], action="restart")
+    assert any(CNF in n and "read_only = ON" in n for n in lab.job(jid)["plan"]["notes"]), "the plan says what it changes"
+    assert lab.finish(jid)["status"] == "succeeded" and lab.w.writers() == ["db-01"] and not file_closed(lab)
+
+
+@pytest.mark.parametrize("mode,node", [("cut-lost", "db-02"), ("refused", "db-01")], ids=["promotion unknown", "demotion failed"])
+def test_an_old_primary_stays_closed_when_the_switchover_ended_halfway(lab, mode, node):
+    lab.cluster(proxies=1)
+    lab.w.fault(mode, node=lab.n[node], match=OPEN if node == "db-02" else "^STOP ALL")
+    j = lab.switchover()
+    assert j["status"] == "failed" and lab.w.writers() == ["db-02"]
+    if node == "db-01":                             # known to be closed: no warning about a second writer
+        a = j["result"]["attention"]["action"]
+        assert "'재합류'" in a and "쓰기 가능으로 시작" not in a
+    lab.n["db-01"].restart()
+    lab.w.links()
+    assert lab.w.writers() == ["db-02"] and lab.w.max_writers == 1
+
+
+def test_a_start_leaves_a_line_that_somebody_else_wrote(lab):
+    lab.cluster()
+    lab.n["db-01"].files[CNF] += "read_only = ON\n"
+    assert service(lab, "db-01")["status"] == "succeeded" and file_closed(lab) and lab.w.writers() == []
+
+
+def test_a_start_that_cannot_open_the_file_changes_nothing(lab):
+    lab.cluster()
+    lab.w.fault("died", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
+    lab.switchover()
+    lab.boot()
+    lab.n["db-01"].disk_ro, pid = True, lab.n["db-01"].pid
+    j = service(lab, "db-01")
+    assert j["status"] == "failed" and lab.n["db-01"].pid == pid
+    lab.n["db-01"].disk_ro = False
+    assert service(lab, "db-01")["status"] == "succeeded" and lab.w.writers() == ["db-01"]
+
+
 # ---- cancel ----------------------------------------------------------------------------------------------------------------
 
 def cancel_at(lab, node, match, nth=1):

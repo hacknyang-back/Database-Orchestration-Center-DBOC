@@ -29,7 +29,7 @@ from ..jobs import JobContext, JobDefinition, PlanBlocked, Step, StepFailed
 from ..preflight import controller_identity, evaluate, gather_facts
 from ..secrets import generate_password
 from ..sqlexec import SQLError, query, session
-from ..ssh import q
+from ..ssh import SSHError, q
 from ..topology import next_server_id
 from . import adapter
 from .deploy import MARKER, _steps as deploy_steps, read_marker, unfinished
@@ -189,9 +189,9 @@ async def ensure_repl_accounts(ctx: JobContext, cluster_id: int, ms: list[dict])
     return "; ".join(done) + (" (신규 비밀번호 저장)" if new else " (기존 비밀번호)")
 
 
-async def set_cnf_role(ctx: JobContext, m: dict, role: str) -> str:
+async def set_cnf_role(ctx: JobContext, m: dict, role: str, by: str = "") -> str:
     """Persist the role in 60-dboc.cnf (backup first): replica → read_only=ON; primary → no read_only line.
-    Takes effect at the next restart; the live value is set separately with SET GLOBAL."""
+    Takes effect at the next restart; the live value is set separately with SET GLOBAL. by: who closed a server that is still the primary."""
     async with await ctx.engine.ssh.connect(host_row(ctx.db, m["host_id"]), log=ctx.log) as c:
         r = await c.run(f"cat {adapter.DBOC_CNF}", sudo=True, log=False)
         if not r.ok:
@@ -200,7 +200,7 @@ async def set_cnf_role(ctx: JobContext, m: dict, role: str) -> str:
                  if not re.match(r"\s*(read_only|relay_log|relay_log_recovery)\s*=", l) and not l.startswith("# Replication (role:")]
         while lines and not lines[-1].strip():
             lines.pop()
-        lines += ["", f"# Replication (role: {role})", "relay_log = mariadb-relay-bin", "relay_log_recovery = ON"]
+        lines += ["", f"# Replication (role: {role}{by})", "relay_log = mariadb-relay-bin", "relay_log_recovery = ON"]
         if role == "replica":
             lines.append("read_only = ON")
         new = "\n".join(lines) + "\n"
@@ -210,6 +210,13 @@ async def set_cnf_role(ctx: JobContext, m: dict, role: str) -> str:
         await c.run(f"install -d -m 0700 {adapter.DBOC_BACKUP_DIR} && cp -p {adapter.DBOC_CNF} {adapter.DBOC_BACKUP_DIR}/60-dboc.cnf.{ts}", sudo=True)
         await c.write_file(adapter.DBOC_CNF, new, mode="0644")
     return f"{m['host_name']}: 60-dboc.cnf role={role} (이전 파일 {adapter.DBOC_BACKUP_DIR}/60-dboc.cnf.{ts})"
+
+
+async def closed_by_switchover(ctx: JobContext, m: dict) -> bool:
+    """A switchover closed this server for its next start and did not take that back. A line that somebody else wrote does not count."""
+    async with await ctx.engine.ssh.connect(host_row(ctx.db, m["host_id"]), log=ctx.log) as c:
+        r = await c.run(f"cat {adapter.DBOC_CNF}", sudo=True, log=False)
+        return bool(re.search(r"^# Replication \(role: replica, switchover #\d+\)", r.stdout, re.M))
 
 
 async def point_to(ctx: JobContext, m: dict, source: dict, *, slave_pos: str | None) -> dict:
@@ -807,10 +814,11 @@ async def _switch_plan(ctx: JobContext) -> dict:
         "current": {"primary": prim["host_name"], "gtid_binlog_pos": pst["gtid_binlog_pos"],
                     "candidate_slave_pos": cst["gtid_slave_pos"], "candidate_gtid_behind": adapter.gtid_behind(pst["gtid_binlog_pos"], cst["gtid_slave_pos"])},
         "changes": [
-            {"kind": "freeze", "detail": f"{prim['host_name']}: SET GLOBAL read_only=ON, GTID 위치 고정 확인 (쓰기 중단 시작)"},
-            {"kind": "catch-up", "detail": f"{cand['host_name']}: MASTER_GTID_WAIT(고정 위치) — 도달하지 못하면 중단하고 read_only를 되돌림"},
+            {"kind": "freeze", "detail": f"{prim['host_name']}: 60-dboc.cnf role=replica (read_only=ON — 도중에 스스로 다시 시작해도 쓰기를 받지 않음. 기록하지 못하면 전환하지 않음), "
+                                         "SET GLOBAL read_only=ON, GTID 위치 고정 확인 (쓰기 중단 시작)"},
+            {"kind": "catch-up", "detail": f"{cand['host_name']}: MASTER_GTID_WAIT(고정 위치) — 도달하지 못하면 중단하고 설정 파일과 read_only를 되돌림"},
             {"kind": "promote", "detail": f"{cand['host_name']}: STOP SLAVE, RESET SLAVE ALL, read_only=OFF, 60-dboc.cnf role=primary"},
-            {"kind": "demote", "detail": f"{prim['host_name']}: gtid_slave_pos=자신의 binlog 위치, CHANGE MASTER → {cand['host_name']}, 60-dboc.cnf role=replica"},
+            {"kind": "demote", "detail": f"{prim['host_name']}: gtid_slave_pos=자신의 binlog 위치, CHANGE MASTER → {cand['host_name']}"},
         ] + [{"kind": "repoint", "detail": f"{m['host_name']}: CHANGE MASTER → {cand['host_name']} (slave_pos 유지)"} for m in others] + [
             {"kind": "verify", "detail": "새 Primary 쓰기 → 모든 노드 GTID 도달·스레드·read_only·errant 확인"}],
         "downtime": "쓰기 중단: read_only 설정부터 승격까지 (보통 수 초). 애플리케이션 연결 전환은 아직 자동화되지 않음 (ProxySQL은 4차) — 새 Primary 주소로 재연결 필요.",
@@ -848,7 +856,13 @@ def _switch_steps(ctx: JobContext) -> list[Step]:
 
     async def freeze(ctx: JobContext):
         ms, old, cand = ms_()
-        ctx.data["frozen"] = True       # before the statement: without a reply it may still have been applied
+        ctx.data.update(frozen=True, old_closed=False)      # before the first change: without a reply it may still have been applied
+        try:                            # first, while writes go on: from here on it cannot start writable next to the candidate, whoever starts it
+            msg = await set_cnf_role(ctx, old, "replica", f", switchover #{ctx.job_id}")
+        except (StepFailed, SSHError) as e:
+            raise StepFailed(f"{old['host_name']}의 설정 파일을 읽기 전용으로 바꾸지 못했습니다({e}) — 전환 도중 스스로 다시 시작하면 쓰기 노드가 둘이 될 수 있어 승격하지 않습니다",
+                             f"SSH 연결과 디스크를 확인한 뒤 다시 계획하세요. 고칠 수 없으면 {old['host_name']}의 MariaDB를 중지하거나 서버를 끈 뒤 Failover 계획을 만드세요.") from e
+        ctx.data["old_closed"] = True
         await admin(ctx, old, "SET GLOBAL read_only=ON")
         prev, stable_since = None, None
         deadline = time.monotonic() + 20
@@ -857,7 +871,7 @@ def _switch_steps(ctx: JobContext) -> list[Step]:
             if pos == prev:
                 if time.monotonic() - stable_since >= 3:
                     ctx.data["freeze_pos"] = pos
-                    return f"{old['host_name']} read_only=ON, GTID {pos} 3초간 고정"
+                    return f"{old['host_name']} read_only=ON, GTID {pos} 3초간 고정; {msg}"
             else:
                 prev, stable_since = pos, time.monotonic()
             await asyncio.sleep(1)
@@ -892,10 +906,8 @@ def _switch_steps(ctx: JobContext) -> list[Step]:
         ms, old, cand = ms_()
         ost = await node_status(ctx, old)
         await point_to(ctx, old, cand, slave_pos=ost["gtid_binlog_pos"])
-        msg = await set_cnf_role(ctx, old, "replica")
-        await set_writable(ctx, old, False)     # until that line was written a restart by itself opened it again
         ctx.data["demoted"] = True
-        return f"{old['host_name']} → {cand['host_name']} 복제 (slave_pos={ost['gtid_binlog_pos']}); {msg}"
+        return f"{old['host_name']} → {cand['host_name']} 복제 (slave_pos={ost['gtid_binlog_pos']})"
 
     async def repoint(ctx: JobContext):
         ms, old, cand = ms_()
@@ -1076,13 +1088,13 @@ def _open_question(db, op: dict, detail: str = "") -> tuple[str, str]:
     return why, _both_action(*names) if op["result"].get("reopened") else action
 
 
-def _after_promotion(old: str, cand: str, left: list[str], demoted: bool, cand_cnf: bool, proxy: bool = False) -> str:
-    """What is left to do once the candidate is the recorded primary."""
+def _after_promotion(old: str, cand: str, left: list[str], demoted: bool, cand_cnf: bool, proxy: bool = False, closed: bool = False) -> str:
+    """What is left to do once the candidate is the recorded primary. closed: the old one is known to start read-only."""
     out = f"{', '.join(left)}에 '재합류'를 실행하세요(한 대씩)." if left else "'복제·일관성 점검'으로 복제를 확인하세요."
-    if not demoted:
+    if not demoted and not closed:
         out += f" 그 전에는 {old}의 MariaDB를 서버에서 직접 다시 시작하지 마세요 — 쓰기 가능으로 시작해 쓰기 노드가 둘이 될 수 있습니다."
-        if proxy:
-            out += f" 접속 계층은 아직 이 기록대로 바뀌지 않았습니다 — 접속 계층 '재구성'을 먼저 실행하세요."
+    if not demoted and proxy:
+        out += " 접속 계층은 아직 이 기록대로 바뀌지 않았습니다 — 접속 계층 '재구성'을 먼저 실행하세요."
     if not cand_cnf:
         out += (f" {cand}의 {adapter.DBOC_CNF}에 read_only = ON이 남아 있을 수 있습니다 — 그 줄을 지우지 않으면 다시 시작한 뒤 쓰기가 막힙니다"
                 "(이미 막혔으면 줄을 지우고 다시 시작).")
@@ -1095,12 +1107,24 @@ def _reopen_action(old: str) -> str:
 
 
 async def _reopen(ctx: JobContext, old: dict, why: str) -> None:
+    left = closed = None
     try:
-        await set_writable(ctx, old, True)
+        await set_writable(ctx, old, True)      # first: applications wait, and SSH may take a while
+        ctx.log("warn", f"{why} — {old['host_name']} read_only=OFF 확인 (쓰기 재개).")
     except StepFailed as e:
-        ctx.attention(f"{why} — {old['host_name']}의 쓰기를 다시 열었는지 확인하지 못했습니다: {e}", _reopen_action(old["host_name"]))
-        return
-    ctx.log("warn", f"{why} — {old['host_name']} read_only=OFF 확인 (쓰기 재개).")
+        closed = e
+    if "old_closed" in ctx.data:                # this job wrote into its file, or tried to
+        try:
+            if await closed_by_switchover(ctx, old):
+                ctx.log("info", await set_cnf_role(ctx, old, "primary"))
+        except (StepFailed, SSHError) as e:
+            left = e
+    if closed:
+        ctx.attention(f"{why} — {old['host_name']}의 쓰기를 다시 열었는지 확인하지 못했습니다: {closed}", _reopen_action(old["host_name"]))
+    elif left:
+        ctx.attention(f"{old['host_name']}는 지금 쓰기를 받고 있지만, {adapter.DBOC_CNF}에 이 작업이 적은 read_only = ON이 남아 있을 수 있습니다: {left}",
+                      f"{old['host_name']}의 {adapter.DBOC_CNF}에서 read_only = ON 줄을 지우세요(지금 다시 시작할 필요는 없습니다). 그 전에 스스로 다시 시작하면 읽기 전용으로 시작합니다 — "
+                      f"그때는 {old['host_name']}의 MariaDB를 DBOC에서 다시 시작하세요.")
 
 
 async def _done_but_unverified(ctx: JobContext, cand: dict) -> None:
@@ -1148,7 +1172,7 @@ async def _promotion_stays(ctx: JobContext, ms: list[dict], old: dict, cand: dic
             follows = False
         if not follows:
             left.append(m["host_name"])
-    todo = {"demoted": demoted, "cand_cnf": bool(ctx.data.get("cand_cnf")), "proxy": False}
+    todo = {"demoted": demoted, "cand_cnf": bool(ctx.data.get("cand_cnf")), "proxy": False, "closed": bool(ctx.data.get("old_closed"))}
     ctx.result.update(left=left, todo=todo)
     from ..proxysql.jobs import sync_backends
     await sync_backends(ctx, int(ctx.params["cluster_id"]))
@@ -1208,7 +1232,8 @@ def _switch_interrupted(db, job: dict, started: set[str]):
     old, cand = _names(db, job)
     if "promote" in started:
         return _unknown_switch(old, cand)
-    return f"Switchover가 승격 전에 멈췄습니다 — {old}의 쓰기가 멈춘 채일 수 있습니다(쓰기 가능한 노드 없음).", _reopen_action(old)
+    return (f"Switchover가 승격 전에 멈췄습니다 — {old}의 쓰기가 멈춘 채일 수 있습니다(쓰기 가능한 노드 없음). "
+            f"지금 쓰기를 받고 있어도 스스로 다시 시작하면 읽기 전용으로 시작할 수 있습니다."), _reopen_action(old)
 
 
 ROLE_JOBS = "('switchover','failover','rejoin','restore','galera-create')"     # jobs that stop or move writes
@@ -1327,7 +1352,7 @@ def open_action(db, cid: int, types: str = ROLE_JOBS) -> str | None:
                                              "AND j.started_at>?", (cid, r.get("asof") or j["started_at"]))}
         old, cand = _names(db, j)
         left, t = [n for n in r.get("left", []) if n not in back], r["todo"]
-        action = _after_promotion(old, cand, left, t["demoted"] or old in back, t["cand_cnf"], t["proxy"]) if left or not t["cand_cnf"] else None
+        action = _after_promotion(old, cand, left, t["demoted"] or old in back, t["cand_cnf"], t["proxy"], t.get("closed", False)) if left or not t["cand_cnf"] else None
     return f"{action} (작업 #{j['id']})" if action else None
 
 
@@ -1422,14 +1447,18 @@ async def _open_servers(ctx: JobContext, ms: list[dict]) -> dict[str, str]:
 
 async def before_opening(ctx: JobContext, cid: int, sid: int, close: bool = False) -> list[str]:
     """The recorded primary is about to be started, and starts writable: why not now (another member accepts writes and this one does not yet).
-    close: the operator goes on with it, so a candidate that is not accounted for must not start writable any more, whoever starts it."""
+    close: the operator goes on with it, so a candidate that is not accounted for must not start writable any more, whoever starts it, and
+    the line of a switchover that ended without a promotion goes out of its own file."""
     ms = members(ctx.db, cid)
-    if not await _open_now(ctx, next(m for m in ms if m["id"] == sid)):
+    prim = next(m for m in ms if m["id"] == sid)
+    if not await _open_now(ctx, prim):
         if open_ := await _open_servers(ctx, [m for m in ms if m["id"] != sid]):
             return [f"{n}가 {why} — 쓰기 노드가 둘이 될 수 있습니다. {n}의 MariaDB를 먼저 중지하세요(DBOC에서 중지하거나 서버를 끔)." for n, why in open_.items()]
     for m in ms:
         if close and m["id"] == loose_candidate(ctx.db, cid) and await _close_file(ctx, m):
             _note(ctx.db, _loose_promotion(ctx.db, cid)[0], shut=True)      # to be told if it becomes the primary after all
+    if close and await closed_by_switchover(ctx, prim):
+        ctx.log("info", await set_cnf_role(ctx, prim, "primary"))           # an error stops the start: it would come back read-only
     return []
 
 
