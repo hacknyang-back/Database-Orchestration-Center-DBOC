@@ -838,9 +838,9 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         stmt = strip_sql(b.sql)
         if not stmt:
             raise HTTPException(400, "빈 SQL")
-        if ";" in stmt.rstrip(";"):
-            raise HTTPException(400, "한 번에 하나의 문장만 실행할 수 있습니다")
         stmt = stmt.rstrip(";").strip()
+        if ";" in stmt and ";" in _strip_comments_outside_literals(stmt):
+            raise HTTPException(400, "한 번에 하나의 문장만 실행할 수 있습니다")
         read_kind = is_read_statement(stmt)
         if b.write:
             if u["role"] not in CHANGE_ROLES:
@@ -876,17 +876,21 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
                                                 is_model_primary=is_primary, timeout=10, max_rows=1000)
             else:
                 r = await _read_only_query(x["address"], x["port"], user_, pw, stmt)
-            err = None
+            err, unknown = None, False
         except sqlexec.WriteRefused as e:
             svc.db.audit(u["username"], "sql.write-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt)[:2000], "reason": str(e)})
             raise HTTPException(409, str(e))
         except sqlexec.SQLError as e:
-            r, err = None, str(e)
+            r, err, unknown = None, str(e), b.write and isinstance(e, sqlexec.ResultUnknown)
         svc.db.audit(u["username"], "sql.write" if b.write else "sql.read", f"{x['host_name']}:{x['port']}",
-                     {"sql": redact_sql(stmt)[:2000], "as": user_, "error": err, "ms": round((time.time() - t0) * 1000)})
+                     {"sql": redact_sql(stmt)[:2000], "as": user_, "error": err, "ms": round((time.time() - t0) * 1000), **({"result": "모름 (적용됐을 수 있음)"} if unknown else {})})
+        if unknown:
+            raise HTTPException(504, {"message": err, "unknown": True})
         if err:
             raise HTTPException(400, err)
-        return {"columns": r.columns, "rows": r.rows, "rowcount": r.rowcount, "truncated": r.truncated,
+        # a browser reads numbers as doubles: larger integers go as text
+        rows = [[str(v) if isinstance(v, int) and abs(v) > 2 ** 53 - 1 else v for v in row] for row in r.rows]
+        return {"columns": r.columns, "rows": rows, "rowcount": r.rowcount, "truncated": r.truncated,
                 "duration_ms": round(r.duration * 1000, 1), "executed_as": user_, "host": x["host_name"]}
 
     # ---- access layer: ProxySQL (phase 4) ------------------------------------------------
@@ -1262,18 +1266,19 @@ async def _read_only_query(host, port, user, pw, stmt):
         conn = sqlexec._connect(host, port, user, pw, None, 10)
         try:
             with conn.cursor() as cur:
-                cur.execute("SET SESSION max_statement_time=30")
+                # shortcut: a SELECT with a large LIMIT of its own is still read whole; use an unbuffered cursor when that happens
+                cur.execute("SET SESSION max_statement_time=30, sql_select_limit=1001")
                 cur.execute("START TRANSACTION READ ONLY")
-                try:
-                    cur.execute(stmt)
-                except pymysql.err.MySQLError as e:
-                    raise sqlexec.SQLError(f"SQL 오류 {e.args[0]}: {e.args[1] if len(e.args) > 1 else e}", e.args[0]) from e
+                cur.execute(stmt)
                 cols = [d[0] for d in cur.description] if cur.description else []
                 fetched = cur.fetchmany(1001) if cur.description else []
                 rows = [[sqlexec._jsonable(v) for v in r] for r in fetched[:1000]]
                 rc = cur.rowcount
                 cur.execute("ROLLBACK")
                 return sqlexec.SQLResult(cols, rows, rc, time.monotonic() - t0, len(fetched) > 1000)
+        except pymysql.err.MySQLError as e:
+            code = e.args[0] if e.args else None
+            raise sqlexec.SQLError(f"SQL 오류 {code}: {e.args[1] if len(e.args) > 1 else e}", code) from e
         finally:
             conn.close()
 

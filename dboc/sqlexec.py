@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from dataclasses import dataclass
 
@@ -13,6 +14,13 @@ class SQLError(Exception):
     def __init__(self, message: str, code: int | None = None):
         super().__init__(message)
         self.code = code
+
+
+class ResultUnknown(SQLError):
+    """The statement was sent, and no answer says whether it was applied."""
+
+
+_CUT_SHORT = (1053, 1180, 1927)     # from the server, but no verdict on the statement: shutdown, error during COMMIT, connection killed
 
 
 @dataclass
@@ -45,7 +53,8 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows)
                 cur.execute(sql, params)
             except pymysql.err.MySQLError as e:
                 code = e.args[0] if e.args else None
-                raise SQLError(f"SQL 오류 {code}: {e.args[1] if len(e.args) > 1 else e}", code) from e
+                kind = ResultUnknown if not code or 2000 <= code < 3000 or code in _CUT_SHORT else SQLError     # 2xxx: the client's own codes
+                raise kind(f"SQL 오류 {code}: {e.args[1] if len(e.args) > 1 else e}", code) from e
             cols = [d[0] for d in cur.description] if cur.description else []
             rows, truncated = [], False
             if cur.description:
@@ -54,8 +63,9 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows)
                 rows = [list(_jsonable(v) for v in r) for r in fetched[:max_rows]]
             warnings = None
             if cur.warning_count if hasattr(cur, "warning_count") else False:
-                cur.execute("SHOW WARNINGS")
-                warnings = [list(r) for r in cur.fetchall()]
+                with contextlib.suppress(pymysql.err.MySQLError):       # the statement itself is done
+                    cur.execute("SHOW WARNINGS")
+                    warnings = [list(r) for r in cur.fetchall()]
             return SQLResult(cols, rows, cur.rowcount, time.monotonic() - t0, truncated, warnings)
     finally:
         conn.close()

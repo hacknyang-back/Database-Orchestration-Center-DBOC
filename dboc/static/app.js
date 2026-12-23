@@ -27,7 +27,7 @@ async function api(path, opts = {}) {
   const r = await fetch("/api" + path, o);
   let data = null;
   try { data = await r.json(); } catch { /* empty */ }
-  if (r.status === 401 && path !== "/login") { showLogin(); throw new Error("로그인이 필요합니다"); }
+  if (r.status === 401 && path !== "/login") { showLogin(); const e = new Error("로그인이 필요합니다"); e.status = 401; throw e; }
   if (!r.ok) {
     const d = data && data.detail;
     const msg = typeof d === "string" ? d : d && d.message ? d.message + (d.reasons && d.reasons.length ? "\n• " + d.reasons.join("\n• ") : "") : `HTTP ${r.status}`;
@@ -1246,13 +1246,18 @@ async function viewSQL(v) {
   $("#mode-w", v).addEventListener("click", () => setMode(true));
   $("#svc", v).addEventListener("change", () => setMode(false));
   const run = async () => {
-    const write = $("#write", v).checked;
-    if (write && !confirm("쓰기 모드로 실행합니다. 데이터나 스키마가 바뀔 수 있습니다. 계속할까요?")) return;
+    const write = $("#write", v).checked, sql = $("#sql", v).value, name = $("#svc", v).selectedOptions[0].textContent, head = sql.trim();
+    if (write && !confirm(`${name}\n\n${head.slice(0, 80)}${head.length > 80 ? "…" : ""}\n\n쓰기 모드로 실행합니다. 데이터나 스키마가 바뀔 수 있습니다. 계속할까요?`)) return;
     $("#run", v).disabled = true;
-    try { const r = await api("/sql", { method: "POST", body: { service_id: +$("#svc", v).value, sql: $("#sql", v).value, write } });
+    try { const r = await api("/sql", { method: "POST", body: { service_id: +$("#svc", v).value, sql, write } });
       $("#res", v).innerHTML = `<section class="panel flush"><div class="resmeta"><span>${esc(r.host)}</span><span>실행 계정 <span class="mono">${esc(r.executed_as)}</span></span><span class="num">${r.duration_ms}ms</span><span>${r.columns.length ? `${r.rows.length}행${r.truncated ? " (1000행에서 잘림)" : ""}` : `영향 받은 행 ${r.rowcount}`}</span></div>
         ${r.columns.length ? `<div class="resgrid"><table><thead><tr>${r.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${r.rows.map((row) => `<tr>${row.map((x) => x === null ? '<td class="null">NULL</td>' : `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : ""}</section>`;
-    } catch (e) { $("#res", v).innerHTML = `<div class="callout bad"><b>실행하지 않았습니다</b><pre>${esc(e.message)}</pre></div>`; }
+    } catch (e) {
+      /* only the Controller's own refusals say that nothing was applied: a lost connection, a timeout or a 5xx does not */
+      const refused = [400, 401, 403, 404, 409, 422].includes(e.status);
+      $("#res", v).innerHTML = refused ? `<div class="callout bad"><b>실행하지 않았습니다</b><pre>${esc(e.message)}</pre></div>`
+        : !write ? `<div class="callout bad"><b>결과를 받지 못했습니다</b><pre>${esc(e.message)}</pre></div>`
+        : `<div class="callout bad"><b>결과를 모릅니다. 적용됐을 수 있습니다</b><p>${esc(name)}에서 데이터를 확인한 뒤 다시 실행하세요. 감사 로그(관리자)에 이 문장이 오류 없이 남아 있으면 적용된 것입니다. 기록이 없거나 '모름'이면 데이터로만 알 수 있습니다.</p><pre>${esc(e.message)}</pre></div>`; }
     finally { $("#run", v).disabled = false; }
   };
   $("#run", v).addEventListener("click", run);
