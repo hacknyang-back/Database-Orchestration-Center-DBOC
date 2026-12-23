@@ -256,7 +256,7 @@ export async function viewProxy(v, id, helpers) {
   const adm = H.me().role === "admin", can = H.canChange();
   const roles = d.role_jobs || [];
   v.innerHTML = `${H.page(`접속 계층 ${e(d.name)}`, `ProxySQL ${e(d.series || "")} → <a href="#/topology">${e(d.cluster?.name)}</a> (${e(d.cluster?.topology)}). 앱 접속 주소: <span class="mono">${e(d.instances.map((i) => `${i.address}:${i.port}`).join(", "))}</span>`,
-      `${lv(d.status === "active" ? d.verdict : "none", true)}<span class="small muted" id="pxage">${d.observed_age_s == null ? "관측 없음" : `관측 ${Math.round(d.observed_age_s)}초 전 · ${d.interval_s}초 간격`}</span>`)}
+      `<span id="pxlv">${lv(d.status === "active" ? d.verdict : "none", true)}</span><span class="small muted" id="pxage">${d.observed_age_s == null ? "관측 없음" : `관측 ${Math.round(d.observed_age_s)}초 전 · ${d.interval_s}초 간격`}</span>`)}
     ${d.status !== "active" ? `<div class="callout bad">계층 상태 ${e(d.status)} — 구축 작업이 끝나지 않았습니다. 같은 클러스터·서버로 다시 계획하면 끝난 단계는 건너뜁니다.</div>` : ""}
     ${d.stale_topology ? `<div class="callout bad"><b>재구성 필요</b> — 이 계층은 ${e(d.topology)}용으로 구성되어 있는데 클러스터는 지금 ${e(d.cluster?.topology)}입니다. ${adm ? '<button class="primary" data-reconf>지금 재구성 계획</button>' : ""}</div>` : ""}
     <div id="pxlive">${live(d)}</div>
@@ -295,8 +295,11 @@ export async function viewProxy(v, id, helpers) {
     if (!location.hash.startsWith(`#/proxy/${id}`)) return;
     try { const n = await H.api(`/proxies/${id}`), busy = v.querySelector("#pxlive select:focus, #pxlive input:focus");
       v.querySelector("#pxage").textContent = n.observed_age_s == null ? "관측 없음" : `관측 ${Math.round(n.observed_age_s)}초 전 · ${n.interval_s}초 간격${busy ? " · 아래 표는 선택하는 동안 멈춤" : ""}`;
+      v.querySelector("#pxlv").innerHTML = lv(n.status === "active" ? n.verdict : "none", true);
       if (busy) return;
+      const chosen = [...v.querySelectorAll("[data-psact]")].map((s) => [s.dataset.psact, s.value]);
       v.querySelector("#pxlive").innerHTML = live(n); v.querySelector("#pxev").innerHTML = events(n);
+      for (const [i, x] of chosen) { const s = v.querySelector(`[data-psact="${i}"]`); if (s) s.value = x; }
       bind(); } catch { /* next tick */ }
   }, 5000);
 }

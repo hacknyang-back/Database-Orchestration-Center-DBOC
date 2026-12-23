@@ -81,8 +81,10 @@ def validate(db: Database, cluster_id: int | None = None, stale_s: float = 30) -
         now = {s["host_name"]: o.get("read_only") if (o := jloads(s["observed_json"], {}) or {}).get("sql_ok") and time.time() - (s["observed_at"] or 0) <= stale_s
                else None for s in ms}
         writers, unknown = [n for n, ro in now.items() if ro == "OFF"], [n for n, ro in now.items() if ro is None]
-        out.append({"rule": f"{c['name']}: 쓰기 가능 노드 1대", "level": "block" if len(writers) > 1 or not (writers or unknown) else "warn" if unknown else "pass",
-                    "detail": (f"쓰기 가능(read_only=OFF): {', '.join(writers)}" if writers else "쓰기 가능한 노드가 없습니다" if not unknown else "쓰기 가능으로 관측된 노드 없음")
+        none, ours = not (writers or unknown), c["mode"] == "managed"       # an imported replica alone: its primary may be a server DBOC does not know
+        out.append({"rule": f"{c['name']}: 쓰기 가능 노드 1대", "level": "block" if len(writers) > 1 or none and ours else "warn" if unknown else "info" if none else "pass",
+                    "detail": (f"쓰기 가능(read_only=OFF): {', '.join(writers)}" if writers else "쓰기 가능한 노드가 없습니다" if none and ours
+                               else "가져온 서버 중 쓰기 가능한 노드가 없습니다. Primary가 DBOC에 등록되지 않은 서버일 수 있습니다" if none else "쓰기 가능으로 관측된 노드 없음")
                     + (" — 둘 이상이 쓰기를 받습니다 (split-brain 위험)" if len(writers) > 1 else "") + (f". 미측정: {', '.join(unknown)}" if unknown else "")})
         doms = {s["gtid_domain_id"] for s in ms}
         out.append({"rule": f"{c['name']}: 구성원 GTID 도메인 일치", "level": "pass" if len(doms) == 1 else "warn",
@@ -94,8 +96,9 @@ def validate(db: Database, cluster_id: int | None = None, stale_s: float = 30) -
                     "detail": f"{n}대" + (" — 3대 미만은 한 대 장애로 쿼럼 상실" if n < 3 else " — 짝수는 반반 분할 시 양쪽 모두 쿼럼 상실" if n % 2 == 0 else " (홀수)")})
         obs = (jloads(c["observed_json"], {}) or {}).get("galera") or {}
         q = obs.get("quorum") or {}
-        out.append({"rule": f"{c['name']}: Primary Component 하나", "level": {"split": "block", "healthy": "pass"}.get(q.get("verdict"), "warn"),
-                    "detail": f"관측 판정 {q.get('verdict') or '미측정'}, Primary 구성원 {q.get('primary_members')}"})
+        old = time.time() - (obs.get("ts") or 0) > stale_s
+        out.append({"rule": f"{c['name']}: Primary Component 하나", "level": "warn" if old else {"split": "block", "healthy": "pass"}.get(q.get("verdict"), "warn"),
+                    "detail": f"관측 판정 {q.get('verdict') or '미측정'}, Primary 구성원 {q.get('primary_members')}" + (". 관측이 오래됨: 지금 상태가 아닐 수 있습니다" if old and obs else "")})
     return out
 
 

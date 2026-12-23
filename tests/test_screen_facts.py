@@ -1,4 +1,5 @@
 """What the screens are told about the present: who accepts writes, and when a value was last read."""
+import json
 import time
 
 import pytest
@@ -53,6 +54,39 @@ def test_a_reading_from_hours_ago_is_no_reading(lab):
     lab.svc.db.execute("UPDATE services SET observed_at=observed_at-18000")
     r = rule(lab)
     assert r["level"] == "warn" and "미측정: db-01, db-02, db-03" in r["detail"]
+
+
+def test_an_imported_replica_alone_is_no_outage(lab):
+    """DBOC does not know its primary: "nobody accepts writes" would send somebody to open it."""
+    lab.svc.db.execute("UPDATE clusters SET mode='observe'")
+    lab.n["db-01"].read_only = 1
+    lab.collect()
+    r = rule(lab)
+    assert r["level"] == "info" and "가져온" in r["detail"], r
+    for n in ("db-01", "db-02"):
+        lab.n[n].read_only = 0
+    lab.collect()
+    assert rule(lab)["level"] == "block"
+
+
+def test_an_old_quorum_is_not_shown_as_todays(lab):
+    def quorum(age):
+        lab.svc.db.execute("UPDATE clusters SET topology='galera', observed_json=?", (json.dumps({"galera": {"ts": time.time() - age, "quorum": {"verdict": "healthy", "primary_members": ["db-01"]}}}),))
+        return next(r for r in validate(lab.svc.db) if "Primary Component" in r["rule"])
+    assert quorum(1)["level"] == "pass"
+    old = quorum(3600)
+    assert old["level"] == "warn" and "오래" in old["detail"]
+
+
+def test_the_values_of_a_server_that_does_not_answer_are_old_at_once(lab):
+    """The attempt was just made; what the tile shows (role, GTID, uptime) is from before."""
+    def stale():
+        return {s["host_name"]: s["stale"] for s in lab.api("GET", "/api/clusters").json()[0]["services"]}
+    lab.collect()
+    assert not any(stale().values())
+    lab.n["db-01"].up = False
+    lab.collect()
+    assert stale() == {"db-01": True, "db-02": False, "db-03": False}
 
 
 def test_the_header_shows_the_last_value_that_was_stored_and_not_the_last_attempt(lab):

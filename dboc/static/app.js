@@ -21,7 +21,14 @@ const clearTimers = () => { timers.forEach(clearInterval); timers = []; };
    One per container: a view that draws itself again replaces its timer instead of adding one. */
 const tick = (v, fn, ms) => { if (!v.isConnected) return; clearInterval(v._tick); const t = v._tick = setInterval(() => (v.isConnected ? fn() : clearInterval(t)), ms); timers.push(t); };
 /* something here would be lost by drawing the view again: a field in use or already changed, or an open refusal */
-const editing = (v) => !!v._edited || !!v.querySelector("input:focus, select:focus, textarea:focus, .replfo:not(.hidden)");
+const editing = (v) => !!v._edited || !!v.querySelector("input:focus, select:focus, textarea:focus, .replfo:not(.hidden), .unreg");
+/* the roles changed under a view that is being filled in: what was typed stays, the choices made for the old roles do not work any more */
+function outdated(v) {
+  if ($("[data-changed]", v)) return;
+  $(".pagehead", v).insertAdjacentHTML("afterend", `<div class="callout" role="alert" data-changed><b>이 화면을 연 뒤 역할이나 상태가 바뀌었습니다.</b> 아래 선택과 단추는 바뀌기 전의 것입니다. <button>다시 불러오기</button></div>`);
+  $("[data-changed] button", v).addEventListener("click", route);
+  $$(".ractions button, [data-svc]", v).forEach((b) => { b.disabled = true; });
+}
 const canChange = () => ME && ["admin", "operator"].includes(ME.role);
 
 async function api(path, opts = {}) {
@@ -414,7 +421,7 @@ const OLD_S = 120;    /* older than this is not a current value */
 function nodeTile(s, h, sp) {
   const [c, l] = stOf(HOST_STATE, s.host_state);
   const db = h?.observations?.mariadb, os = h?.observations?.os;
-  const dv = db && !db.error ? db.value : null, ov = os && !os.error && (s.stale || os.age_s <= OLD_S) ? os.value : null;   /* a stale tile says so and gives the date */
+  const dv = db && !db.error && (s.stale || db.age_s <= OLD_S) ? db.value : null, ov = os && !os.error && (s.stale || os.age_s <= OLD_S) ? os.value : null;   /* a stale tile says so and gives the date */
   const seen = db?.ts || os?.ts;
   return `<a class="tile ${c}${s.stale ? " stale" : ""}" href="#/hosts/${s.host_id}">
     <div class="tile-top"><div><div class="tile-name">${esc(s.host_name)}</div><div class="tile-addr">${esc(s.address)}:${s.port}</div></div>${status(HOST_STATE, s.host_state)}</div>
@@ -557,13 +564,16 @@ function serviceSection(svc, o, h = {}) {
     <div class="svc-grid">
       <div><h3>원하는 상태 (Desired)</h3><dl class="kv"><dt>server_id</dt><dd>${svc.server_id ?? "-"}</dd><dt>gtid_domain_id</dt><dd>${svc.gtid_domain_id ?? "-"}</dd><dt>모니터 계정</dt><dd class="mono">${esc(svc.monitor_user)}</dd><dt>시리즈</dt><dd>${esc(svc.desired?.series || "-")}</dd></dl></div>
       <div><h3>systemd (SSH 관측)</h3>${sd && sd.value ? `<dl class="kv"><dt>상태</dt><dd>${systemdState(sd.value.ActiveState)}</dd><dt>PID</dt><dd class="num">${esc(sd.value.MainPID)}</dd><dt>기동</dt><dd class="small">${esc(sd.value.ActiveEnterTimestamp)}</dd><dt>재시작 횟수</dt><dd>${esc(sd.value.NRestarts)}</dd></dl><p class="small faint">${ago(sd.ts)} 수집</p>` : `<span class="muted">미측정</span>`}</div>
-      <div><h3>SQL (관측)</h3>${db && db.value && !db.error ? `<dl class="kv"><dt>버전</dt><dd>${esc(db.value.version)}</dd><dt>관측 역할</dt><dd>${esc(ROLE[svc.observed.role] || svc.observed.role || "-")}</dd><dt>read_only</dt><dd>${esc(db.value.read_only)}</dd><dt>binlog</dt><dd>${esc(db.value.log_bin)}</dd><dt>GTID</dt><dd class="mono">${esc(db.value.gtid_binlog_pos || "(없음)")}</dd></dl><p class="small faint">${ago(db.ts)} 수집 · ${esc(db.source)}</p>`
+      <div><h3>SQL (관측)</h3>${svc.stale && db ? `<p class="small"><span class="st warn"><i aria-hidden="true">!</i>관측 오래됨</span> ${esc(o.sql?.error || "")}</p>` : ""}${db && db.value && !db.error ? `<dl class="kv"><dt>버전</dt><dd>${esc(db.value.version)}</dd><dt>관측 역할</dt><dd>${esc(ROLE[svc.observed.role] || svc.observed.role || "-")}</dd><dt>read_only</dt><dd>${esc(db.value.read_only)}</dd><dt>binlog</dt><dd>${esc(db.value.log_bin)}</dd><dt>GTID</dt><dd class="mono">${esc(db.value.gtid_binlog_pos || "(없음)")}</dd></dl><p class="small faint">${ago(db.ts)} 수집 · ${esc(db.source)}</p>`
         : `<span class="st bad"><i>✕</i>미측정</span> <span class="small">${esc(o.sql?.error || "")}</span>`}</div>
     </div>
     ${managed && canChange() ? `<hr class="sep"><div class="row"><button data-svc="start">시작</button><button data-svc="restart">재시작</button><button class="danger" data-svc="stop">중지</button><span class="small muted">시작은 바로 실행합니다. 중지와 재시작은 계획을 확인하고 호스트 이름을 입력해야 실행됩니다.</span></div>
       ${svc.desired?.role === "galera" ? (h.lab_safe ? `<div class="row mt"><button class="danger" data-svc="crash">장애 주입 (kill -9, 자동 재기동)</button><button class="danger" data-svc="crash-hold">장애 주입 후 정지 유지</button><span class="small muted">Galera 실습용(lab-safe 서버만). 계획에 남은 노드의 쿼럼 유지 여부가 표시됩니다.</span></div>` : '<p class="small muted mt">장애 주입은 lab-safe로 지정한 서버에서만 할 수 있습니다.</p>') : ""}` : ""}
   </section>`;
 }
+
+const obsRows = (o) => Object.entries(o).map(([k, x]) => `<tr><td>${esc(k)}</td><td class="small mono">${esc(x.source)}</td><td class="small">${ago(x.ts)}${x.age_s > 120 ? ' <span class="tag">오래됨</span>' : ""}</td>
+      <td>${x.error ? `<span class="st bad"><i>✕</i>미측정</span> <span class="small">${esc(x.error)}</span>` : `<pre class="box">${esc(JSON.stringify(x.value, null, 1))}</pre>`}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">수집된 값이 없습니다 (Preflight 통과 후 수집을 시작합니다).</td></tr>';
 
 async function viewHost(v, id) {
   const h = await api(`/hosts/${id}`);
@@ -595,8 +605,7 @@ async function viewHost(v, id) {
     <div class="tabs" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-tab="${k}" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}">${l}<span class="n">${n}</span></button>`).join("")}</div>
     <div data-pane="preflight" class="${tab === "preflight" ? "" : "hidden"}">${pf ? `<section class="panel flush"><div class="tablewrap"><table><thead><tr><th class="hide-sm">분류</th><th>항목</th><th>판정</th><th>근거</th></tr></thead><tbody>${pf.checks.map((c) => `<tr><td class="sub hide-sm">${esc(c.category)}</td><td>${esc(c.title)}</td><td>${status(CHECK, c.status)}</td><td class="small">${esc(c.detail)}</td></tr>`).join("")}</tbody></table></div></section>` : `<section class="panel">${empty("Preflight 결과가 없습니다", "<p>위에서 Preflight를 실행하세요.</p>")}</section>`}</div>
     <div data-pane="obs" class="${tab === "obs" ? "" : "hidden"}"><section class="panel flush"><div class="tablewrap"><table><thead><tr><th>항목</th><th>출처</th><th>수집</th><th>값 또는 실패 원인</th></tr></thead><tbody>
-      ${Object.entries(o).map(([k, x]) => `<tr><td>${esc(k)}</td><td class="small mono">${esc(x.source)}</td><td class="small">${ago(x.ts)}${x.age_s > 120 ? ' <span class="tag">오래됨</span>' : ""}</td>
-      <td>${x.error ? `<span class="st bad"><i>✕</i>미측정</span> <span class="small">${esc(x.error)}</span>` : `<pre class="box">${esc(JSON.stringify(x.value, null, 1))}</pre>`}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">수집된 값이 없습니다 (Preflight 통과 후 수집을 시작합니다).</td></tr>'}</tbody></table></div></section></div>
+      ${obsRows(o)}</tbody></table></div></section></div>
     <div data-pane="facts" class="${tab === "facts" ? "" : "hidden"}"><section class="panel"><dl class="kv">${Object.entries(h.facts).map(([k, x]) => `<dt class="mono small">${esc(k)}</dt><dd class="mono small">${esc(Array.isArray(x) ? x.join(" ") : x)}</dd>`).join("") || '<span class="muted">없음</span>'}</dl></section></div>
     <div data-pane="events" class="${tab === "events" ? "" : "hidden"}"><section class="panel"><ul class="timeline">${h.events.map((e) => `<li><span class="dot ${stOf(HOST_STATE, e.to_state)[0]}"></span><div><b>${esc(HOST_STATE[e.from_state]?.[1] || e.from_state || "시작")} → ${esc(HOST_STATE[e.to_state]?.[1] || e.to_state)}</b> <span class="when">${fmtTs(e.ts)}</span><p>${esc(e.reason)}</p></div></li>`).join("") || '<li class="muted">없음</li>'}</ul></section></div>
     <div data-pane="jobs" class="${tab === "jobs" ? "" : "hidden"}"><section class="panel"><ul class="feed">${h.jobs.map((j) => `<li><a href="#/jobs/${j.id}">#${j.id} ${esc(j.title)}</a>${status(JOB_STATE, j.status)}<span class="when">${fmtTs(j.created_at)}</span></li>`).join("") || '<li class="muted">없음</li>'}</ul></section></div>
@@ -638,8 +647,12 @@ async function viewHost(v, id) {
   tick(v, async () => {
     if (!location.hash.startsWith(`#/hosts/${id}`)) return;
     const n = await api(`/hosts/${id}`).catch(() => null);
-    if (n && (n.state !== h.state || n.preflight_at !== h.preflight_at) && !editing(v)) viewHost(v, id);
-    else if (n && $(".vitals", v)) { $(".vitals-stale", v)?.remove(); $(".vitals", v).outerHTML = vitals(n); }
+    if (!n || !v.isConnected) return;
+    if (n.state !== h.state || n.preflight_at !== h.preflight_at) { if (!editing(v)) return viewHost(v, id); outdated(v); }
+    if ($(".vitals", v)) { $(".vitals-stale", v)?.remove(); $(".vitals", v).outerHTML = vitals(n); }
+    const ns = n.services.find((s) => s.kind === "mariadb"), t = document.createElement("div");
+    if (ns && $(".svc-grid", v)) { t.innerHTML = serviceSection(ns, n.observations, n); $(".svc-grid", v).replaceWith($(".svc-grid", t)); }
+    $('[data-pane="obs"] tbody', v).innerHTML = obsRows(n.observations);
   }, 10000);
 }
 
@@ -696,14 +709,15 @@ async function viewImport(v) {
    Topology
    ====================================================================== */
 /* data-live parts are replaced on every refresh. The rest (choices, buttons) belongs to the roles it was drawn for: when those change the
-   page is drawn again, unless something is being filled in; the Controller refuses a choice that no longer fits. */
+   page is drawn again, unless something is being filled in: then it says so, and the buttons stop working. */
 async function topologyData() {
+  const dated = (x) => { const o = x.observed; if (o && x.observed_age_s > OLD_S) [o.primary, ...Object.values(o.replicas || o.nodes || {})].forEach((n) => { if (n) n.old = true; }); if (o?.quorum && x.observed_age_s > OLD_S) o.quorum.verdict = "old"; return x; };
   const [clusters, rules, hosts] = await Promise.all([api("/clusters"), api("/topology/validate"), api("/hosts")]);
   const byId = Object.fromEntries(hosts.map((h) => [h.id, h]));
   const repl = Object.fromEntries(await Promise.all(clusters.filter((c) => c.topology === "replication")
-    .map(async (c) => [c.id, await api(`/clusters/${c.id}/replication`).catch(() => null)])));
+    .map(async (c) => [c.id, await api(`/clusters/${c.id}/replication`).then(dated).catch(() => null)])));
   const gal = Object.fromEntries(await Promise.all(clusters.filter((c) => c.topology === "galera")
-    .map(async (c) => [c.id, await api(`/clusters/${c.id}/galera`).catch(() => null)])));
+    .map(async (c) => [c.id, await api(`/clusters/${c.id}/galera`).then(dated).catch(() => null)])));
   const roles = JSON.stringify([clusters.map((c) => [c.id, c.name, c.topology, c.desired?.primary_service_id, c.services.map((s) => [s.id, s.desired?.role, s.desired?.apply_paused])]),
     hosts.map((h) => [h.id, h.state, h.services.length])]);
   return { clusters, rules, hosts, byId, repl, gal, roles };
@@ -729,9 +743,9 @@ async function viewTopology(v) {
   tick(v, async () => {
     const n = await topologyData().catch(() => null);
     if (!n || !v.isConnected) return;
-    if (n.roles !== d.roles && !editing(v)) return route();
+    if (n.roles !== d.roles) { if (!editing(v)) return route(); outdated(v); }
     const t = document.createElement("div"); t.innerHTML = topologyHTML(n);
-    $$("[data-live]", v).forEach((a) => { const b = $(`[data-live="${a.dataset.live}"]`, t); if (b) a.replaceWith(b); });
+    $$("[data-live]", v).forEach((a) => { const b = $(`[data-live="${a.dataset.live}"]`, t); if (b) a.replaceWith(b); else a.remove(); });
   }, 10000);
   $$("[data-forget]", v).forEach((b) => b.addEventListener("click", () => openUnregister(v, $(`[data-unreg-slot="${b.dataset.forget}"]`, v), "clusters", b.dataset.forget, () => viewTopology(v))));
 }
@@ -739,6 +753,7 @@ async function viewTopology(v) {
 /* ---- replication: graph, per-replica signals, actions ---- */
 const LAG_ALERT_S = 30;
 function replState(r) {
+  if (r.old) return ["warn", "관측 오래됨"];
   if (!r.sql_ok) return ["bad", "수집 실패"];
   if (r.errant && r.errant.length) return ["bad", "errant GTID"];
   if (r.io !== "Yes" || r.sql !== "Yes") return ["bad", r.io === "Connecting" ? "재연결 중" : "복제 중지"];
@@ -759,8 +774,8 @@ function replGraph(c, rep, hosts) {
     <text class="rg-sub" x="${x + 14}" y="${y + 44}">${esc(sub)}</text></g>`;
   let edges = "", nodes = "";
   const p = o && o.primary;
-  if (prim) nodes += node(prim, px, py, "Primary", p && p.sql_ok && p.read_only === "OFF" ? "good" : "bad",
-    p ? (p.sql_ok ? `${p.read_only === "OFF" ? "쓰기 가능" : p.read_only ? "읽기 전용" : "쓰기 여부 미측정"} · GTID ${p.gtid_binlog_pos || "-"}` : "SQL 응답 없음") : "관측 없음");
+  if (prim) nodes += node(prim, px, py, "Primary", p && p.old ? "warn" : p && p.sql_ok && p.read_only === "OFF" ? "good" : "bad",
+    p ? (p.old ? `관측 오래됨 · GTID ${p.gtid_binlog_pos || "-"}` : p.sql_ok ? `${p.read_only === "OFF" ? "쓰기 가능" : p.read_only ? "읽기 전용" : "쓰기 여부 미측정"} · GTID ${p.gtid_binlog_pos || "-"}` : "SQL 응답 없음") : "관측 없음");
   others.forEach((s, i) => {
     const x = step * i + step / 2 - nw / 2, r = o && o.replicas ? o.replicas[s.host_name] : null;
     const fenced = s.desired?.role === "fenced" || byHostState(hosts, s.host_id) === "fenced";
@@ -853,9 +868,10 @@ function bindRepl(v) {
 /* ---- galera: membership, quorum, per-node signals, actions (observed values only) ---- */
 const GQ = { healthy: ["good", "정상 — 전 구성원 Primary·Synced"], degraded: ["warn", "일부 구성원 빠짐 — 쿼럼 유지"],
   "no-primary": ["bad", "쿼럼 상실 — Primary Component 없음"], "no-primary-partial": ["bad", "Primary 없음 (일부 구성원 미측정)"],
-  split: ["bad", "분할 의심 — Primary Component가 둘 이상"], "all-stopped": ["bad", "전 구성원 정지"], unmeasured: ["info", "미측정"] };
+  split: ["bad", "분할 의심 — Primary Component가 둘 이상"], "all-stopped": ["bad", "전 구성원 정지"], old: ["warn", "관측 오래됨 — 지금 상태가 아닐 수 있음"], unmeasured: ["info", "미측정"] };
 function galState(n) {
   if (!n) return ["info", "관측 없음"];
+  if (n.old) return ["warn", "관측 오래됨"];
   if (n.converting) return ["info", "전환 중"];
   if (!n.sql_ok) return n.systemd && n.systemd !== "active" ? ["bad", `정지 (${n.systemd})`] : ["info", "SQL 미측정"];
   if (!n.cluster_status) return ["info", "wsrep 상태 없음"];
@@ -1258,13 +1274,17 @@ async function viewSQL(v) {
     const write = $("#write", v).checked, sql = $("#sql", v).value, name = $("#svc", v).selectedOptions[0].textContent, head = sql.trim();
     if (write && !confirm(`${name}\n\n${head.slice(0, 80)}${head.length > 80 ? "…" : ""}\n\n쓰기 모드로 실행합니다. 데이터나 스키마가 바뀔 수 있습니다. 계속할까요?`)) return;
     $("#run", v).disabled = true;
+    const gone = (what) => { if (write && !v.isConnected) toast(`${name}의 쓰기: ${what}`, true); };      /* the console was left meanwhile */
     try { const r = await api("/sql", { method: "POST", body: { service_id: +$("#svc", v).value, sql, write } });
-      $("#res", v).innerHTML = `<section class="panel flush"><div class="resmeta"><span>${esc(r.host)}</span><span>실행 계정 <span class="mono">${esc(r.executed_as)}</span></span><span class="num">${r.duration_ms}ms</span><span>${r.columns.length ? `${r.rows.length}행${r.truncated ? " (1000행에서 잘림)" : ""}` : `영향 받은 행 ${r.rowcount}`}</span></div>
+      gone("끝났습니다");
+      $("#res", v).innerHTML = `<section class="panel flush"><div class="resmeta"><span>${esc(r.host)}</span><span>실행 계정 <span class="mono">${esc(r.executed_as)}</span></span><span class="num">${r.duration_ms}ms</span><span>${r.columns.length ? `${r.rows.length}행${r.truncated ? " (뒤에 더 있음)" : ""}` : `영향 받은 행 ${r.rowcount}`}</span></div>
         ${r.columns.length ? `<div class="resgrid"><table><thead><tr>${r.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${r.rows.map((row) => `<tr>${row.map((x) => x === null ? '<td class="null">NULL</td>' : `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : ""}</section>`;
     } catch (e) {
-      /* only the Controller's own refusals say that nothing was applied: a lost connection, a timeout or a 5xx does not */
-      const refused = [400, 401, 403, 404, 409, 422].includes(e.status);
-      $("#res", v).innerHTML = refused ? `<div class="callout bad"><b>실행하지 않았습니다</b><pre>${esc(e.message)}</pre></div>`
+      /* only the Controller's own refusals say that nothing was applied: an error of the server, a lost connection, a timeout or a 5xx does not */
+      const sent = write && e.detail?.sent, refused = !sent && [400, 401, 403, 404, 409, 422, 429].includes(e.status);
+      gone(sent ? `오류로 끝났습니다. ${e.message}` : refused ? `실행하지 않았습니다. ${e.message}` : "결과를 모릅니다. 적용됐을 수 있습니다");
+      $("#res", v).innerHTML = sent ? `<div class="callout bad"><b>오류로 끝났습니다</b><p>대상이 여럿인 문장(예: DROP TABLE a, b), CALL, 트랜잭션이 없는 테이블의 문장은 오류가 나기 전까지 바꾼 것이 남아 있을 수 있습니다. ${esc(name)}에서 확인한 뒤 다시 실행하세요.</p><pre>${esc(e.message)}</pre></div>`
+        : refused ? `<div class="callout bad"><b>실행하지 않았습니다</b><pre>${esc(e.message)}</pre></div>`
         : !write ? `<div class="callout bad"><b>결과를 받지 못했습니다</b><pre>${esc(e.message)}</pre></div>`
         : `<div class="callout bad"><b>결과를 모릅니다. 적용됐을 수 있습니다</b><p>${esc(name)}에서 데이터를 확인한 뒤 다시 실행하세요. 감사 로그(관리자)에 이 문장이 오류 없이 남아 있으면 적용된 것입니다. 기록이 없거나 '모름'이면 데이터로만 알 수 있습니다.</p><pre>${esc(e.message)}</pre></div>`; }
     finally { $("#run", v).disabled = false; }

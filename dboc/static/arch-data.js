@@ -162,7 +162,7 @@ export const ARCH = [
   tagline: "Primary 1대가 쓰기, Replica들이 binlog를 받아 같은 데이터를 유지",
   solves: "읽기를 분산하고, 데이터 사본을 다른 서버에 두며, Primary 장애 시 승격할 후보를 만듭니다.",
   costs: "비동기라 Replica가 뒤처질 수 있고(복제 지연), Primary 장애 시 마지막 트랜잭션을 잃을 수 있으며, 승격·앱 접속 전환 절차가 필요합니다.",
-  support: { level: "deploy", phase: "2차 완료", detail: "Standalone 구축 후 Replica 추가(GTID·TLS·시딩. 첫 Replica는 API로만, 두 번째부터 클러스터 화면에서), 지연 감시, 일관성 검사, Switchover, 안내형 Failover, 재합류, 백업·복원을 실노드에서 검증했습니다. 앱 접속 전환(VIP·프록시)은 포함하지 않습니다.", route: "#/topology" },
+  support: { level: "deploy", phase: "2차 완료", detail: "Standalone 구축 후 Replica 추가(GTID·TLS·시딩), 지연 감시, 일관성 검사, Switchover, 안내형 Failover, 재합류, 백업·복원을 실노드에서 검증했습니다(버전별 범위는 검증 이력 문서). 첫 Replica는 API로만 추가합니다. 두 번째부터는 클러스터 화면에서 합니다. 앱 접속 전환(VIP·프록시)은 포함하지 않습니다.", route: "#/topology" },
   nodes: [APP,
     { id: "p", k: "db", name: "db-01", role: "Primary", x: 400, y: 200, d: "binlog 1-1001-100", info: "유일하게 쓰기를 받는 노드입니다. 커밋마다 binlog 이벤트에 GTID(도메인-server_id-순번)를 붙여 기록합니다." },
     { id: "r1", k: "db", name: "db-02", role: "Replica", x: 190, y: 362, d: "수신 100 · 적용 100", info: "IO 스레드가 Primary의 binlog를 받아 relay log에 쓰고, SQL 스레드가 적용합니다. read_only=ON입니다." },

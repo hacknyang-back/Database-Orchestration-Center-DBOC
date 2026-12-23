@@ -1,5 +1,7 @@
 """FastAPI application: REST API + static Web UI."""
 
+import asyncio
+import collections
 import logging
 import mimetypes
 import re
@@ -579,7 +581,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         obs = jloads(x["observed_json"], {})
         out["observed"] = {k: v for k, v in obs.items() if k != "discovery"}
         out["discovery"] = obs.get("discovery")
-        out["stale"] = (time.time() - x["observed_at"] > 3 * s.collect_sql_interval) if x["observed_at"] else True
+        # observed_at is the last attempt: when that failed, the rest is from an earlier one
+        out["stale"] = obs.get("sql_ok") is False or not x["observed_at"] or time.time() - x["observed_at"] > 3 * s.collect_sql_interval
         return out
 
     @app.get("/api/clusters")
@@ -829,6 +832,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         sql: str = Field(max_length=20000)
         write: bool = False
 
+    running = collections.Counter()         # user -> statements that have not ended: one user must not take every thread of the console
+
     @app.post("/api/sql")
     async def sql(b: SQLReq, u: dict = Depends(user)):
         x = svc.db.one("SELECT s.*, h.address, h.name AS host_name FROM services s JOIN hosts h ON h.id=s.host_id WHERE s.id=?",
@@ -857,6 +862,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
                 user_, ref = x["admin_user"], x["admin_secret_ref"]
             else:
                 user_, ref = x["monitor_user"], x["monitor_secret_ref"]
+        if running[u["username"]] >= 2:
+            raise HTTPException(429, "이 계정의 문장 2개가 아직 실행 중입니다. 끝난 뒤 다시 실행하세요")
         pw = svc.secrets.get(ref)
         t0 = time.time()
         model_role, is_primary = None, None
@@ -868,8 +875,10 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             # model check first (no connection needed), then the live check on the node itself
             why = sqlexec.write_block_reason(model_role=model_role, is_model_primary=is_primary, read_only=None, channels=0)
             if why:
-                svc.db.audit(u["username"], "sql.write-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt)[:2000], "reason": why})
+                svc.db.audit(u["username"], "sql.write-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt, False)[:2000], "reason": why})
                 raise HTTPException(409, why)
+        running[u["username"]] += 1
+        code = sent = None
         try:
             if b.write:
                 r = await sqlexec.guarded_write(x["address"], x["port"], user_, pw, stmt, model_role=model_role,
@@ -878,16 +887,20 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
                 r = await _read_only_query(x["address"], x["port"], user_, pw, stmt)
             err, unknown = None, False
         except sqlexec.WriteRefused as e:
-            svc.db.audit(u["username"], "sql.write-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt)[:2000], "reason": str(e)})
+            svc.db.audit(u["username"], "sql.write-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt, False)[:2000], "reason": str(e)})
             raise HTTPException(409, str(e))
         except sqlexec.SQLError as e:
             r, err, unknown = None, str(e), b.write and isinstance(e, sqlexec.ResultUnknown)
+            code, sent = e.code, b.write and isinstance(e, sqlexec.StatementError)
+        finally:
+            running[u["username"]] -= 1
+        shown = redact_sql(stmt, not err or unknown or bool(sent) and code != 1064)
         svc.db.audit(u["username"], "sql.write" if b.write else "sql.read", f"{x['host_name']}:{x['port']}",
-                     {"sql": redact_sql(stmt)[:2000], "as": user_, "error": err, "ms": round((time.time() - t0) * 1000), **({"result": "모름 (적용됐을 수 있음)"} if unknown else {})})
+                     {"sql": shown[:2000], "as": user_, "error": err if shown == stmt or not err else f"SQL 오류 {code} (문장을 인용할 수 있어 내용은 적지 않음)", "ms": round((time.time() - t0) * 1000), **({"result": "모름 (적용됐을 수 있음)"} if unknown else {})})
         if unknown:
             raise HTTPException(504, {"message": err, "unknown": True})
         if err:
-            raise HTTPException(400, err)
+            raise HTTPException(400, {"message": err, "sent": True} if sent else err)
         # a browser reads numbers as doubles: larger integers go as text
         rows = [[str(v) if isinstance(v, int) and abs(v) > 2 ** 53 - 1 else v for v in row] for row in r.rows]
         return {"columns": r.columns, "rows": rows, "rowcount": r.rowcount, "truncated": r.truncated,
@@ -1175,12 +1188,11 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
 
 _COMMENT_RE = re.compile(r"(/\*.*?\*/)|(--[^\n]*)|(#[^\n]*)", re.S)
 _READ_RE = re.compile(r"^\s*(SELECT|SHOW|DESC|DESCRIBE|EXPLAIN|WITH)\b", re.I)
-_REDACT_RE = re.compile(
-    r"((?:IDENTIFIED\s+(?:BY|VIA\s+\w+\s+(?:USING|AS))\s+(?:PASSWORD\s*)?)|(?:MASTER_PASSWORD\s*=\s*)|(?:PASSWORD\s*\(\s*)|(?:SET\s+PASSWORD\b[^=]*=\s*(?:PASSWORD\s*\(\s*)?))"
-    r"('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")", re.I)
-# statements whose every string literal is treated as secret in the audit log
-_SECRET_STMT_RE = re.compile(r"^\s*(CREATE\s+USER|ALTER\s+USER|SET\s+PASSWORD|GRANT|CHANGE\s+(MASTER|REPLICATION\s+SOURCE))\b", re.I)
-_LITERAL_RE = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
+# The audit log keeps the text of data and table statements. Anything else that has a string in it, known or mistyped, may hold a password.
+_PLAIN_STMT_RE = re.compile(r"\s*(SELECT|SHOW|DESC|DESCRIBE|EXPLAIN|WITH|INSERT|REPLACE|UPDATE|DELETE|TRUNCATE|CALL|"
+                            r"(CREATE|ALTER|DROP)\s+(OR\s+REPLACE\s+)?(TEMPORARY\s+)?(TABLE|INDEX|VIEW|DATABASE|SCHEMA))\b", re.I)
+_SECRET_WORD_RE = re.compile(r"PASSW|IDENTIF|CONNECTION|ENCRYPT|SECRET", re.I)
+_TOKEN_RE = re.compile(r"/\*.*?(?:\*/|\Z)|(?:--(?=\s|\Z)|#)[^\n]*|`[^`]*(?:`|\Z)|'(?:[^'\\]|\\.)*(?:'|\\?\Z)|\"(?:[^\"\\]|\\.)*(?:\"|\\?\Z)", re.S)
 
 
 def strip_sql(sql: str) -> str:
@@ -1224,11 +1236,19 @@ def _write_like(text: str) -> bool:
     return False
 
 
-def redact_sql(stmt: str) -> str:
-    out = _REDACT_RE.sub(lambda m: m.group(1) + "'******'", stmt)
-    if re.match(r"^\s*CHANGE\s+(MASTER|REPLICATION\s+SOURCE)\b", out, re.I) or re.match(r"^\s*SET\s+PASSWORD\b", out, re.I):
-        out = _LITERAL_RE.sub(lambda m: m.group(0) if m.group(0) == "'******'" else "'…'", out)  # hide host/user literals too
-    return out
+def redact_sql(stmt: str, parsed: bool = True) -> str:
+    """The statement for the audit log. parsed: the server understood it, so its quotes are where they seem to be; otherwise only its first words stay."""
+    if _PLAIN_STMT_RE.match(stmt) and not _SECRET_WORD_RE.search(stmt):
+        return stmt
+    if not parsed:
+        return " ".join(re.findall(r"\w+", stmt)[:2]) + " … (실행되지 않은 문장: 비밀번호가 있을 수 있어 나머지는 적지 않음)"
+
+    def hide(m):
+        t, s = m.group(0), m.string
+        if t[0] == "`" or t[0] in "'\"" and "@" in (s[m.end():m.end() + 1], s[m.start() - 1:m.start()]):       # 'user'@'host'
+            return t
+        return "'******'" if t[0] in "'\"" else " "
+    return _TOKEN_RE.sub(hide, stmt)
 
 
 def _strip_comments_outside_literals(stmt: str) -> str:
@@ -1259,31 +1279,7 @@ def _strip_comments_outside_literals(stmt: str) -> str:
 
 
 async def _read_only_query(host, port, user, pw, stmt):
-    import asyncio
-    import pymysql
-
-    def run():
-        t0 = time.monotonic()
-        conn = sqlexec._connect(host, port, user, pw, None, 10)
-        try:
-            with conn.cursor() as cur:
-                # shortcut: a SELECT with a large LIMIT of its own is still read whole; use an unbuffered cursor when that happens
-                cur.execute("SET SESSION max_statement_time=30, sql_select_limit=1001")
-                cur.execute("START TRANSACTION READ ONLY")
-                cur.execute(stmt)
-                cols = [d[0] for d in cur.description] if cur.description else []
-                fetched = cur.fetchmany(1001) if cur.description else []
-                rows = [[sqlexec._jsonable(v) for v in r] for r in fetched[:1000]]
-                rc = cur.rowcount
-                cur.execute("ROLLBACK")
-                return sqlexec.SQLResult(cols, rows, rc, time.monotonic() - t0, len(fetched) > 1000)
-        except pymysql.err.MySQLError as e:
-            code = e.args[0] if e.args else None
-            raise sqlexec.SQLError(f"SQL 오류 {code}: {e.args[1] if len(e.args) > 1 else e}", code) from e
-        finally:
-            conn.close()
-
-    return await asyncio.to_thread(run)
+    return await asyncio.get_running_loop().run_in_executor(sqlexec.CONSOLE, sqlexec.read_only, host, port, user, pw, stmt)
 
 
 # ---- static delivery: content-hashed URLs + gzip (static only; API responses are never compressed,

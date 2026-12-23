@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import pymysql
@@ -19,6 +20,13 @@ class SQLError(Exception):
 class ResultUnknown(SQLError):
     """The statement was sent, and no answer says whether it was applied."""
 
+
+class StatementError(SQLError):
+    """The server answered the statement with an error. What it had done before that can stay (DROP TABLE a, b; CALL)."""
+
+
+# Statements people type run here: slow ones take these threads, not the default ones that jobs and the collector share.
+CONSOLE = ThreadPoolExecutor(8, thread_name_prefix="sql-console")
 
 _CUT_SHORT = (1053, 1180, 1927)     # from the server, but no verdict on the statement: shutdown, error during COMMIT, connection killed
 
@@ -44,6 +52,11 @@ def _connect(host: str, port: int, user: str, password: str, database: str | Non
         raise SQLError(f"MariaDB 접속 실패 {user}@{host}:{port} — {e.args[1] if len(e.args) > 1 else e}", code) from e
 
 
+def _failed(e: Exception, kind=SQLError) -> SQLError:
+    code = e.args[0] if e.args else None
+    return kind(f"SQL 오류 {code}: {e.args[1] if len(e.args) > 1 else e}", code)
+
+
 def _query(host, port, user, password, sql, params, database, timeout, max_rows) -> SQLResult:
     t0 = time.monotonic()
     conn = _connect(host, port, user, password, database, timeout)
@@ -52,9 +65,9 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows)
             try:
                 cur.execute(sql, params)
             except pymysql.err.MySQLError as e:
-                code = e.args[0] if e.args else None
-                kind = ResultUnknown if not code or 2000 <= code < 3000 or code in _CUT_SHORT else SQLError     # 2xxx: the client's own codes
-                raise kind(f"SQL 오류 {code}: {e.args[1] if len(e.args) > 1 else e}", code) from e
+                code = e.args[0] if e.args else None        # 2xxx: the driver's own codes; some of its errors have only a text
+                answered = isinstance(code, int) and code and not 2000 <= code < 3000 and code not in _CUT_SHORT
+                raise _failed(e, StatementError if answered else ResultUnknown) from e
             cols = [d[0] for d in cur.description] if cur.description else []
             rows, truncated = [], False
             if cur.description:
@@ -67,6 +80,34 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows)
                     cur.execute("SHOW WARNINGS")
                     warnings = [list(r) for r in cur.fetchall()]
             return SQLResult(cols, rows, cur.rowcount, time.monotonic() - t0, truncated, warnings)
+    finally:
+        conn.close()
+
+
+_MOST_BYTES = 8 * 2 ** 20
+
+
+def read_only(host, port, user, password, sql, max_rows=1000) -> SQLResult:
+    """One read of the console. No more of the result is read than is shown: a LIMIT of its own can ask for a whole table."""
+    t0 = time.monotonic()
+    conn = _connect(host, port, user, password, None, 10)
+    try:
+        with conn.cursor(pymysql.cursors.SSCursor) as cur:
+            cur.execute("SET SESSION max_statement_time=30, sql_select_limit=1001")
+            cur.execute("START TRANSACTION READ ONLY")
+            cur.execute(sql)
+            cols, rows, size = [d[0] for d in cur.description or []], [], 0
+            while cols and (row := cur.fetchone()) is not None:
+                if len(rows) == max_rows or size > _MOST_BYTES:
+                    cur.connection = None       # closing the cursor would read the rest; closing the connection ends it
+                    return SQLResult(cols, rows, len(rows), time.monotonic() - t0, True)
+                rows.append([_jsonable(v) for v in row])
+                size += sum(len(v) for v in row if isinstance(v, (str, bytes)))
+            rc = len(rows) if cols else cur.rowcount
+            cur.execute("ROLLBACK")
+            return SQLResult(cols, rows, rc, time.monotonic() - t0)
+    except pymysql.err.MySQLError as e:
+        raise _failed(e) from e
     finally:
         conn.close()
 
@@ -103,8 +144,7 @@ def _session(host, port, user, password, statements, timeout) -> list[SQLResult]
                 try:
                     cur.execute(sql, params)
                 except pymysql.err.MySQLError as e:
-                    code = e.args[0] if e.args else None
-                    raise SQLError(f"SQL 오류 {code}: {e.args[1] if len(e.args) > 1 else e}", code) from e
+                    raise _failed(e) from e
                 cols = [d[0] for d in cur.description] if cur.description else []
                 rows = [list(_jsonable(v) for v in r) for r in cur.fetchall()] if cur.description else []
                 out.append(SQLResult(cols, rows, cur.rowcount, time.monotonic() - t0))
@@ -149,6 +189,8 @@ def _guarded_write(host, port, user, password, sql, timeout, max_rows, model_rol
                            f"ready={ws.get('wsrep_ready')}, {ws.get('wsrep_local_state_comment')}) — Primary Component의 Synced 노드에서 실행하세요.")
             if why:
                 raise WriteRefused(why)
+    except pymysql.err.MySQLError as e:
+        raise _failed(e) from e
     finally:
         conn.close()
     return _query(host, port, user, password, sql, None, None, timeout, max_rows)
@@ -160,4 +202,4 @@ class WriteRefused(SQLError):
 
 async def guarded_write(host, port, user, password, sql, *, model_role=None, is_model_primary=None,
                         timeout: float = 10.0, max_rows: int = 1000) -> SQLResult:
-    return await asyncio.to_thread(_guarded_write, host, port, user, password, sql, timeout, max_rows, model_role, is_model_primary)
+    return await asyncio.get_running_loop().run_in_executor(CONSOLE, _guarded_write, host, port, user, password, sql, timeout, max_rows, model_role, is_model_primary)
