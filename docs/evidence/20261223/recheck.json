@@ -1,0 +1,56 @@
+{
+ "date": "2026-12-23",
+ "target_commit": "15bd191a6e934f913e05a0935500511eb27965f9",
+ "environment": "격리 환경과 합성 데이터. 실제 DB 노드 없음",
+ "bandit": {
+  "version": "1.9.4",
+  "scope": "dboc, scripts",
+  "loc": 11012,
+  "results": 65,
+  "results_1.1.0": 61,
+  "true_positive_unresolved": 0,
+  "new_since_1.1.0": "B608(SQL 문자열 조립)만 늘어남. 상수, int() 변환, 인용 함수(sq)를 거친 값이라 오탐"
+ },
+ "semgrep": {
+  "version": "1.189.0",
+  "rules": [
+   "p/python",
+   "p/javascript",
+   "p/secrets",
+   "p/security-audit"
+  ],
+  "results": 4,
+  "same_as_1.1.0": true,
+  "true_positive_unresolved": 0
+ },
+ "pip_audit": {
+  "version": "2.10.1",
+  "target": "requirements.txt",
+  "vulnerable": 0
+ },
+ "gitleaks": {
+  "version": "8.30.1",
+  "target": "공개 저장소 이력 전체와 작업 트리",
+  "results": 5,
+  "real_secrets": 0,
+  "triage": "공개 서명 키 지문과 합성 시험 문자열"
+ },
+ "integrity": {
+  "design_system_files": "일치",
+  "signing_keys_in_keyrings": "코드에 고정한 지문을 포함, 1.1.0에서 변경 없음"
+ },
+ "pytest": {
+  "version": "9.2.0",
+  "passed": 573,
+  "failed": 0,
+  "access_control_and_input_api_tests": 23
+ },
+ "not_run_again": [
+  "DAST(ZAP)",
+  "악성코드(ClamAV)",
+  "네트워크 기록",
+  "행위 기록",
+  "ShellCheck",
+  "설치 스크립트 격리 컨테이너 시험"
+ ]
+}

@@ -9,14 +9,14 @@
     <a href="#지원-범위"><img alt="MariaDB 11.8 LTS" src="https://img.shields.io/badge/MariaDB-11.8_LTS-003545?style=flat-square"></a>
     <a href="#지원-범위"><img alt="ProxySQL 3.0" src="https://img.shields.io/badge/ProxySQL-3.0-3766AD?style=flat-square"></a>
     <a href="docs/QUICKSTART.md"><img alt="Agentless SSH" src="https://img.shields.io/badge/Agentless-SSH-5B52CB?style=flat-square"></a>
-    <a href="docs/SECURITY_AND_TRUST.md"><img alt="Security Assurance 10 areas run" src="https://img.shields.io/badge/Security_Assurance-10%2F10_run-2E7D32?style=flat-square"></a>
+    <a href="docs/SECURITY_AND_TRUST.md"><img alt="Security Assurance: 10 areas run for 1.1.0, 6 rerun for 1.2.0" src="https://img.shields.io/badge/Security_Assurance-6%2F10_rerun_for_1.2-B26A00?style=flat-square"></a>
   </p>
   <p><a href="#빠른-시작"><strong>빠른 시작</strong></a> · <a href="docs/INSTALL.md"><strong>설치</strong></a> · <a href="docs/QUICKSTART.md"><strong>3노드 구축</strong></a> · <a href="docs/GALLERY.md"><strong>화면 갤러리</strong></a> · <a href="docs/SECURITY_AND_TRUST.md"><strong>보안 검증</strong></a> · <a href="docs/VERIFICATION.md"><strong>검증 이력</strong></a></p>
 </div>
 
 Maestro는 별도로 준비한 Ubuntu 서버를 SSH로 등록하고, **Preflight → 변경 계획 → 승인 → 실행 → 검증** 순서로 MariaDB Standalone, GTID Replication, Galera Cluster, ProxySQL 접속 계층을 구성합니다. 노드에는 에이전트를 설치하지 않습니다. Architecture Explorer에서는 실제 DB를 건드리기 전에 11개 아키텍처의 구성과 장애 대응을 브라우저 시뮬레이션으로 비교할 수 있습니다.
 
-현재 버전은 **1.1.0-maestro**입니다. 1~5차 개발에서 실습 VM 3대로 실노드 검증을 했고, 1.1에서는 공통 10개 분야 보안 검사를 격리 환경에서 실행했습니다. 기능은 5차 이후 동결 상태이며 오류·안전성 수정만 합니다.
+현재 버전은 **1.2.0-maestro**입니다. 1~5차 개발에서 실습 VM 3대로 실노드 검증을 했고, 1.1에서는 공통 10개 분야 보안 검사를 격리 환경에서 실행했습니다. 1.2는 새 기능 없이 역할 전환·백업·복원·화면의 안전성을 고친 버전이며, **바뀐 부분은 대역 노드로만 확인했고 실노드에서는 아직 확인하지 않았습니다**([확인할 것과 한계](docs/TO_VERIFY.md)). 기능은 5차 이후 동결 상태이며 오류·안전성 수정만 합니다.
 
 ## 무엇이 다른가
 
@@ -171,9 +171,9 @@ Controller는 Ubuntu 22.04 LTS amd64 한 대입니다. DB 노드에서 보이는
 ```bash
 sudo apt-get update
 sudo apt-get install -y git ca-certificates python3 python3-venv curl
-git clone https://github.com/hacknyang-back/Database-Orchestration-Center.git dboc-maestro
+git clone https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC.git dboc-maestro
 cd dboc-maestro
-git switch --detach v1.1.0-maestro        # 이 릴리스로 고정 (선택)
+git switch --detach v1.2.0-maestro        # 이 릴리스로 고정 (선택)
 ```
 
 ### 2-A. 소스 체크아웃에서 실행 (개발·실습)
@@ -277,9 +277,10 @@ sudo systemctl status dboc.service --no-pager
 | 항목 | 사유 |
 | --- | --- |
 | Architecture Explorer 애니메이션 전수 감수(GTID·binlog·relay log·IO/SQL 스레드·지연, 반동기, Galera 인증·쿼럼·복구, ProxySQL 라우팅의 단계 순서와 데이터 경로) | 5차는 설명 문장만 공식 문서와 대조. 화면의 시뮬레이션 안내에 한계 표시 |
-| 1.1 변경분의 실노드 회귀 | 이번 단계에 DB 노드가 꺼져 있었음 |
-| 1.1.0 이후 안전성 개선(예약 백업, 역할 전환 중단, 격리, 계획 재확인, 복원)의 실노드 확인 | 대역 노드로만 확인함. [검증 기록](docs/VERIFICATION.md) |
-| 교대와 복원의 단계 순서 조정, 교대 중 한 단계가 실패해도 남은 Replica를 계속 재지정, Failover 때 옛 Primary의 MariaDB 정지 | 작업 순서와 중단 시간이 바뀌어 별도 결정이 필요함. 지금은 멈추고 남은 일을 표시함 |
+| 1.1과 1.2 변경분의 실노드 확인 | 1.1은 단위·격리 환경, 1.2는 대역 노드로만 확인함. [확인할 것](docs/TO_VERIFY.md) |
+| 동적 웹 검사·네트워크·행위·악성코드 검사의 1.2 재실행 | 1.1.0 코드의 결과만 있음. [보안 검증 보고서](docs/SECURITY_AND_TRUST.md) |
+| 첫 Replica를 화면에서 추가 | 지금은 API로만 됨 |
+| 복원의 단계 순서 조정, 교대 중 한 단계가 실패해도 남은 Replica를 계속 재지정, Failover 때 옛 Primary의 MariaDB 정지 | 작업 순서와 중단 시간이 바뀌어 별도 결정이 필요함. 지금은 멈추고 남은 일을 표시함 |
 | 실제 VM에서 systemd 설치·서비스 계정 전환·재부팅 | 격리 컨테이너 검증만(D7) |
 | Galera 네트워크 분할(iptables) 시험 | 사용자 결정으로 제외 |
 | 실제 노드 대상 보안 검사, 수동 침투 테스트 | 1.1은 격리 환경·합성 데이터 기준 |
@@ -290,8 +291,8 @@ sudo systemctl status dboc.service --no-pager
 - DB 노드 계정에는 sudo가 필요합니다. 실습 환경의 NOPASSWD 전체 sudo는 운영 보안 모델이 아닙니다.
 - HTTPS는 자체 서명 인증서입니다. 여러 사람이 쓰는 환경에서는 기관 인증서로 바꾸세요.
 - 논리 백업은 Controller 디스크 한 곳에 보관합니다. Controller 데이터 폴더와 마스터 키가 함께 있어야 비밀을 복호화할 수 있으므로 둘 다 따로 백업하세요.
-- 옛 Primary의 서버에 연결하지 못하거나 그 서버의 디스크에 쓸 수 없는 채로 Failover하면 설정 파일을 바꾸지 못하므로, 그 서버는 돌아올 때 쓰기 가능으로 시작할 수 있습니다. 접속 계층(ProxySQL)에서는 막아 두고 클러스터 화면에 경보를 띄웁니다. 직접 접속하는 앱은 따로 막으세요. Controller와 모든 Replica에서 네트워크가 끊긴 Primary는 꺼진 서버와 구별할 수 없으므로, 계획의 경고대로 그 서버가 꺼졌는지 확인한 뒤 승인하세요. 역할 전환이 진행되는 몇 초 사이에 옛 Primary가 스스로 다시 시작한 때도 같습니다. 승격 결과를 확인하지 못한 후보를 두고 옛 Primary를 계속 쓰기로 했다면, 그 후보를 재합류하기 전에는 켜지 마세요. 쓰기 가능으로 돌아오면 DBOC가 어느 쪽을 쓸지 다시 묻습니다.
-- 설정 파일을 쓸 수 없는 서버(디스크 가득 참, 읽기 전용)가 끼어 있으면 교대가 승격 뒤에 실패로 끝날 수 있습니다. 새 Primary는 쓰기를 받고 기록도 맞습니다. 작업 화면에 나오는 남은 일을 하세요.
+- 옛 Primary의 서버에 연결하지 못하거나 그 서버의 디스크에 쓸 수 없는 채로 Failover하면 설정 파일을 바꾸지 못하므로, 그 서버는 돌아올 때 쓰기 가능으로 시작할 수 있습니다. 접속 계층(ProxySQL)에서는 막아 두고 클러스터 화면에 경보를 띄웁니다. 직접 접속하는 앱은 따로 막으세요. Controller와 모든 Replica에서 네트워크가 끊긴 Primary는 꺼진 서버와 구별할 수 없으므로, 계획의 경고대로 그 서버가 꺼졌는지 확인한 뒤 승인하세요. 승격 결과를 확인하지 못한 후보를 두고 옛 Primary를 계속 쓰기로 했다면, 그 후보를 재합류하기 전에는 켜지 마세요. 쓰기 가능으로 돌아오면 DBOC가 어느 쪽을 쓸지 다시 묻습니다. 쓰기 노드가 둘이 될 수 있는 남은 경우는 [확인할 것과 한계](docs/TO_VERIFY.md)에 모두 적었습니다.
+- 옛 Primary의 설정 파일을 쓸 수 없으면(디스크 가득 참, 읽기 전용) 교대는 아무것도 승격하지 않고 실패로 끝납니다. 디스크를 고치거나, 서버를 멈춘 뒤 Failover를 쓰세요. 새 Primary가 될 서버의 설정 파일을 쓸 수 없으면 승격 뒤에 실패로 끝날 수 있습니다. 새 Primary는 쓰기를 받고 기록도 맞으니 작업 화면에 나오는 남은 일을 하세요.
 - Galera 클러스터는 백업과 복원 검증만 됩니다. 한 구성원의 쓰기를 멈춰도 다른 구성원이 쓰기를 받으므로 복원은 계획에서 거절합니다.
 - 등록 해제는 되돌릴 수 없습니다. 삭제된 DB 계정·ProxySQL 비밀의 사본은 해제 전 Controller 백업에서만 복원할 수 있고, 다시 등록해도 관리 모드는 자동으로 복원되지 않습니다. 해제한 대상을 가리키던 끝난 작업은 다시 실행할 수 없습니다. 자세한 내용은 [설치 및 운영 §5](docs/INSTALL.md#5-서버클러스터접속-계층-등록-해제)입니다.
 - Explorer는 교육용 시뮬레이션입니다. 노드 이름과 값은 예시이고, 애니메이션의 전수 감수는 보류 상태입니다.
@@ -305,7 +306,9 @@ sudo systemctl status dboc.service --no-pager
 | [화면 갤러리](docs/GALLERY.md) | 1.0.1 실노드 캡처와 1.1 합성 데이터 캡처 |
 | [검증 이력](docs/VERIFICATION.md) | 1~5차 실노드 검증과 1.1 검증 요약 |
 | [보안 검증 보고서](docs/SECURITY_AND_TRUST.md) | 공통 10개 분야, DBOC 특화 검증, 발견·수정 이력, 남은 위험 |
-| [증거 요약](docs/evidence/20261215/) | 보안 도구 출력의 공개 요약과 SHA-256 |
+| [확인할 것과 한계](docs/TO_VERIFY.md) | 실노드에서 아직 확인하지 못한 것, 쓰기 노드가 둘이 될 수 있는 남은 경우, 알려진 한계 |
+| [증거 요약](docs/evidence/) | 보안 도구 출력의 공개 요약 |
+| [변경 이력](CHANGELOG.md) | 버전별로 바뀐 것의 짧은 목록 |
 | [릴리스 기록](docs/RELEASE.md) | 버전별 변경, 검증 등급, 검증 코드와 릴리스의 관계 |
 
 레퍼런스: [MariaDB GTID](https://mariadb.com/docs/server/ha-and-performance/standard-replication/gtid) · [Galera 쿼럼 및 복구](https://mariadb.com/docs/galera-cluster/high-availability/understanding-quorum-monitoring-and-recovery) · [ProxySQL Cluster](https://proxysql.com/documentation/proxysql-cluster)

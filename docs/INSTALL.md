@@ -14,11 +14,11 @@ Ubuntu 22.04 LTS amd64에서 Controller 1대를 준비합니다. Controller는 F
 ```bash
 sudo apt-get update
 sudo apt-get install -y git ca-certificates python3 python3-venv curl
-git clone https://github.com/hacknyang-back/Database-Orchestration-Center.git dboc-maestro
+git clone https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC.git dboc-maestro
 cd dboc-maestro
 ```
 
-`git switch --detach v1.1.0-maestro`로 이 릴리스를 고정할 수 있습니다. 이전 릴리스 `v1.0.1-maestro` 태그도 그대로 있습니다.
+`git switch --detach v1.2.0-maestro`로 이 릴리스를 고정할 수 있습니다. 이전 릴리스 `v1.1.0-maestro`, `v1.0.1-maestro` 태그도 그대로 있습니다.
 
 ## 2. Controller 실행
 
