@@ -84,7 +84,7 @@ sudo mariadb -e 'SHOW REPLICA STATUS\G'
 
 `Slave_IO_Running`과 `Slave_SQL_Running`이 `Yes`여야 합니다. `Seconds_Behind_Master`가 `NULL`이면 측정 가능한 0초로 간주하지 않습니다. Replica에 직접 쓰지 않습니다.
 
-계획된 역할 변경은 **Switchover**로 시행합니다. 장애 시 DBOC의 안내형 **Failover**는 교차 확인과 운영자 승인 후 실행합니다. 비동기 복제의 미반영 트랜잭션은 유실될 수 있습니다. 구 Primary의 쓰기 경로와 격리 상태를 확인한 뒤 **재합류**를 사용합니다. GTID 이력이 갈라진 노드는 원인과 데이터를 검토해야 합니다.
+계획된 역할 변경은 **Switchover**로 시행합니다. 장애 시 DBOC의 안내형 **Failover**는 교차 확인과 운영자 승인 후 실행합니다. 승격 결과를 확인하지 못한 작업이 남아 있거나 Primary가 멈췄다는 근거가 없으면 계획을 거절하고, 작업 화면과 클러스터 화면에 다음 행동을 보여 줍니다. 비동기 복제의 미반영 트랜잭션은 유실될 수 있습니다. 구 Primary의 쓰기 경로와 격리 상태를 확인한 뒤 **재합류**를 사용합니다. GTID 이력이 갈라진 노드는 원인과 데이터를 검토해야 합니다.
 
 ## 5. Galera로 전환
 

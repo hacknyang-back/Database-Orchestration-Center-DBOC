@@ -111,7 +111,7 @@
 
 세부 내용은 [보안 검증 보고서](SECURITY_AND_TRUST.md)와 [증거 요약](evidence/20261215/)에 있습니다.
 
-## 1.1.0 이후 개선 — 한 서버의 문제가 번지지 않게 하기 (2026-12-22, 릴리스 전)
+## 1.1.0 이후 개선 — 번지지 않기, 갈라지지 않기 (2026-12-22, 릴리스 전)
 
 실제 DB 서버에 연결하지 않고 대역 노드(`tests/fakes.py`, 문서용 주소 192.0.2.0/24)로 확인했습니다. Controller의 판단만 증명하며 MariaDB·ProxySQL의 실제 동작은 증명하지 않습니다.
 
@@ -123,4 +123,77 @@
 | 저장 공간이 가득 차도 Replica 적용을 재개하고 반쪽 사본을 지운 뒤 실패로 끝남. 공간이 모자라면 계획에서 거부 | `test_a_full_disk…`, `test_a_failed_log_write…`, `test_a_backup_that_cannot_fit…`, `test_a_result_that_cannot_be_stored…` | 모의 검증 |
 | 수집기는 SSH 연결을 최대 4개만 사용(전체 8개) | `test_the_collector_never_takes_every_ssh_slot` | 모의 검증 |
 
-전체 시험 155 / 155 (기존 139 + 새 16). 실노드 검증은 하지 않았습니다.
+### 역할 전환이 중간에 멈춰도 Controller가 두 번째 쓰기 노드를 열지 않기
+
+교대와 Failover가 보내는 문장마다 여덟 가지 고장(거절, 적용됐지만 응답 없음, 늦게 적용, 끊김, 적용 뒤 끊김, 취소, Controller 재시작, 적용 뒤 재시작)을 하나씩 일으켰습니다. 합격 기준은 쓰기 노드가 하나이거나, 0이면 이유와 다음 행동이 작업 기록과 클러스터 화면에 있고, DBOC가 기록한 Primary가 실제와 같으며, 안내대로 하면 정상으로 돌아오는 것입니다.
+
+| 바뀐 동작 | 시험 | 등급 |
+| --- | --- | --- |
+| 위 여덟 고장의 모든 칸이 기준을 만족 | `tests/test_role_faults.py` 16개 | 모의 검증 |
+| 승격 명령의 응답이 없으면 후보를 닫고 확인한 뒤에만 옛 Primary를 다시 엶. 확인하지 못하면 닫아 두고 이유와 다음 행동을 적음 | `tests/test_role_jobs.py` | 모의 검증 |
+| 쓰기를 멈춘 뒤의 취소는 쓰기를 되돌리고, 승격 뒤의 취소는 기록을 맞출 때까지 미룸. Controller가 재시작하면 멈춘 작업마다 경고와 다음 행동 1건 | `tests/test_role_jobs.py` | 모의 검증 |
+| 응답 없는 셋째 서버는 계획에 경고로 보이고, 교대는 그 서버를 건너뜀 | `tests/test_role_jobs.py` | 모의 검증 |
+| 작업 화면의 실패 상자에 지금 상태와 다음 행동 표시. 재시도가 '완료된 단계를 건너뛴다'는 틀린 문구 삭제 | `tests/test_ui_assets.py`, 브라우저 | 모의 검증 |
+
+### 승격 결과를 모르는 동안 다른 작업이 두 번째 쓰기 노드를 열지 않기
+
+독립 검토와, 작업·고장·재시작을 무작위로 이어 붙인 탐색에서 나온 결함을 고쳤습니다.
+
+| 바뀐 동작 | 시험 (`tests/test_unknown_promotion.py`) | 등급 |
+| --- | --- | --- |
+| 승격 결과가 확인되지 않은 후보가 있으면 다른 서버로의 Failover, 그 전에 만든 교대·복원·재시작 계획을 거절. 후보가 멈춘 것을 확인했거나 운영자가 경고를 보고 직접 지정한 때만 계속하고, 멈춤은 실행할 때 다시 확인 | `test_failover_does_not_pick…`, `test_a_first_candidate…`, `test_naming_another…`, `test_a_plan_made_before_it…`, `test_a_server_set_aside…`, `test_retrying_an_automatic_choice…` | 모의 검증 |
+| 나중 작업이 실패해도 옛 Primary를 다시 열거나 앞선 안내를 가리지 않음 | `test_a_second_failover…`, `test_a_later_job…`, `test_the_restart_plan…`, `test_starting_the_old_primary…` | 모의 검증 |
+| 후보가 받은 쓰기가 있으면 그 후보를 Primary로 유지 | `test_the_replan_after…`, `test_a_failover_candidate_that_took_writes…` | 모의 검증 |
+| Failover에는 Controller의 접속 실패 말고 다른 근거가 필요함: 그 서버가 MariaDB 정지를 알리거나, Replica가 Primary에 연결을 시도하다 네트워크 오류로 실패. 다른 서버를 따라가거나 복제가 멈춘 Replica는 근거로 세지 않음 | `test_replicas_that_follow_somebody_else…`, `test_a_candidate_left_without_a_channel…`, `test_a_replica_whose_replication_is_stopped…`, `test_a_primary_that_its_own_server…`, `test_only_a_link_that_fails…` | 모의 검증 |
+| Primary가 Controller나 Replica의 접속을 거절하면(1040, 1045) 실행 중으로 보고 Failover를 거절. 그 서버를 중지하거나 끄면 계속할 수 있음 | `test_a_primary_that_answers…`, `test_an_answer_to_one_replica…`, `test_a_primary_that_refuses_connections…`, `test_a_primary_that_is_back_but_full…` | 모의 검증 |
+| 장애 난 서버에 연결되지 않아 정지를 직접 확인하지 못했거나, 후보의 복제가 끊겨 있으면 계획에 경고. 계획 때 확인한 정지가 실행 때 확인되지 않으면 중단 | `test_the_plan_says_when_nobody_could_look…`, `test_the_plan_says_that_a_candidate…`, `test_an_approval_that_rested…` | 모의 검증 |
+| 격리한 서버가 쓰기 가능으로 돌아와 있으면 다음 Failover를 거절. 승격 직전에 다른 서버, 옛 Primary, 후보의 순서로 한 번 더 확인하고 바로 승격 | `test_a_failover_does_not_open_a_writer…`, `test_an_isolated_server_that…`, `test_a_failed_primary_that_comes_back…`, `test_a_primary_that_is_back_for_its_replicas…`, `test_nothing_slow_happens…` | 모의 검증 |
+| 관측으로 정리된 승격은 작업 기록에 남겨, 나중에 서버가 다시 꺼져도 끝난 질문과 안내가 되살아나지 않음 | `test_a_candidate_seen_following…`, `test_the_advice_of_a_settled…`, `test_advice_that_was_followed…` | 모의 검증 |
+| 옛 Primary와 후보가 모두 쓰기를 받았으면 DBOC가 고르지 않고, 운영자가 고른 쪽만 Primary로 기록 | `test_the_operator_can_keep…`, `test_keeping_the_old_primary…`, `test_an_abandoned_candidate…`, `test_a_retry_does_not_repeat…` | 모의 검증 |
+| 옛 Primary를 계속 쓰기로 하고 다시 시작하면 먼저 후보의 설정 파일을 읽기 전용으로 바꿈. 바꾸지 못했으면 다음 역할 전환에서 그 후보를 격리로 기록 | `test_going_on_with_the_old_primary…`, `test_a_candidate_whose_file_could_not_be_closed…` | 모의 검증 |
+| 다른 서버가 쓰기를 받고 있으면 Primary의 시작·재시작을 계획과 실행에서 거절. 정한 뒤에 후보가 쓰기 가능으로 다시 관측되면 어느 쪽을 쓸지 다시 물음 | `test_a_candidate_that_answers_as_a_writer_again…`, `test_a_writer_that_shows_up_after_the_approval…`, `test_an_ordinary_primary_is_restarted…`, `test_a_reading_taken_while…` | 모의 검증 |
+| 승격 결과를 모르는 후보가 접속을 거절하면(1040 등) 실행 중으로 봄. 그동안 Primary 시작과 다른 서버의 승격을 거절 | `test_a_candidate_that_refuses_connections…`, `test_no_other_server_is_promoted…`, `test_a_failover_is_refused_at_once…` | 모의 검증 |
+| 정리되지 않은 후보를 두고 다른 서버로 교대하면 계획에 경고하고, 그 후보의 설정 파일도 읽기 전용으로 바꿈. 후보에만 남은 쓰기는 경보에 표시 | `test_a_switchover_away_from_an_open_question…` | 모의 검증 |
+| 설정 파일을 쓰지 못하면(디스크 가득 참, 읽기 전용) 성공으로 적지 않고 오류로 처리. 후보의 파일은 새 Primary에 연결하기 전에 먼저 바꾸고, SQL에 연결되지 않아도 바꿈 | `test_a_file_that_could_not_be_written…`, `test_a_failover_says_when_the_old_primary_could_not_be_closed`, `test_a_new_primary_whose_file…`, `test_a_candidate_that_does_not_follow…` | 모의 검증 |
+| 재합류는 설정 파일보다 먼저 그 서버의 쓰기를 막음. 파일을 쓰지 못해 실패해도 돌아온 옛 Primary가 쓰기 가능으로 남지 않음 | `test_a_rejoin_closes_the_returned_server…` | 모의 검증 |
+| Replica가 연결되어 있다고 확인된 때만 'Failover 금지'로 안내. 옛 Primary가 돌아오지 않는 경우의 순서를 안내에 추가 | `test_a_switchover_whose_old_primary_never_returns…`, `test_a_refused_promotion…`, `test_the_replicas_that_are_linked…` | 모의 검증 |
+| 다른 Replica를 따라가는 Replica의 연결은 Primary가 살아 있다는 근거로 세지 않음. 모르는 이름을 따라가면 Primary로 봄 | `test_a_link_to_another_replica…` | 모의 검증 |
+| 실패를 정리하던 Controller가 재시작해도 새 Primary 기록 뒤에 남은 일(재구성, 재합류)을 잃지 않음. 다른 작업의 안내가 이 안내를 바꾸지 않음 | `test_what_is_left_survives…`, `test_the_advice_of_another_job…`, `test_an_isolated_server_is_not_given…`, `test_a_failover_stopped_by_a_link…`, `test_a_kept_candidate_can_still_become…`, `test_taking_the_candidate_after_all…` | 모의 검증 |
+| 옛 Primary를 계속 쓰기로 한 뒤에는 후보의 재합류가 끝날 때까지 남은 순서를 클러스터 화면에 표시. 설정 파일이 쓰기 가능으로 되어 있거나 읽히지 않는 Replica는 승인 없이 시작하지 않음 | `test_the_rest_of_the_order…`, `test_a_replica_whose_file…`, `test_an_ordinary_replica…` | 모의 검증 |
+| 1.1.0이 남긴 끝나지 않은 역할 전환도 업그레이드 뒤 같은 규칙으로 다룸 | `test_a_job_of_the_released_version…`, `test_an_old_failure_of_the_released_version…`, `test_a_retry_of_a_job_from_the_released_version…` | 모의 검증 |
+| 승격 직전과 적재 직전에 쓰기 중지를 다시 확인. 이미 닫혀 있던 Primary를 실패 처리가 열지 않음 | `test_a_primary_that_restarted…`, `test_a_primary_that_is_already_closed…`, `test_an_old_primary_that_restarts…` | 모의 검증 |
+| 복원 검증까지 끝난 뒤의 실패는 사본으로 되돌리라고 안내하지 않고 쓰기만 다시 열게 함 | `test_a_finished_restore…`, `test_a_lost_reply_at_the_very_end…`, `test_a_replica_that_cannot_be_checked…` | 모의 검증 |
+| 서버가 돌아오지 않거나 설정 파일이 쓰기를 막을 때의 다음 행동을 안내하고, 안내대로 하면 쓰기 노드 하나로 돌아옴. 안내는 하지 말아야 할 일부터 한 줄에 한 경우씩 표시 | `test_there_is_a_way_on…`, `test_after_a_failover…`, `test_after_a_switchover…`, `test_the_advice_starts…`, `test_reopening_a_primary…`, `test_a_closed_primary…`, `test_a_recorded_promotion…` | 모의 검증 |
+
+### 격리한 옛 Primary를 접속 계층에서 계속 막기
+
+| 바뀐 동작 | 시험 (`tests/test_role_jobs.py`) | 등급 |
+| --- | --- | --- |
+| Failover는 승격 전에 ProxySQL에서 옛 Primary를 `OFFLINE_HARD`로 막음. ProxySQL에 닿지 않아도 Failover는 계속되고, 승격하지 못하면 되돌림 | `test_a_failover_shuts_the_old_primary_out…`, `test_an_unreachable_proxy…`, `test_a_failover_that_does_not_promote…` | 모의 검증 |
+| 격리는 그 서버 자신의 재합류만 해제. 다른 서버의 재합류, 교대, 접속 계층 재구성 뒤에도 유지 | `test_rejoining_another_server…`, `test_a_planned_switchover_works…`, `test_a_reconfiguration_keeps…` | 모의 검증 |
+| 드레인한 후보로의 교대를 계획에서 거절. ProxySQL MEMORY에 없는 서버의 상태는 바꾸지 않음 | `test_a_drained_candidate…`, `test_a_status_change_is_not_loaded…` | 모의 검증 |
+| 옛 Primary의 서버가 살아 있으면 Failover 계획에 붉은 경고 | `test_a_failover_plan_warns…` | 모의 검증 |
+
+### 승인한 계획이 실행 순간에도 맞는지 확인하기
+
+| 바뀐 동작 | 시험 (`tests/test_stale_plans.py`) | 등급 |
+| --- | --- | --- |
+| 계획 뒤 Primary나 역할이 바뀌면 승인을 거절하고, 잠금을 기다리는 동안 바뀌면 첫 단계 전에 멈춤. 원격 변경 0건 (복원, 드레인, 접속 계층 재구성, 서비스 재시작, 재합류, 교대, Galera 전환, Replica 추가) | `test_a_plan_made_before_a_role_change…`, `test_a_job_that_waited…` | 모의 검증 (Galera 전환과 Replica 추가의 계획 단계는 대역) |
+| 끝난 구축의 재시도를 API에서도 거절. 끝나지 않은 구축은 이어서 실행 | `test_an_unfinished_deployment…`, `test_an_old_failed_job…`, `test_a_deployment_that_succeeded…` | 모의 검증 |
+
+성공한 단독 구축을 API로 다시 적용하거나, 그 방법으로 비밀번호를 교체하던 기능은 없어졌습니다.
+
+### 복원의 되돌릴 지점
+
+| 바뀐 동작 | 시험 (`tests/test_restore.py`) | 등급 |
+| --- | --- | --- |
+| 복원 직전 사본은 IO·SQL이 모두 동작하고 Primary를 따라잡은 Replica에서 만들고, 없으면 Primary에서 만듦 | `test_the_copy_is_not_taken…` | 모의 검증 |
+| 멈췄거나 응답 없는 Replica는 건너뛰고, 복원 뒤에도 멈춘 채라고 계획과 기록에 적음 | `test_the_copy_is_not_taken_from_a_replica_that_stopped`, `test_an_unreachable_replica…` | 모의 검증 |
+| 적재가 실패한 뒤 안내대로 하면 원래 행이 돌아옴 | `test_a_failed_load_can_be_undone…` | 모의 검증 |
+| 복원 검증은 격리됐거나 연결되지 않는 서버를 피해서 실행 | `test_a_backup_is_verified_on_a_server…` | 모의 검증 |
+| Galera 클러스터의 복원을 계획에서 거절 | `test_a_galera_restore_is_refused…` | 모의 검증 |
+| 비교할 체크섬이 없는 백업은 '복원 검증됨' 대신 '적재만 확인'으로 표시 | `test_a_backup_without_checksums…` | 모의 검증 |
+
+바뀐 화면(작업, Failover 계획, 복원 계획과 승인 거절, 백업, 클러스터)은 대역 노드에 연결한 실제 앱을 Chromium 헤드리스로 열어 확인했습니다.
+
+전체 시험 405 / 405 (기존 139 + 새 266). 실노드 검증은 하지 않았습니다. 독립 검토의 지적을 반영했고, 순서나 중단 시간이 바뀌는 항목은 [README의 보류 표](../README.md)에 남겨 두었습니다.
