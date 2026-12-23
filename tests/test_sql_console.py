@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from itertools import count
+from pathlib import Path
 
 import pymysql
 import pytest
@@ -354,6 +355,16 @@ def test_masking_a_long_statement_takes_no_time():
             assert time.process_time() - t0 < .5, sql[:20]
 
 
+@pytest.mark.parametrize("sql, done, kept", [
+    ("CREATE TABLE d.c (a INT) xopt=MASTER (SELECT 1 AS a)", True, "CREATE TABLE d.c (? INT) ?=? (SELECT ? AS ?)"),
+    ("SET GLOBAL init_file=MASTER", True, "SET GLOBAL init_file=?"),
+    ("SET PASSWORD MASTER", False, "SET PASSWORD … (나머지는 적지 않음)"),
+    ("SELECT TRIM(LEADING 'x' FROM @zq)", True, "SELECT TRIM(LEADING '******' FROM @?)")])
+def test_a_value_that_is_spelled_like_a_keyword_is_a_value(sql, done, kept):
+    """Found with a disposable MariaDB 11.8 that said which of 40,000 statements it accepts."""
+    assert sqlmask.redact_sql(sql, done) == kept
+
+
 def test_a_refused_setting_is_named_in_the_audit_log(console):
     console.on["SELECT @@read_only"] = [(1,)]
     console("SET GLOBAL read_only=OFF", write=True)
@@ -504,3 +515,207 @@ def test_one_row_that_is_too_large_is_refused_before_it_is_read_whole(quiet):
         with pytest.raises(sqlexec.SQLError, match="너무 큽니다"):
             sqlexec.read_only(*at, "u", "p", "SELECT c, c, c FROM t")
         assert gone.wait(10), "it was read to its end"
+
+
+def test_an_error_nobody_foresaw_is_logged_and_does_not_quote_the_statement(console, caplog):
+    """The write may have been applied: a record of it has to exist."""
+    console.on["UPDATE"] = RuntimeError(f"near '{PW}'")
+    r = console(f"UPDATE t SET a='{PW}'", write=True)
+    assert r.status_code == 504 and r.json()["detail"]["unknown"] is True and PW not in r.text and PW not in caplog.text
+    [(action, d)] = console.audit()
+    assert action == "sql.write" and d["result"].startswith("모름") and PW not in json.dumps(d)
+    assert console("SELECT 1").status_code == 200, "its place was given back"
+
+
+# ---- a write that does not end by itself ----
+INTERRUPTED = b"\xff" + struct.pack("<H", 1317) + b"#70100Query execution was interrupted"
+OK = b"\0\0\0\2\0\0\0"
+
+
+@contextlib.contextmanager
+def busy(flow, obeys=("QUERY", "CONNECTION"), answer=INTERRUPTED, killable=True):
+    """A server with a statement that goes on for ever. flow(send, n): sends its next piece, n is the number of the packet; returns the next number.
+    obeys: which KILLs end it; answer: its last word then. Yields the address, the statements of the other connections, and an event: its client is gone."""
+    srv, heard, kill, gone, end = socket.create_server(("127.0.0.1", 0)), [], {k: threading.Event() for k in ("QUERY", "CONNECTION")}, threading.Event(), time.monotonic() + 12
+    srv.settimeout(12)
+
+    def session(s, first):
+        def send(n, body):
+            s.sendall(struct.pack("<I", len(body))[:3] + bytes([n % 256]) + body)
+
+        def command():
+            size = int.from_bytes(s.recv(4, socket.MSG_WAITALL)[:3], "little")
+            return s.recv(size, socket.MSG_WAITALL)
+        if not first and not killable:
+            return
+        send(0, b"\x0a5.5.5-stand-in\0" + struct.pack("<I", 7) + b"a" * 8 + b"\0" + struct.pack("<HBHH", 0xF7FF, 45, 2, 0x81FF) + bytes([21]) + bytes(10) + b"b" * 12 + b"\0mysql_native_password\0")
+        command()
+        send(2, OK)
+        while first and not command().startswith((b"\3CALL", b"\3UPDATE")):
+            send(1, OK)
+        if not first:
+            while (c := command())[:1] == b"\3":
+                heard.append(c[1:].decode())
+                if "KILL" in heard[-1]:
+                    kill["QUERY" if "QUERY" in heard[-1] else "CONNECTION"].set()
+                send(1, OK)
+            return
+        n = 1
+        while time.monotonic() < end:
+            if any(kill[k].is_set() for k in obeys):
+                if kill["QUERY"].is_set() and "QUERY" in obeys:
+                    send(n, answer)
+                    command()
+                return
+            n = flow(send, n) or n
+            if n == 1:                  # silent: notice a client that leaves
+                s.settimeout(.02)
+                with contextlib.suppress(TimeoutError):
+                    if not s.recv(1):
+                        raise ConnectionResetError
+                s.settimeout(10)
+
+    def one(s, first):
+        with s:
+            s.settimeout(10)
+            try:
+                session(s, first)
+            except OSError:
+                if first:
+                    gone.set()
+
+    def serve():
+        with contextlib.suppress(OSError):
+            for i in count():
+                s, _ = srv.accept()
+                threading.Thread(target=one, args=(s, i == 0), daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        yield srv.getsockname(), heard, gone
+    finally:
+        srv.shutdown(socket.SHUT_RDWR)
+        srv.close()
+
+
+HEAD = [b"\1", b"\3def\0\0\0\1c\0\x0c" + struct.pack("<HIBHB", 45, 100, 253, 0, 0) + b"\0\0"]
+
+
+def silent(send, n):
+    return n
+
+
+def result_sets(send, n):               # a loop in a procedure: a result of one row, and another, ...
+    for k, body in enumerate([*HEAD, b"\xfe\0\0\x0a\0", X, b"\xfe\0\0\x0a\0"]):
+        send(n + k, body)
+    return n + 5
+
+
+def rows_of(size):
+    def flow(send, n):
+        if n == 1:
+            for k, body in enumerate([*HEAD, b"\xfe\0\0\2\0"]):
+                send(1 + k, body)
+            return 4
+        send(n, b"\xfd" + size.to_bytes(3, "little") + b"x" * size)
+        return n + 1
+    return flow
+
+
+@pytest.fixture
+def small(monkeypatch):
+    for k, v in {"WRITE_ROWS": 2000, "WRITE_BYTES": 4 * 2 ** 20, "GRACE_S": 1}.items():
+        monkeypatch.setattr(sqlexec, k, v)
+
+
+def write(at, seconds=30):
+    t0 = time.monotonic()
+    try:
+        return sqlexec._query(*at, "u", "p", "CALL p()", None, None, seconds, 1000, hold=False), time.monotonic() - t0
+    except sqlexec.SQLError as e:
+        return e, time.monotonic() - t0
+
+
+@pytest.mark.parametrize("flow, seconds, why", [(silent, 1, "실행 시간이 1초를 넘어"), (result_sets, 30, "결과가 2,000행을 넘어"), (rows_of(10), 30, "결과가 2,000행을 넘어"), (rows_of(100_000), 30, "결과가 4MiB를 넘어")],
+                         ids=["says nothing", "results without end", "rows without end", "large rows without end"])
+def test_a_write_that_does_not_end_is_cancelled_on_the_server(quiet, small, flow, seconds, why):
+    with busy(flow) as (at, heard, _):
+        e, took = write(at, seconds)
+        assert isinstance(e, sqlexec.Cancelled) and why in str(e) and e.code == 1317, e
+        assert took < seconds + 5 if seconds == 1 else took < 8
+        assert [h for h in heard if "KILL" in h] == ["KILL SOFT QUERY 7"]
+
+
+def test_a_procedure_that_swallows_the_cancel_loses_its_session(quiet, small):
+    """KILL QUERY is an error like others to a procedure with a handler for them (seen on MariaDB 11.8): it goes on."""
+    with busy(result_sets, obeys=("CONNECTION",)) as (at, heard, _):
+        e, took = write(at, 1)
+        assert isinstance(e, sqlexec.ResultUnknown) and "1초" in str(e) and took < 6, (e, took)
+        assert [h for h in heard if "KILL" in h] == ["KILL SOFT QUERY 7", "KILL SOFT CONNECTION 7"]
+
+
+@pytest.mark.parametrize("flow", [silent, result_sets], ids=["says nothing", "results without end"])
+@pytest.mark.parametrize("killable", [True, False], ids=["deaf server", "no second connection"])
+def test_the_thread_comes_back_whatever_the_server_does(quiet, small, flow, killable):
+    with busy(flow, obeys=(), killable=killable) as (at, _, gone):
+        e, took = write(at, 1)
+        assert isinstance(e, sqlexec.ResultUnknown) and "1초" in str(e) and took < 6, (e, took)
+        assert gone.wait(5), "the connection was not closed"
+
+
+def test_one_row_without_end_does_not_fill_the_memory(quiet, small):
+    """The driver puts a whole row together before anybody can count it."""
+    sent = []
+
+    def flow(send, n):
+        if n == 1:
+            return rows_of(1)(send, n)
+        sent.append(n)
+        send(n, (b"\xfe" + (2 ** 40).to_bytes(8, "little") if len(sent) == 1 else b"") + b"x" * (0xFFFFFF - 9 * (len(sent) == 1)))
+        return n + 1
+    with busy(flow, obeys=()) as (at, _, _):
+        e, _ = write(at)
+        assert isinstance(e, sqlexec.ResultUnknown) and "4MiB" in str(e) and len(sent) <= 2, (e, len(sent))
+
+
+def test_a_long_limit_does_not_mean_a_long_wait_for_the_connection(console, monkeypatch):
+    seen, real = [], sqlexec.pymysql.connect
+    monkeypatch.setattr(sqlexec.pymysql, "connect", lambda **k: seen.append((k["connect_timeout"], k["read_timeout"])) or real(**k))
+    console("UPDATE t SET a=1", write=True)
+    assert seen == [(10, 30), (10, 30)]
+
+
+def test_a_write_that_ends_while_it_is_being_cancelled_is_a_success(quiet, small):
+    with busy(silent, answer=OK) as (at, _, _):
+        r, _ = write(at, 1)
+        assert isinstance(r, sqlexec.SQLResult)
+
+
+def test_a_write_within_its_limits_is_left_alone(quiet, small):
+    with wire(X, rows=1500, then=[OK]) as (at, _):
+        r, _ = write(at, 30)
+        assert r.truncated is True and len(r.rows) == 1000
+    assert threading.active_count() < 20 and not [t for t in threading.enumerate() if isinstance(t, threading.Timer) and not t.finished.is_set()]
+
+
+def test_the_console_says_that_it_cancelled_a_write(console, monkeypatch):
+    def cancelled(*a, **k):
+        raise sqlexec.Cancelled("60초를 넘어 문장을 취소했습니다", 1317)
+    monkeypatch.setattr(sqlexec, "_query", cancelled)
+    r = console("CALL p()", write=True)
+    assert r.status_code == 400 and r.json()["detail"] == {"message": "60초를 넘어 문장을 취소했습니다", "sent": True, "cancelled": True}
+    assert console.audit()[0][1]["result"] == "한도를 넘어 취소함 (일부가 남아 있을 수 있음)"
+
+
+def test_a_write_of_the_console_gets_its_own_time_limit(console, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(sqlexec, "_query", lambda *a, **k: seen.update(timeout=a[7], hold=k["hold"]) or sqlexec.SQLResult([], [], 1, 0.1))
+    assert console("UPDATE t SET a=1", write=True).status_code == 200
+    assert seen == {"timeout": sqlexec.WRITE_S, "hold": False} and sqlexec.WRITE_S >= 30
+
+
+def test_the_screen_says_the_limits_of_a_write_and_what_a_cancel_leaves_behind():
+    js = (Path(sqlexec.__file__).parent / "static" / "app.js").read_text()
+    assert f"{sqlexec.WRITE_S}초, 결과 {sqlexec.WRITE_ROWS:,}행이나 {sqlexec.WRITE_BYTES // 2 ** 20}MiB" in js
+    told = js[js.index("e.detail?.cancelled"):]
+    assert all(w in told for w in ("InnoDB", "Aria", "MyISAM", "CALL", "Replica"))
+    assert "비밀 값은 기록하지 않습니다" not in js and "값은 가립니다" in js

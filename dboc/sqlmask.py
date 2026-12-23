@@ -32,8 +32,8 @@ _TOKEN_RE = re.compile(r"""(?P<space>[ \t\r\n\f\v]+ | /\*.*?\*/ | (?:\#|--(?=[ \
 _ON_TO_RE = re.compile(r"\s*(RENAME\s+TABLE|DROP\s+INDEX|CREATE\s+(OR\s+REPLACE\s+)?((UNIQUE|FULLTEXT|SPATIAL)\s+)?INDEX|CREATE\s+(OR\s+REPLACE\s+)?TRIGGER)\b", re.I)
 _NAME = r"(?:[\w$]+|`[\w$.\ -]{1,64}`)"
 _START_RE = re.compile(rf"\s*(?:UPDATE|DELETE\s+FROM|(?:INSERT|REPLACE)\s+INTO|CALL|TRUNCATE\s+TABLE|(?:CREATE|ALTER|DROP)\s+TABLE)\s+(?!\d+\b|0[xb]){_NAME}(?:\.{_NAME})?(?=[\s(]|\Z)", re.I)
-_VERBS_ONLY_RE = re.compile(r"\s*(?:(?:CREATE|ALTER|DROP|RENAME|SHOW|SET|GRANT|REVOKE|CHANGE|START|STOP|RESET|FLUSH|KILL)\s+)(?:(?:OR\s+REPLACE|USER|ROLE|PASSWORD|SERVER|MASTER|PROCEDURE|FUNCTION|EVENT|TRIGGER|VIEW|"
-                            r"INDEX|TABLE|GLOBAL|SESSION)\b(?!\s*[.=])\s*)+", re.I)
+_VERBS_ONLY_RE = re.compile(r"\s*(?:(?:CREATE|ALTER|DROP|RENAME|SHOW|SET|GRANT|REVOKE|CHANGE|START|STOP|RESET|FLUSH|KILL)\s+)(?:OR\s+REPLACE\s+)?(?:USER|ROLE|PASSWORD|SERVER|MASTER|PROCEDURE|FUNCTION|EVENT|TRIGGER|VIEW|"
+                            r"INDEX|TABLE|GLOBAL|SESSION)\b(?!\s*[.=])", re.I)
 _SWITCH_RE = re.compile(r"\s*SET\s+(GLOBAL|SESSION)\s+[a-z_]+\s*=\s*(ON|OFF)\s*\Z", re.I)
 
 HIDDEN = "'******'"
@@ -62,6 +62,27 @@ def redact_sql(stmt: str, done: bool = True) -> str:
     if not done or not parts:
         m = _START_RE.match(stmt) or _VERBS_ONLY_RE.match(stmt) or _VERB_RE.match(stmt)
         return " ".join(m.group().split()) + " … (나머지는 적지 않음)"
+    return re.sub(" +", " ", "".join(_kept(stmt, parts))).strip()
+
+
+def values_left(stmt: str) -> list[str]:
+    """What kinds of values a statement stored by an earlier version still holds."""
+    if not (parts := tokens(stmt)) or not _VERB_RE.match(stmt):
+        return ["해석하지 못한 문장"] if stmt else []
+    found, equals = [], False
+    for (kind, text), kept in zip(parts, _kept(stmt, parts)):
+        if kind == "space":
+            if text.strip():
+                found.append("주석")
+            continue
+        if kept != text and text != HIDDEN and (kind != "word" or equals):
+            found.append({"text": "문자열", "number": "숫자"}.get(kind, "등호 뒤의 단어"))
+        equals = text in ("=", ":=") or equals and text in "(-+"
+    return list(dict.fromkeys(found))
+
+
+def _kept(stmt: str, parts: list[tuple[str, str]]) -> list[str]:
+    """For each token of a statement that the server carried out: itself, or what stands for it."""
     account, setting = bool(_ACCOUNT_RE.match(stmt)), None      # setting: how deep in parentheses the list after SET stands
     slots = _NAMES | {"SET"} | (_ACCOUNT_NAMES if account else {"ON", "TO"} if _ON_TO_RE.match(stmt) else set())
     out, depth, name, named, equals = [], 0, False, False, False      # name: one may follow; named: one just ended; equals: a value follows
@@ -72,14 +93,14 @@ def redact_sql(stmt: str, done: bool = True) -> str:
             continue
         if kind == "mark":
             depth += (text == "(") - (text == ")")
-            name = (text == "." and named or text == "@" and (name or account and named)
+            name = (text == "." and named or text == "@" and (name and setting is not None or account and (name or named))
                     or text == "," and (named or depth == setting or account and depth == 0))
             named, equals = False, text in ("=", ":=") or equals and text in "(-+"
             out.append(text)
             continue
         after = next((t for k, t in parts[i + 1:i + 3] if k != "space"), "")
         calls = after == "("
-        if kind == "word" and not name and word in _KEYWORDS and (not equals or word in _AFTER_EQUALS or calls):
+        if kind == "word" and not name and word in _KEYWORDS and (not equals or word in _AFTER_EQUALS):
             if word == "SET":
                 setting = depth
             elif word in ("WHERE", "ORDER", "LIMIT", "FOR"):
@@ -95,4 +116,4 @@ def redact_sql(stmt: str, done: bool = True) -> str:
             out.append(HIDDEN if kind == "text" else text if kind == "word" and calls and not equals else "?")
             name = named = False
         equals = False
-    return re.sub(" +", " ", "".join(out)).strip()
+    return out

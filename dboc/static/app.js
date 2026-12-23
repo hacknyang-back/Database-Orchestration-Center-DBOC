@@ -1246,7 +1246,7 @@ async function viewSQL(v) {
       : repl && !prim ? `${role} 노드에는 쓰기를 실행하지 않습니다 — 쓰기는 Primary에서만 (Replica 직접 쓰기는 errant GTID를 만들어 승격·재지정을 깨뜨립니다)` : "";
     return { ...s, cluster: c.name, role, why };
   }));
-  v.innerHTML = `${page("SQL 콘솔", "한 번에 한 문장을 실행합니다. 읽기 모드는 READ ONLY 트랜잭션에서 SELECT, SHOW, DESCRIBE, EXPLAIN만 허용합니다. 모든 실행은 감사 로그에 남습니다. 비밀번호가 들어갈 수 있는 문장은 문자열을 가립니다.")}
+  v.innerHTML = `${page("SQL 콘솔", "한 번에 한 문장을 실행합니다. 읽기 모드는 READ ONLY 트랜잭션에서 SELECT, SHOW, DESCRIBE, EXPLAIN만 허용합니다. 모든 실행은 감사 로그에 남습니다. 문장의 모양과 대상만 남고 값은 가립니다.")}
     <section class="panel"><div class="sqlbar">
       <select id="svc" aria-label="대상 서비스">${svcs.map((s) => `<option value="${s.id}" data-why="${esc(s.why)}">${esc(s.cluster)} / ${esc(s.host_name)}:${s.port} (${s.role ? `${s.role}, ` : ""}${s.mode === "managed" ? "관리" : "관찰 전용"})</option>`).join("")}</select>
       <div class="seg" role="group" aria-label="실행 모드"><button id="mode-r" class="on" aria-pressed="true">읽기</button><button id="mode-w" aria-pressed="false" ${canChange() ? "" : "disabled"}>쓰기</button></div>
@@ -1264,7 +1264,7 @@ async function viewSQL(v) {
     $("#mode-r", v).classList.toggle("on", !w); $("#mode-w", v).classList.toggle("on", w); $("#mode-w", v).classList.toggle("danger-on", w);
     $("#mode-r", v).setAttribute("aria-pressed", !w); $("#mode-w", v).setAttribute("aria-pressed", w);
     $("#sql", v).classList.toggle("write", w);
-    $("#modehint", v).textContent = w ? "쓰기 모드 — 실행하면 데이터나 스키마가 바뀔 수 있습니다." : why ? `읽기 전용 — ${why}` : "읽기 전용 — 데이터를 바꾸지 않습니다.";
+    $("#modehint", v).textContent = w ? "쓰기 모드 — 실행하면 데이터나 스키마가 바뀔 수 있습니다. 60초, 결과 100,000행이나 64MiB를 넘으면 문장을 취소합니다." : why ? `읽기 전용 — ${why}` : "읽기 전용 — 데이터를 바꾸지 않습니다.";
   };
   setMode(false);
   $("#mode-r", v).addEventListener("click", () => setMode(false));
@@ -1281,9 +1281,10 @@ async function viewSQL(v) {
         ${r.columns.length ? `<div class="resgrid"><table><thead><tr>${r.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${r.rows.map((row) => `<tr>${row.map((x) => x === null ? '<td class="null">NULL</td>' : `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : ""}</section>`;
     } catch (e) {
       /* only the Controller's own refusals say that nothing was applied: an error of the server, a lost connection, a timeout or a 5xx does not */
-      const sent = write && e.detail?.sent, refused = !sent && [400, 401, 403, 404, 409, 422, 429].includes(e.status);
-      gone(sent ? `오류로 끝났습니다. ${e.message}` : refused ? `실행하지 않았습니다. ${e.message}` : "결과를 모릅니다. 적용됐을 수 있습니다");
-      $("#res", v).innerHTML = sent ? `<div class="callout bad"><b>오류로 끝났습니다</b><p>대상이 여럿인 문장(예: DROP TABLE a, b), CALL, 트랜잭션이 없는 테이블의 문장은 오류가 나기 전까지 바꾼 것이 남아 있을 수 있습니다. ${esc(name)}에서 확인한 뒤 다시 실행하세요.</p><pre>${esc(e.message)}</pre></div>`
+      const sent = write && e.detail?.sent, cancelled = sent && e.detail?.cancelled, refused = !sent && [400, 401, 403, 404, 409, 422, 429].includes(e.status);
+      gone(cancelled ? "한도를 넘어 취소했습니다. 일부가 남아 있을 수 있습니다" : sent ? `오류로 끝났습니다. ${e.message.split(":")[0]}` : refused ? `실행하지 않았습니다. ${e.message}` : "결과를 모릅니다. 적용됐을 수 있습니다");
+      $("#res", v).innerHTML = cancelled ? `<div class="callout bad"><b>한도를 넘어 취소했습니다</b><p>${esc(e.message)}. InnoDB 테이블에서 이 문장이 바꾼 것은 되돌려졌습니다. Aria와 MyISAM 테이블은 취소 전까지 바꾼 행이 남고, CALL은 취소 전에 끝난 문장의 변경이 남습니다. 그런 경우에는 ${esc(name)}의 데이터와 Replica의 복제 상태를 확인한 뒤 다시 실행하세요. 오래 걸리는 문장은 노드에서 직접 실행하고, 많은 행을 조회하려면 읽기 모드를 쓰세요.</p></div>`
+        : sent ? `<div class="callout bad"><b>오류로 끝났습니다</b><p>대상이 여럿인 문장(예: DROP TABLE a, b), CALL, 트랜잭션이 없는 테이블의 문장은 오류가 나기 전까지 바꾼 것이 남아 있을 수 있습니다. ${esc(name)}에서 확인한 뒤 다시 실행하세요.</p><pre>${esc(e.message)}</pre></div>`
         : !write ? `<div class="callout bad"><b>결과를 받지 못했습니다</b><pre>${esc(e.message)}</pre></div>`
         : refused ? `<div class="callout bad"><b>실행하지 않았습니다</b><pre>${esc(e.message)}</pre></div>`
         : `<div class="callout bad"><b>결과를 모릅니다. 적용됐을 수 있습니다</b><p>${esc(name)}에서 데이터를 확인한 뒤 다시 실행하세요. 감사 로그(관리자)에 이 문장이 오류 없이 남아 있으면 적용된 것입니다. 기록이 없거나 '모름'이면 데이터로만 알 수 있습니다.</p><pre>${esc(e.message)}</pre></div>`; }
@@ -1312,7 +1313,7 @@ async function viewPassword(v) {
 async function viewAudit(v) {
   if (ME.role !== "admin") { v.innerHTML = `${page("감사 로그", "")}<div class="callout">관리자만 볼 수 있습니다.</div>`; return; }
   const rows = await api("/audit");
-  v.innerHTML = `${page("감사 로그", "추가만 가능하며 수정과 삭제는 DB 트리거로 막혀 있습니다. 비밀 값은 기록하지 않습니다.", `<input id="q" type="search" placeholder="사용자, 동작, 대상, 내용 검색" aria-label="감사 로그 검색">`)}
+  v.innerHTML = `${page("감사 로그", "추가만 가능하며 수정과 삭제는 DB 트리거로 막혀 있습니다. SQL 콘솔의 문장은 모양과 대상만 남고 값은 가립니다. 1.2.0까지의 기록에는 값이 남아 있을 수 있습니다(설치 문서 4절).", `<input id="q" type="search" placeholder="사용자, 동작, 대상, 내용 검색" aria-label="감사 로그 검색">`)}
     <section class="panel flush"><div class="tablewrap"><table><thead><tr><th>시각</th><th>사용자</th><th>동작</th><th>대상</th><th>내용</th></tr></thead><tbody id="arows"></tbody></table></div></section>`;
   const draw = (q) => {
     const f = rows.filter((r) => !q || [r.actor, r.action, r.target, r.detail].join(" ").toLowerCase().includes(q));

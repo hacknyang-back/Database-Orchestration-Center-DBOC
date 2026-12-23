@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import socket
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -24,6 +26,14 @@ class ResultUnknown(SQLError):
 class StatementError(SQLError):
     """The server answered the statement with an error. What it had done before that can stay (DROP TABLE a, b; CALL)."""
 
+
+class Cancelled(StatementError):
+    """It went past a limit of the console, the console had it cancelled, and the server says that it stopped."""
+
+
+# A write of the console ends at the first of these: its thread, one of the few below, must come back.
+WRITE_S, WRITE_ROWS, WRITE_BYTES = 60, 100_000, 64 * 2 ** 20
+GRACE_S = 5             # how long the server has to answer a cancel
 
 # Statements people type run here: slow ones take these threads, not the default ones that jobs and the collector share.
 CONSOLE = ThreadPoolExecutor(8, thread_name_prefix="sql-console")
@@ -58,20 +68,31 @@ def _failed(e: Exception, kind=SQLError) -> SQLError:
 
 
 def _query(host, port, user, password, sql, params, database, timeout, max_rows, hold=True) -> SQLResult:
-    """hold=False: rows past max_rows and further results are read, so that the statement ends, but not kept."""
+    """hold=False, a write of the console: rows past max_rows and further results are read, so that the statement ends, but not kept; after `timeout`
+    seconds, WRITE_ROWS or WRITE_BYTES it is cancelled."""
     t0 = time.monotonic()
-    conn = _connect(host, port, user, password, database, timeout)
+    conn = _connect(host, port, user, password, database, timeout if hold else 10)
+    over: list[str] = []            # the limit it went past
+    if not hold:
+        conn._read_timeout = timeout + 3 * GRACE_S          # silence is not the end of it: the cancel comes first
     try:
-        with conn.cursor() if hold else _row_by_row(conn) as cur:
+        with (conn.cursor() if hold else _row_by_row(conn)) as cur, (contextlib.nullcontext() if hold else _cancelled_past(conn, (host, port, user, password), timeout, over)) as stop:
             try:
                 cur.execute(sql, params)
                 cols, done = [d[0] for d in cur.description or []], cur.rowcount
                 rows, truncated = _first_rows(cur, max_rows, hold)
+                more = 0
                 while not hold and (cur.description and cur.fetchone() is not None or cur.nextset()):
-                    pass                    # a procedure works on after its first result, and can still fail
+                    more += 1               # a procedure works on after its first result, and can still fail
+                    if more == WRITE_ROWS:
+                        stop(f"결과가 {WRITE_ROWS:,}행을")
             except pymysql.err.MySQLError as e:
                 code = e.args[0] if e.args else None        # 2xxx: the driver's own codes; some of its errors have only a text
+                if over and code == 1317:
+                    raise Cancelled(f"{over[0]} 넘어 문장을 취소했습니다", code) from e
                 answered = isinstance(code, int) and code and not 2000 <= code < 3000 and code not in _CUT_SHORT
+                if over and not answered:
+                    raise ResultUnknown(f"{over[0]} 넘어 취소를 요청했지만, 문장이 끝났는지 서버의 답을 받지 못했습니다", code) from e
                 raise _failed(e, StatementError if answered else ResultUnknown) from e
             warnings = None
             if cur.warning_count if hasattr(cur, "warning_count") else False:
@@ -81,6 +102,55 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows,
             return SQLResult(cols, rows, len(rows) if cols and not hold else done, time.monotonic() - t0, truncated, warnings)
     finally:
         conn.close()
+
+
+@contextlib.contextmanager
+def _cancelled_past(conn, login, seconds: float, over: list[str]):
+    """Within it the statement of conn is cancelled after `seconds` or WRITE_BYTES, or by the function it yields; `over` then says why. Whoever reads
+    from conn goes on reading and hears from the server how the statement ended, or loses the connection: 2 * GRACE_S after the cancel at the latest."""
+    done, first = threading.Event(), threading.Lock()
+
+    def kill(what):
+        with contextlib.suppress(SQLError, pymysql.err.MySQLError, OSError):
+            other = _connect(*login, None, GRACE_S)
+            try:
+                with other.cursor() as cur:
+                    cur.execute(f"KILL SOFT {what} {conn.thread_id()}")      # SOFT: leaves the building of an Aria or MyISAM index whole
+            finally:
+                other.close()
+
+    def end():
+        for what in ("QUERY", "CONNECTION"):        # a procedure can handle the first like any error, and go on
+            threading.Thread(target=kill, args=(what,), daemon=True).start()
+            if done.wait(GRACE_S):
+                return
+        with contextlib.suppress(OSError, AttributeError):
+            socket.socket.shutdown(conn._sock, socket.SHUT_RDWR)        # wakes a read that waits; not the method of a TLS socket, which another thread may be using
+
+    def stop(why):
+        if first.acquire(blocking=False) and not done.is_set():
+            over.append(why)
+            threading.Thread(target=end, daemon=True).start()
+
+    read, left = conn._read_bytes, WRITE_BYTES
+
+    def counted(n):
+        nonlocal left
+        left -= n
+        if left < 0:
+            stop(f"결과가 {WRITE_BYTES // 2 ** 20}MiB를")
+            if n == 0xFFFFFF:           # a full packet, so the row goes on in the next one: the driver would hold all of it
+                raise pymysql.err.OperationalError(2013, "too large")
+        return read(n)
+    conn._read_bytes = counted
+    timer = threading.Timer(seconds, stop, (f"실행 시간이 {seconds:g}초를",))
+    timer.daemon = True
+    timer.start()
+    try:
+        yield stop
+    finally:
+        done.set()
+        timer.cancel()
 
 
 _MOST_BYTES = 8 * 2 ** 20       # of one result on the screen; a value costs far more here than on the wire, so each counts for at least 64
@@ -206,7 +276,7 @@ def write_block_reason(*, model_role: str | None, is_model_primary: bool | None,
 
 
 def _guarded_write(host, port, user, password, sql, timeout, max_rows, model_role, is_model_primary) -> SQLResult:
-    conn = _connect(host, port, user, password, None, timeout)
+    conn = _connect(host, port, user, password, None, 10)
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT @@read_only")
@@ -234,5 +304,5 @@ class WriteRefused(SQLError):
 
 
 async def guarded_write(host, port, user, password, sql, *, model_role=None, is_model_primary=None,
-                        timeout: float = 10.0, max_rows: int = 1000) -> SQLResult:
+                        timeout: float = WRITE_S, max_rows: int = 1000) -> SQLResult:
     return await asyncio.get_running_loop().run_in_executor(CONSOLE, _guarded_write, host, port, user, password, sql, timeout, max_rows, model_role, is_model_primary)

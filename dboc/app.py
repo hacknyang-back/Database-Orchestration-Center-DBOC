@@ -6,6 +6,7 @@ import logging
 import mimetypes
 import re
 import time
+import traceback
 import warnings
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -879,28 +880,33 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
                 svc.db.audit(u["username"], "sql.write-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt, False)[:2000], "reason": why})
                 raise HTTPException(409, why)
         running[u["username"]] += 1
-        code = sent = None
+        code = sent = cancelled = None
         try:
             if b.write:
                 r = await sqlexec.guarded_write(x["address"], x["port"], user_, pw, stmt, model_role=model_role,
-                                                is_model_primary=is_primary, timeout=10, max_rows=1000)
+                                                is_model_primary=is_primary)
             else:
                 r = await _read_only_query(x["address"], x["port"], user_, pw, stmt)
-            err, unknown = None, False
+            err = unknown = result = None
         except sqlexec.WriteRefused as e:
             svc.db.audit(u["username"], "sql.write-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt, False)[:2000], "reason": str(e)})
             raise HTTPException(409, str(e))
         except sqlexec.SQLError as e:
             r, err, unknown = None, str(e), b.write and isinstance(e, sqlexec.ResultUnknown)
-            code, sent = e.code, b.write and isinstance(e, sqlexec.StatementError)
+            code, sent, cancelled = e.code, b.write and isinstance(e, sqlexec.StatementError), isinstance(e, sqlexec.Cancelled)
+            result = "모름 (적용됐을 수 있음)" if unknown else "한도를 넘어 취소함 (일부가 남아 있을 수 있음)" if cancelled else None
+        except Exception as e:      # not foreseen; its text can quote the statement
+            at = traceback.extract_tb(e.__traceback__)[-1]
+            log.error("sql console: %s at %s:%s", type(e).__name__, at.filename, at.lineno)
+            r, err, unknown, result = None, f"예상하지 못한 오류 ({type(e).__name__})", b.write, "모름 (적용됐을 수 있음)"
         finally:
             running[u["username"]] -= 1
         svc.db.audit(u["username"], "sql.write" if b.write else "sql.read", f"{x['host_name']}:{x['port']}",
-                     {"sql": redact_sql(stmt, not err)[:2000], "as": user_, "error": err and f"SQL 오류 {code if isinstance(code, int) else '번호 없음'}", "ms": round((time.time() - t0) * 1000), **({"result": "모름 (적용됐을 수 있음)"} if unknown else {})})
+                     {"sql": redact_sql(stmt, not err)[:2000], "as": user_, "error": err and f"SQL 오류 {code if isinstance(code, int) else '번호 없음'}", "ms": round((time.time() - t0) * 1000), **({"result": result} if result and b.write else {})})
         if unknown:
             raise HTTPException(504, {"message": err, "unknown": True})
         if err:
-            raise HTTPException(400, {"message": err, "sent": True} if sent else err)
+            raise HTTPException(400, {"message": err, "sent": True, **({"cancelled": True} if cancelled else {})} if sent else err)
         # a browser reads numbers as doubles: larger integers go as text
         rows = [[str(v) if isinstance(v, int) and abs(v) > 2 ** 53 - 1 else v for v in row] for row in r.rows]
         # a response of its own: the framework's encoder takes seconds for a wide result, and everybody waits
