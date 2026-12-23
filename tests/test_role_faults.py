@@ -61,6 +61,8 @@ def verdict(lab, jid, settled=False) -> str:
             bad.append("쓰기 노드에 연결할 수 없는데 다음 행동 없음")
         if w.lost_writes(node):
             bad.append("확인된 쓰기 손실")
+        if "read_only = ON" in node.files[CNF] and CNF not in lab.job(jid)["log"]:
+            bad.append("쓰기 노드가 다음 시작에 읽기 전용이 되는데 알리지 않음")
     elif not now:
         # a failover that ended before its first change leaves the outage it found: the cluster screen already says what to do
         untouched = lab.job(jid)["type"] == "failover" and lab.job(jid)["steps"]["fence"] in ("not-run", "cancelled", "pending")

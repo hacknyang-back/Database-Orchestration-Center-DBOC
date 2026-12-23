@@ -189,7 +189,95 @@ def test_going_back_opens_writes_before_it_connects_for_the_file(lab):
     lab.w.fault("refused", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
     lab.switchover()
     ops = [(n, t) for n, t, _ in lab.w.trace]
-    assert ops.index(("db-01", OPEN)) < max(i for i, x in enumerate(ops) if x == ("db-01", f"ssh: write {CNF}")) and not file_closed(lab)
+    back = ops[next(i for i, (n, t) in enumerate(ops) if n == "db-02" and "MASTER_GTID_WAIT" in t):]
+    assert back.index(("db-01", OPEN)) < next(i for i, (n, t) in enumerate(back) if n == "db-01" and t.startswith("ssh:")) and not file_closed(lab)
+
+
+def in_doubt(lab):
+    """The promotion was applied, nobody knows, and db-02 is out of reach."""
+    lab.cluster()
+    lab.w.fault("cut-lost", node=lab.n["db-02"], match=OPEN)
+    assert lab.switchover()["status"] == "failed" and file_closed(lab)
+
+
+def db02_is_back(lab):
+    lab.n["db-02"].reach = lab.n["db-02"].ssh_up = True
+    lab.w.links()
+
+
+@pytest.mark.parametrize("how", ["already running", "refused", "died"])
+def test_a_start_that_starts_nothing_leaves_the_file_closed(lab, how):
+    in_doubt(lab)
+    if how != "already running":
+        lab.w.fault(how, node=lab.n["db-01"], match="systemctl restart")
+    j = service(lab, "db-01", "start" if how == "already running" else "restart")
+    assert (j["status"] == "succeeded") == (how == "already running"), j["log"]
+    if how == "died":
+        lab.boot()
+    assert file_closed(lab)
+    db02_is_back(lab)
+    lab.collect()
+    assert lab.primary() == "db-02"
+    lab.n["db-01"].restart()
+    lab.w.links()
+    assert lab.w.writers() == ["db-02"] and lab.w.max_writers == 1
+
+
+def test_a_primary_is_not_opened_next_to_a_candidate_that_came_back_while_it_started(lab):
+    in_doubt(lab)
+    lab.w.fault("call", node=lab.n["db-01"], match="systemctl restart", call=lambda: db02_is_back(lab))
+    j = service(lab, "db-01")
+    assert j["status"] == "failed" and "쓰기 노드가 둘" in j["log"] and file_closed(lab)
+    assert lab.w.writers() == ["db-02"] and lab.w.max_writers == 1
+
+
+@pytest.mark.parametrize("op", ["ssh: cat", "ssh: install", "ssh: write"])
+def test_going_back_ends_with_an_open_primary_although_it_restarts_in_between(lab, op):
+    """With the line still in its file it comes up closed, after its writes had been opened."""
+    lab.cluster()
+
+    def armed():
+        lab.w.fault("call", node=lab.n["db-01"], match=op, call=lab.n["db-01"].restart)
+    lab.w.fault("call", node=lab.n["db-01"], match=OPEN, call=armed)
+    lab.w.fault("refused", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
+    assert lab.switchover()["status"] == "failed" and lab.n["db-01"].pid > 1
+    assert lab.w.writers() == ["db-01"] and not file_closed(lab)
+
+
+def test_a_switchover_that_goes_back_leaves_the_line_of_somebody_else(lab):
+    lab.cluster()
+    lab.n["db-01"].files[CNF] += "read_only = ON\n"
+    before = lab.n["db-01"].files[CNF]
+    lab.w.fault("refused", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
+    assert lab.switchover()["status"] == "failed" and lab.w.writers() == ["db-01"]
+    assert lab.n["db-01"].files[CNF] == before
+
+
+@pytest.mark.parametrize("ours", ["removed", "still there"])
+def test_a_line_that_somebody_wrote_later_is_not_taken_for_ours(lab, ours):
+    lab.cluster()
+    lab.w.fault("call", node=lab.n["db-01"], match=FREEZE, call=lambda: setattr(lab.n["db-01"], "ssh_up", False))
+    lab.w.fault("refused", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
+    lab.switchover()
+    lab.n["db-01"].ssh_up = True
+    if ours == "removed":
+        lab.n["db-01"].files[CNF] = lab.n["db-01"].files[CNF].replace("read_only = ON\n", "")
+    lab.n["db-01"].files[CNF] += "read_only = ON\n"
+    service(lab, "db-01")
+    assert file_closed(lab) and lab.w.writers() == []
+
+
+def test_the_file_is_opened_again_when_nobody_heard_that_it_was_closed(lab):
+    lab.cluster()
+    lab.w.fault("lost", node=lab.n["db-01"], match=f"ssh: write {CNF}")
+    assert lab.switchover()["status"] == "failed"
+    assert lab.w.writers() == ["db-01"] and not file_closed(lab)
+
+
+def test_a_restart_can_be_planned_while_ssh_is_down(lab):
+    lab.cluster()
+    lab.n["db-01"].ssh_up = False
+    assert lab.job(lab.plan("service-control", host_id=lab.hid["db-01"], action="restart"))["status"] == "awaiting-approval"
 
 
 def test_a_line_that_could_not_be_taken_back_is_reported_and_a_start_through_dboc_removes_it(lab):
@@ -230,16 +318,29 @@ def test_a_start_leaves_a_line_that_somebody_else_wrote(lab):
     assert service(lab, "db-01")["status"] == "succeeded" and file_closed(lab) and lab.w.writers() == []
 
 
-def test_a_start_that_cannot_open_the_file_changes_nothing(lab):
+def test_a_start_that_cannot_open_the_file_opens_writes_and_says_what_is_left(lab):
     lab.cluster()
     lab.w.fault("died", node=lab.n["db-02"], match="MASTER_GTID_WAIT")
     lab.switchover()
     lab.boot()
-    lab.n["db-01"].disk_ro, pid = True, lab.n["db-01"].pid
+    lab.n["db-01"].disk_ro = True
     j = service(lab, "db-01")
-    assert j["status"] == "failed" and lab.n["db-01"].pid == pid
+    assert j["status"] == "failed" and lab.w.writers() == ["db-01"] and file_closed(lab)
+    assert CNF in j["log"] and "읽기 전용으로 시작" in j["log"], j["log"]
     lab.n["db-01"].disk_ro = False
-    assert service(lab, "db-01")["status"] == "succeeded" and lab.w.writers() == ["db-01"]
+    assert service(lab, "db-01")["status"] == "succeeded" and lab.w.writers() == ["db-01"] and not file_closed(lab)
+
+
+@pytest.mark.parametrize("kind", ["switchover", "failover"])
+def test_only_an_old_primary_that_was_not_closed_is_said_to_start_writable(lab, kind):
+    lab.cluster()
+    if kind == "failover":
+        lab.n["db-01"].up = lab.n["db-01"].ssh_up = False
+        lab.w.links()
+    lab.w.fault("refused", node=lab.n["db-01" if kind == "switchover" else "db-03"], match="CHANGE MASTER")
+    j = lab.switchover() if kind == "switchover" else lab.go("failover", cluster_id=lab.cid)
+    assert j["status"] == "failed" and lab.primary() == "db-02"
+    assert ("쓰기 가능으로 시작해" in j["result"]["attention"]["action"]) == (kind == "failover")
 
 
 # ---- cancel ----------------------------------------------------------------------------------------------------------------

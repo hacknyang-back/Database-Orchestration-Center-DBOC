@@ -122,7 +122,7 @@ class SSHConnection:
 
     async def write_file(self, path: str, content: str | bytes, mode: str = "0644",
                          owner: str = "root:root", secret: bool = False) -> CommandResult:
-        """Atomic write via stdin (content never appears on argv). Content is logged unless secret.
+        """Atomic write via stdin (content never appears on argv), on the disk before it returns: a role must survive a power loss. Content is logged unless secret.
         Raises when it was not written (disk full, read-only file system): the file is unchanged then."""
         if self._log:
             if secret or isinstance(content, bytes):
@@ -130,7 +130,7 @@ class SSHConnection:
             else:
                 self._log("info", f"파일 기록: {path} (mode {mode})\n{_clip(content)}")
         script = ('set -e; umask 077; t="$1.dboc-tmp.$$"; cat > "$t"; chown "$2" "$t"; chmod "$3" "$t"; '
-                  'mv -f "$t" "$1"')
+                  'sync "$t"; mv -f "$t" "$1"; sync "$(dirname "$1")"')
         cmd = f"sh -c {q(script)} sh {q(path)} {q(owner)} {q(mode)}"
         r = await self.run(cmd, sudo=True, input=content, log=False)
         if not r.ok:

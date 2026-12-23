@@ -1353,7 +1353,9 @@ def test_an_old_failure_of_the_released_version_is_no_question_once_the_candidat
 def test_the_rest_of_the_order_stays_on_the_screen_until_the_candidate_is_back(lab, monkeypatch, kind, file):
     both_took_writes(lab, kind)
     lab.w.set_read_only(lab.n["db-02"], True)
-    lab.n["db-01"].files[CNF] = "[mariadb]\nserver_id = 1001\n" + ("read_only = ON\n" if file == "closed" else "")       # a line of somebody else: DBOC leaves it
+    remove_line(lab, "db-01")
+    if file == "closed":
+        lab.n["db-01"].files[CNF] += "read_only = ON\n"        # a line of somebody else: DBOC leaves it
 
     def shown():
         return [a["action"] for a in lab.alerts() if "db-02에 '재합류'" in (a["action"] or "")]

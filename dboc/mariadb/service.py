@@ -76,7 +76,7 @@ async def _plan(ctx: JobContext) -> dict:
             raise PlanBlocked("다른 서버가 쓰기를 받고 있어 이 Primary를 시작하지 않습니다.", why + ([todo] if todo else []))
         try:
             if await closed_by_switchover(ctx, next(m for m in members(ctx.db, svc["cluster_id"]) if m["id"] == svc["id"])):
-                notes.append(f"끝나지 않은 교대가 이 서버의 {adapter.DBOC_CNF}에 적은 read_only = ON을 지우고 시작합니다 — 다시 시작하면 쓰기가 열립니다.")
+                notes.append(f"교대 작업이 이 서버의 {adapter.DBOC_CNF}에 적은 read_only = ON이 남아 있습니다. 다시 시작한 뒤 다른 쓰기 노드가 없으면 쓰기를 열고 그 줄을 지웁니다.")
         except SSHError:
             pass                    # the job needs the same connection and says so
         if todo:
@@ -193,14 +193,14 @@ def _steps(ctx: JobContext) -> list[Step]:
         role_now = (json.loads(cur["desired_json"] or "{}") or {}).get("role")
         if _fenced(role_now, host_now) and action in ("start", "restart"):
             raise StepFailed("실행 시점에 이 노드는 격리(fenced) 상태입니다 — '재합류' 작업을 사용하세요")
+        active = ctx.data["before"].get("ActiveState") == "active"
+        if action == "start" and active:
+            return "이미 실행 중 (변경 없음)"
         if role_now == "primary" and action in ("start", "restart"):
             from .replication import before_opening
             if why := await before_opening(ctx, cur["cluster_id"], cur["id"], close=True):
                 raise StepFailed("실행 시점에 다른 서버가 쓰기를 받고 있습니다 — 시작하지 않습니다. " + " ".join(why))
         ssh = await ctx.ssh()
-        active = ctx.data["before"].get("ActiveState") == "active"
-        if action == "start" and active:
-            return "이미 실행 중 (변경 없음)"
         if action == "stop" and not active:
             return "이미 중지됨 (변경 없음)"
         if action in ("crash", "crash-hold"):
@@ -227,6 +227,10 @@ def _steps(ctx: JobContext) -> list[Step]:
         if not r.ok:
             j = await ssh.run("journalctl -u mariadb -n 40 --no-pager", sudo=True)
             raise StepFailed(f"systemctl {action} 실패 (exit {r.exit_status})", j.stdout[-2000:])
+        if role_now == "primary" and action in ("start", "restart"):
+            from .replication import open_after_start
+            await sql_ping(ctx, cur)
+            return f"systemctl {action} mariadb 완료{await open_after_start(ctx, cur['cluster_id'], cur['id'])}"
         return f"systemctl {action} mariadb 완료"
 
     async def verify(ctx: JobContext):
