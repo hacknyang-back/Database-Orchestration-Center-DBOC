@@ -7,6 +7,7 @@ new model. Roles are computed from observation, never typed in by humans.
 from __future__ import annotations
 
 import re
+import time
 
 from .db import Database, jloads
 
@@ -36,7 +37,7 @@ def next_gtid_domain(db: Database) -> int:
     return d
 
 
-def validate(db: Database, cluster_id: int | None = None) -> list[dict]:
+def validate(db: Database, cluster_id: int | None = None, stale_s: float = 30) -> list[dict]:
     """Static checks over the whole known graph. Returns [{level: pass|warn|block, rule, detail}]."""
     out = []
     svcs = db.all("SELECT s.*, h.name AS host_name, h.facts_json FROM services s JOIN hosts h ON h.id=s.host_id "
@@ -76,10 +77,13 @@ def validate(db: Database, cluster_id: int | None = None) -> list[dict]:
         d = jloads(c["desired_json"], {}) or {}
         ms = [s for s in svcs if s["cluster_id"] == c["id"]]
         prim = next((s for s in ms if s["id"] == d.get("primary_service_id")), None)
-        roles = {s["host_name"]: (jloads(s["observed_json"], {}) or {}).get("role") for s in ms}
-        writers = [n for n, r in roles.items() if r in ("primary", "standalone")]
-        out.append({"rule": f"{c['name']}: 쓰기 가능 노드 1대", "level": "pass" if len(writers) <= 1 else "block",
-                    "detail": f"관측 역할 {roles}" + (" — 둘 이상이 쓰기 원천으로 관측됨 (split-brain 위험)" if len(writers) > 1 else "")})
+        # what each server says about itself now, not the role it was given: a primary can be closed, a replica open
+        now = {s["host_name"]: o.get("read_only") if (o := jloads(s["observed_json"], {}) or {}).get("sql_ok") and time.time() - (s["observed_at"] or 0) <= stale_s
+               else None for s in ms}
+        writers, unknown = [n for n, ro in now.items() if ro == "OFF"], [n for n, ro in now.items() if ro is None]
+        out.append({"rule": f"{c['name']}: 쓰기 가능 노드 1대", "level": "block" if len(writers) > 1 or not (writers or unknown) else "warn" if unknown else "pass",
+                    "detail": (f"쓰기 가능(read_only=OFF): {', '.join(writers)}" if writers else "쓰기 가능한 노드가 없습니다" if not unknown else "쓰기 가능으로 관측된 노드 없음")
+                    + (" — 둘 이상이 쓰기를 받습니다 (split-brain 위험)" if len(writers) > 1 else "") + (f". 미측정: {', '.join(unknown)}" if unknown else "")})
         doms = {s["gtid_domain_id"] for s in ms}
         out.append({"rule": f"{c['name']}: 구성원 GTID 도메인 일치", "level": "pass" if len(doms) == 1 else "warn",
                     "detail": f"도메인 {sorted(doms)} (Primary {prim['host_name'] if prim else '?'})"})

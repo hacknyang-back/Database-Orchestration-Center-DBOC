@@ -821,7 +821,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
 
     @app.get("/api/topology/validate")
     def topo_validate(u: dict = Depends(user)):
-        return validate_topology(svc.db)
+        return validate_topology(svc.db, stale_s=3 * s.collect_sql_interval)
 
     # ---- SQL console ----------------------------------------------------------------
     class SQLReq(BaseModel):
@@ -1146,7 +1146,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             "clusters": svc.db.one("SELECT COUNT(*) AS n FROM clusters")["n"],
             "active_jobs": svc.db.all("SELECT id, title, status FROM jobs WHERE status IN ('awaiting-approval','queued','running','verifying') ORDER BY id DESC"),
             "recent_jobs": svc.db.all("SELECT id, title, status, finished_at FROM jobs WHERE status IN ('succeeded','failed','interrupted','cancelled') ORDER BY id DESC LIMIT 8"),
-            "collector": svc.collector.last_cycle,
+            # the last value that was stored, not the last attempt: with every server down or a full disk the loops still run
+            "collector": {k: svc.db.one("SELECT MAX(ts) AS t FROM observations WHERE name=? AND error IS NULL", (n,))["t"] for k, n in (("sql", "mariadb"), ("os", "os"))},
             "controller": {"ip": s.controller_ip, "port": s.listen_port},
             "now": time.time(),
         }

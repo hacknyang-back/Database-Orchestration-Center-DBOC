@@ -218,15 +218,19 @@ function deployForm(clusters, hosts, layers) {
 }
 
 /* ---------------- pages ---------------- */
+function layerTiles(layers) {
+  return layers.map((l) => `<a class="tile ${({ good: "good", warn: "warn", bad: "bad" })[l.verdict] || ""} proxytile" href="#/proxy/${l.id}">
+      <div class="tile-top"><div><div class="tile-name">${e(l.name)}</div><div class="tile-addr">→ ${e(l.cluster?.name || "?")} (${e(l.cluster?.topology || "?")})</div></div>${lv(l.status === "active" ? l.verdict : "none")}</div>
+      <div class="tile-role"><b>ProxySQL ${e(l.series || "")}</b><span class="muted small">${l.instances.map((i) => `${e(i.host_name)}:${i.port}`).join(", ")}</span>${l.status !== "active" ? `<span class="tag">${e(l.status)}</span>` : ""}${l.stale_topology ? '<span class="tag">재구성 필요</span>' : ""}</div>
+      <dl>${l.instances.map((i) => `<div><dt>${e(i.host_name)}</dt><dd>${lv(i.observed?.level)}</dd></div>`).join("")}<div><dt>관측</dt><dd>${l.observed_age_s == null ? "없음" : `${Math.round(l.observed_age_s)}초 전`}</dd></div></dl></a>`).join("")
+      || `<section class="panel">${H.empty("접속 계층이 없습니다", "<p>앱은 지금 DB 주소(3306)에 직접 접속합니다. 아래에서 ProxySQL을 구축하면 앱 접속 주소가 ProxySQL로 바뀝니다(기존 직접 접속은 그대로 동작).</p>")}</section>`;
+}
+
 export async function viewProxyList(v, _arg, helpers) {
   H = helpers;
   const [layers, clusters, hosts] = await Promise.all([H.api("/proxies"), H.api("/clusters"), H.api("/hosts")]);
   v.innerHTML = `${H.page("접속 계층", "앱은 ProxySQL(6033)에 접속하고, ProxySQL이 쿼리를 쓰기/읽기 대상으로 나눕니다. 승격·복구는 DB 쪽 작업(Switchover·Failover·Galera 복구)이 하고, ProxySQL은 관측한 역할(read_only·wsrep 상태)을 따라갑니다.")}
-    ${layers.map((l) => `<a class="tile ${({ good: "good", warn: "warn", bad: "bad" })[l.verdict] || ""} proxytile" href="#/proxy/${l.id}">
-      <div class="tile-top"><div><div class="tile-name">${e(l.name)}</div><div class="tile-addr">→ ${e(l.cluster?.name || "?")} (${e(l.cluster?.topology || "?")})</div></div>${lv(l.status === "active" ? l.verdict : "none")}</div>
-      <div class="tile-role"><b>ProxySQL ${e(l.series || "")}</b><span class="muted small">${l.instances.map((i) => `${e(i.host_name)}:${i.port}`).join(", ")}</span>${l.status !== "active" ? `<span class="tag">${e(l.status)}</span>` : ""}${l.stale_topology ? '<span class="tag">재구성 필요</span>' : ""}</div>
-      <dl>${l.instances.map((i) => `<div><dt>${e(i.host_name)}</dt><dd>${lv(i.observed?.level)}</dd></div>`).join("")}<div><dt>관측</dt><dd>${l.observed_age_s == null ? "없음" : `${Math.round(l.observed_age_s)}초 전`}</dd></div></dl></a>`).join("")
-      || `<section class="panel">${H.empty("접속 계층이 없습니다", "<p>앱은 지금 DB 주소(3306)에 직접 접속합니다. 아래에서 ProxySQL을 구축하면 앱 접속 주소가 ProxySQL로 바뀝니다(기존 직접 접속은 그대로 동작).</p>")}</section>`}
+    <div id="pxtiles">${layerTiles(layers)}</div>
     <section class="panel section"><div class="section-head"><h2>ProxySQL 구축</h2><span class="small muted">공식 저장소 3.0.x, 서명 키 고정</span></div>${deployForm(clusters, hosts, layers)}</section>
     <section class="panel section"><h2>범위와 한계</h2><ul class="small">
       <li>VIP(Keepalived)·HAProxy는 구성하지 않습니다. ProxySQL 2대의 주소를 앱이 모두 알고 재연결해야 Proxy 장애를 넘깁니다.</li>
@@ -242,7 +246,8 @@ export async function viewProxyList(v, _arg, helpers) {
     const out = v.querySelector("#pdout"); out.classList.remove("hidden"); out.innerHTML = '<p class="small muted">사전 점검 중… (원격 변경 없음)</p>';
     go(`/clusters/${f.cluster.value}/proxy`, { host_ids: ids }, out); });
   if (!v.isConnected) return;
-  H.addTimer(() => location.hash === "#/proxy" && viewProxyList(v, null, H).catch(() => {}), 15000);
+  // only the tiles: the form below keeps what was filled in
+  H.addTimer(async () => { const n = await H.api("/proxies").catch(() => null); if (n) v.querySelector("#pxtiles").innerHTML = layerTiles(n); }, 15000);
 }
 
 export async function viewProxy(v, id, helpers) {
@@ -287,10 +292,11 @@ export async function viewProxy(v, id, helpers) {
 
   if (!v.isConnected) return;
   H.addTimer(async () => {
-    if (!location.hash.startsWith(`#/proxy/${id}`) || v.querySelector("select:focus, input:focus")) return;
-    try { const n = await H.api(`/proxies/${id}`);
+    if (!location.hash.startsWith(`#/proxy/${id}`)) return;
+    try { const n = await H.api(`/proxies/${id}`), busy = v.querySelector("#pxlive select:focus, #pxlive input:focus");
+      v.querySelector("#pxage").textContent = n.observed_age_s == null ? "관측 없음" : `관측 ${Math.round(n.observed_age_s)}초 전 · ${n.interval_s}초 간격${busy ? " · 아래 표는 선택하는 동안 멈춤" : ""}`;
+      if (busy) return;
       v.querySelector("#pxlive").innerHTML = live(n); v.querySelector("#pxev").innerHTML = events(n);
-      v.querySelector("#pxage").textContent = n.observed_age_s == null ? "관측 없음" : `관측 ${Math.round(n.observed_age_s)}초 전 · ${n.interval_s}초 간격`;
       bind(); } catch { /* next tick */ }
   }, 5000);
 }

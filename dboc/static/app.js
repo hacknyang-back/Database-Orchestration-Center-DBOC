@@ -17,12 +17,16 @@ const gib = (kb) => (kb == null ? "—" : `${(kb / 1048576).toFixed(1)} GiB`);
 let ME = null;
 let timers = [];
 const clearTimers = () => { timers.forEach(clearInterval); timers = []; };
-/* a view's timer lives and dies with its container: once that has left the page it neither starts nor keeps running */
-const tick = (v, fn, ms) => { if (!v.isConnected) return; const t = setInterval(() => (v.isConnected ? fn() : clearInterval(t)), ms); timers.push(t); };
+/* a view's timer lives and dies with its container: once that has left the page it neither starts nor keeps running.
+   One per container: a view that draws itself again replaces its timer instead of adding one. */
+const tick = (v, fn, ms) => { if (!v.isConnected) return; clearInterval(v._tick); const t = v._tick = setInterval(() => (v.isConnected ? fn() : clearInterval(t)), ms); timers.push(t); };
+/* something here would be lost by drawing the view again: a field in use or already changed, or an open refusal */
+const editing = (v) => !!v._edited || !!v.querySelector("input:focus, select:focus, textarea:focus, .replfo:not(.hidden)");
 const canChange = () => ME && ["admin", "operator"].includes(ME.role);
 
 async function api(path, opts = {}) {
   const o = { method: opts.method || "GET", headers: { "X-DBOC": "1" }, credentials: "same-origin" };
+  if (opts.timeout) o.signal = AbortSignal.timeout(opts.timeout);
   if (opts.body !== undefined) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(opts.body); }
   const r = await fetch("/api" + path, o);
   let data = null;
@@ -188,15 +192,21 @@ function renderNav() {
 /* The status bar and the overview page both need /overview at the same moment: share one request. */
 function overviewOnce() {
   const now = Date.now();
-  if (!overviewOnce.p || now - overviewOnce.t > 1500) { overviewOnce.t = now; overviewOnce.p = api("/overview"); overviewOnce.p.catch(() => { overviewOnce.p = null; }); }
+  if (!overviewOnce.p || now - overviewOnce.t > 1500) { overviewOnce.t = now; overviewOnce.p = api("/overview", { timeout: 4500 }); overviewOnce.p.catch(() => { overviewOnce.p = null; }); }
   return overviewOnce.p;
 }
 
-/* ---- live status bar (every page): real counts from /api/overview ---- */
+/* ---- live status bar (every page): real counts from /api/overview, every 10 s, and every 5 s while there is no answer ---- */
+const pulse = { missed: 0, at: 0, n: 0 };
 async function refreshPulse() {
   if (!ME) return;
   const o = await overviewOnce().catch(() => null);
-  if (!o) return;
+  if (!ME) return;
+  if (!o) {      /* one lost request is no news; two in a row: the numbers on the screen are from before */
+    if (++pulse.missed >= 2) $("#pulse").innerHTML = `<span class="item"><span class="dot bad"></span>Controller 응답 없음 · 마지막 갱신 ${pulse.at ? ago(pulse.at) : "없음"}</span>`;
+    return;
+  }
+  pulse.missed = 0; pulse.at = Date.now() / 1000;
   const total = Object.values(o.hosts).reduce((a, b) => a + b, 0);
   const bad = ["failed", "unreachable", "fenced", "blocked"].reduce((a, k) => a + (o.hosts[k] || 0), 0);
   const warn = ["warning", "maintenance"].reduce((a, k) => a + (o.hosts[k] || 0), 0);
@@ -204,12 +214,12 @@ async function refreshPulse() {
   const running = o.active_jobs.filter((j) => isActive(j.status));
   const age = (t) => (t ? Math.round(o.now - t) : null);
   const sqlAge = age(o.collector.sql), osAge = age(o.collector.os);
-  const fresh = sqlAge != null && sqlAge < 40 && osAge != null && osAge < 90;
+  const fresh = (sqlAge ?? osAge) != null && (sqlAge ?? 0) < 40 && (osAge ?? 0) < 90, when = (a) => (a == null ? "미측정" : a < 120 ? `${a}초 전` : ago(Date.now() / 1000 - a));
   $("#pulse").innerHTML = `
     <a href="#/inventory"><span class="dot ${bad ? "bad" : warn ? "warn" : total ? "good" : ""}"></span>서버 <b class="num">${total}</b>${bad ? ` · 장애 <b>${bad}</b>` : ""}${warn ? ` · 주의 <b>${warn}</b>` : ""}</a>
     ${waiting.length ? `<a href="#/jobs/${waiting[0].id}"><span class="dot warn"></span>승인 대기 <b>${waiting.length}</b></a>` : ""}
     <a href="#/jobs"><span class="dot ${running.length ? "info" : ""}"></span>실행 중 작업 <b class="num">${running.length}</b></a>
-    <span class="item" title="수집기 마지막 주기"><span class="dot ${fresh ? "good" : "warn"}"></span>수집 SQL ${sqlAge == null ? "미실행" : `${sqlAge}초 전`} / OS ${osAge == null ? "미실행" : `${osAge}초 전`}</span>`;
+    <span class="item" title="마지막으로 값을 수집해 저장한 때"><span class="dot ${fresh ? "good" : total ? "warn" : ""}"></span>${fresh || (sqlAge ?? osAge) == null ? "" : "관측 오래됨 · "}수집 SQL ${when(sqlAge)} / OS ${when(osAge)}</span>`;
   const nc = $("#navcount");
   if (nc) { nc.textContent = waiting.length; nc.classList.toggle("hidden", !waiting.length); nc.title = "승인 대기"; }
 }
@@ -226,7 +236,7 @@ async function boot() {
   $("#me").innerHTML = `<span class="hn-avatar" aria-hidden="true">${esc(ME.username.slice(0, 1).toUpperCase())}</span><span class="who-t"><b>${esc(ME.username)}</b><small>${esc(ME.role)}</small></span>`;
   renderNav();
   refreshPulse();
-  clearInterval(boot._p); boot._p = setInterval(refreshPulse, 10000);
+  clearInterval(boot._p); boot._p = setInterval(() => (pulse.missed || ++pulse.n % 2 === 0) && refreshPulse(), 5000);
   route();
 }
 
@@ -344,6 +354,7 @@ function route() {
      writes into the detached one instead of over the page now on screen */
   const prev = $("#view"), v = prev.cloneNode(false); prev.replaceWith(v);
   v.innerHTML = `<p class="muted">불러오는 중…</p>`;
+  v.addEventListener("input", () => { v._edited = true; });
   (routes[name] || viewOverview)(v, arg).catch((e) => { v.innerHTML = `<div class="callout bad">${esc(e.message)}</div>`; });
   v.focus({ preventScroll: true }); window.scrollTo(0, 0);
 }
@@ -399,10 +410,11 @@ function heroLine(hosts) {
   return ["info", `서버 ${hosts.length}대 중 ${ok}대 운영, ${hosts.length - ok}대 준비 중`];
 }
 
+const OLD_S = 120;    /* older than this is not a current value */
 function nodeTile(s, h, sp) {
   const [c, l] = stOf(HOST_STATE, s.host_state);
   const db = h?.observations?.mariadb, os = h?.observations?.os;
-  const dv = db && !db.error ? db.value : null, ov = os && !os.error ? os.value : null;
+  const dv = db && !db.error ? db.value : null, ov = os && !os.error && (s.stale || os.age_s <= OLD_S) ? os.value : null;   /* a stale tile says so and gives the date */
   const seen = db?.ts || os?.ts;
   return `<a class="tile ${c}${s.stale ? " stale" : ""}" href="#/hosts/${s.host_id}">
     <div class="tile-top"><div><div class="tile-name">${esc(s.host_name)}</div><div class="tile-addr">${esc(s.address)}:${s.port}</div></div>${status(HOST_STATE, s.host_state)}</div>
@@ -467,7 +479,7 @@ async function viewOverview(v, _arg, refresh = false) {
 function hostTable(hosts) {
   if (!hosts.length) return empty("등록된 서버가 없습니다", "<p>아래 '서버 등록'에서 첫 서버를 추가하세요.</p>");
   return `<div class="tablewrap"><table><thead><tr><th>서버</th><th>상태</th><th>OS</th><th>DB 서비스</th><th>CPU</th><th>메모리</th><th>데이터 디스크</th><th>SSH</th></tr></thead><tbody>
-    ${hosts.map((h) => { const os = h.observations.os, ssh = h.observations.ssh; const ov = os && !os.error ? os.value : null;
+    ${hosts.map((h) => { const os = h.observations.os, ssh = h.observations.ssh; const ov = os && !os.error && os.age_s <= OLD_S ? os.value : null;
       return `<tr class="click" data-href="#/hosts/${h.id}"><td><a href="#/hosts/${h.id}"><b>${esc(h.name)}</b></a><div class="mono small muted">${esc(h.address)}</div></td>
       <td>${status(HOST_STATE, h.state)}<div class="small muted">${esc(h.state_reason || "")}</div></td>
       <td class="small">${esc(h.facts.os_pretty || "미수집")}<div class="muted">${esc(h.facts.arch || "")}</div></td>
@@ -481,7 +493,7 @@ function hostTable(hosts) {
 async function viewInventory(v) {
   const [hosts, creds] = await Promise.all([api("/hosts"), api("/credentials")]);
   v.innerHTML = `${page("서버", "서버는 등록, 호스트 키 신뢰, SSH 테스트, Preflight 순서로 준비합니다. 행을 누르면 서버 상세로 이동합니다.")}
-    <section class="panel flush">${hostTable(hosts)}</section>
+    <section class="panel flush" id="hosttable">${hostTable(hosts)}</section>
     <div class="section"><details class="fold" ${hosts.length ? "" : "open"}><summary>서버 등록</summary><div class="body">
       <form id="addhost"><div class="form">
         <div><label>이름 (DBOC 안에서 고유)</label><input name="name" required placeholder="db-02"></div>
@@ -502,6 +514,7 @@ async function viewInventory(v) {
           <label>암호 (있는 경우)</label><input name="passphrase" type="password" autocomplete="off"><div class="actions"><button>키 가져오기</button></div></form>
       </div></div></details></div>`;
   bindRows(v);
+  tick(v, async () => { const n = await api("/hosts").catch(() => null); if (n) { $("#hosttable", v).innerHTML = hostTable(n); bindRows(v); } }, 15000);
   $("#addhost", v).addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = Object.fromEntries(new FormData(ev.target));
     f.ssh_port = +f.ssh_port; f.credential_id = +f.credential_id;
@@ -519,7 +532,7 @@ function vitals(h) {
   const ov = os && !os.error ? os.value : null, dv = db && !db.error ? db.value : null;
   const cell = (label, val, sub, m) => `<div class="vital"><span>${label}</span><b>${val}</b>${m ?? ""}<small>${sub || "&nbsp;"}</small></div>`;
   const na = '<span class="muted">미측정</span>';
-  const old = [os, db].filter((x) => x && !x.error && x.age_s > 120).map((x) => x.ts).sort()[0];
+  const old = [os, db].filter((x) => x && !x.error && x.age_s > OLD_S).map((x) => x.ts).sort()[0];
   return `${old ? `<p class="vitals-stale"><span class="st warn"><i aria-hidden="true">!</i>관측 오래됨</span> 아래 수치는 ${ago(old)}에 마지막으로 수집한 값입니다. 지금 값이 아닙니다.</p>` : ""}<div class="vitals${old ? " stale" : ""}">
     ${cell("CPU", ov?.cpu_pct != null ? `${ov.cpu_pct}%` : na, ov ? `${ov.cpus} vCPU · load ${esc(ov.load?.[0] ?? "—")}` : "", ov ? meter(ov.cpu_pct) : "")}
     ${cell("메모리", ov ? `${ov.mem_used_pct}%` : na, ov ? `${gib(ov.mem_total_kb)} 중 ${gib(ov.mem_total_kb - ov.mem_avail_kb)}` : "", ov ? meter(ov.mem_used_pct) : "")}
@@ -623,10 +636,10 @@ async function viewHost(v, id) {
     try { const j = await api(`/hosts/${id}/service`, { method: "POST", body: { action: b.dataset.svc } }); location.hash = `#/jobs/${j.id}`; } catch (e) { fail(e); }
   }));
   tick(v, async () => {
-    if (!location.hash.startsWith(`#/hosts/${id}`) || v.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+    if (!location.hash.startsWith(`#/hosts/${id}`)) return;
     const n = await api(`/hosts/${id}`).catch(() => null);
-    if (n && (n.state !== h.state || n.preflight_at !== h.preflight_at)) viewHost(v, id);
-    else if (n && $(".vitals", v)) $(".vitals", v).outerHTML = vitals(n);
+    if (n && (n.state !== h.state || n.preflight_at !== h.preflight_at) && !editing(v)) viewHost(v, id);
+    else if (n && $(".vitals", v)) { $(".vitals-stale", v)?.remove(); $(".vitals", v).outerHTML = vitals(n); }
   }, 10000);
 }
 
@@ -682,27 +695,44 @@ async function viewImport(v) {
 /* ======================================================================
    Topology
    ====================================================================== */
-async function viewTopology(v) {
+/* data-live parts are replaced on every refresh. The rest (choices, buttons) belongs to the roles it was drawn for: when those change the
+   page is drawn again, unless something is being filled in; the Controller refuses a choice that no longer fits. */
+async function topologyData() {
   const [clusters, rules, hosts] = await Promise.all([api("/clusters"), api("/topology/validate"), api("/hosts")]);
   const byId = Object.fromEntries(hosts.map((h) => [h.id, h]));
   const repl = Object.fromEntries(await Promise.all(clusters.filter((c) => c.topology === "replication")
     .map(async (c) => [c.id, await api(`/clusters/${c.id}/replication`).catch(() => null)])));
   const gal = Object.fromEntries(await Promise.all(clusters.filter((c) => c.topology === "galera")
     .map(async (c) => [c.id, await api(`/clusters/${c.id}/galera`).catch(() => null)])));
-  v.innerHTML = `${page("클러스터", "노드 역할은 사람이 붙인 라벨이 아니라 관측값에서 계산합니다. 관측이 오래되면 '관측 오래됨'으로 표시합니다.")}
+  const roles = JSON.stringify([clusters.map((c) => [c.id, c.name, c.topology, c.desired?.primary_service_id, c.services.map((s) => [s.id, s.desired?.role, s.desired?.apply_paused])]),
+    hosts.map((h) => [h.id, h.state, h.services.length])]);
+  return { clusters, rules, hosts, byId, repl, gal, roles };
+}
+function topologyHTML({ clusters, rules, hosts, byId, repl, gal }) {
+  return `${page("클러스터", "노드 역할은 사람이 붙인 라벨이 아니라 관측값에서 계산합니다. 관측이 오래되면 '관측 오래됨'으로 표시합니다.")}
     <section class="panel"><div class="section-head"><h2>규칙 검증</h2><span class="muted small">server_id, 호스트명, GTID 도메인 충돌 점검</span></div>
-      <div class="tablewrap"><table><tbody>${rules.map((r) => `<tr><td>${esc(r.rule)}</td><td>${status(CHECK, r.level)}</td><td class="small">${esc(r.detail)}</td></tr>`).join("") || '<tr><td class="muted">규칙 결과 없음</td></tr>'}</tbody></table></div></section>
+      <div class="tablewrap" data-live="rules"><table><tbody>${rules.map((r) => `<tr><td>${esc(r.rule)}</td><td>${status(CHECK, r.level)}</td><td class="small">${esc(r.detail)}</td></tr>`).join("") || '<tr><td class="muted">규칙 결과 없음</td></tr>'}</tbody></table></div></section>
     ${clusters.map((c) => `<section class="panel section"><div class="section-head"><h2 class="with-tg">${topoGlyph(c.topology)}${esc(c.name)}</h2>
         <div class="row"><span class="tag">${esc(c.topology)}</span><span class="tag">${c.origin === "deployed" ? "DBOC 배포" : "가져옴"}</span><span class="tag">${c.mode === "managed" ? "관리" : "관찰 전용"}</span><span class="tag">${esc(c.support_tier)}</span><span class="tag">자동화 ${esc(c.automation_level)}</span></div></div>
-      <div class="topo-canvas">${c.services.map((s) => nodeTile(s, byId[s.host_id], null)).join("")}</div>
+      <div class="topo-canvas" data-live="tiles-${c.id}">${c.services.map((s) => nodeTile(s, byId[s.host_id], null)).join("")}</div>
       ${c.topology === "replication" ? replPanel(c, repl[c.id], hosts) : c.topology === "galera" ? galeraPanel(c, gal[c.id]) : `<p class="small muted">복제 없음 (Standalone). Replica를 추가하려면 복제 클러스터로 구축해야 합니다.</p>`}
-      ${c.services.map((s) => s.observed.sql_error ? `<div class="callout bad small">${esc(s.host_name)} SQL: ${esc(s.observed.sql_error)}</div>` : "").join("")}
+      <div data-live="errors-${c.id}">${c.services.map((s) => s.observed.sql_error ? `<div class="callout bad small">${esc(s.host_name)} SQL: ${esc(s.observed.sql_error)}</div>` : "").join("")}</div>
       ${c.observed && c.observed.evidence ? `<h3 class="mt">가져오기 근거</h3><ul class="small">${c.observed.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>${(c.observed.warnings || []).map((w) => `<div class="callout small">${esc(w)}</div>`).join("")}` : ""}
       ${ME.role === "admin" ? `<hr class="sep"><div class="row"><button class="danger" data-forget="${c.id}">DBOC에서 등록 해제</button><span class="small muted">영향 범위를 먼저 보여 줍니다. DBOC 메타데이터와 저장된 DB 자격 증명만 지우고 원격 MariaDB는 그대로입니다.</span></div><div data-unreg-slot="${c.id}"></div>` : ""}
     </section>`).join("") || `<section class="panel section">${empty("클러스터가 없습니다", `<p><a href="#/deploy">구축</a> 또는 <a href="#/import">가져오기</a>로 시작하세요.</p>`)}</section>`}`;
-  bindRepl(v, () => viewTopology(v));
+}
+async function viewTopology(v) {
+  const d = await topologyData();
+  v.innerHTML = topologyHTML(d);
+  bindRepl(v);
   bindGalera(v);
-  tick(v, () => { if (location.hash.startsWith("#/topology") && !v.querySelector("select:focus, input:focus, .replfo:not(.hidden)")) { refreshRepl(v, clusters, repl, hosts).catch(() => {}); refreshGalera(v, clusters).catch(() => {}); } }, 10000);
+  tick(v, async () => {
+    const n = await topologyData().catch(() => null);
+    if (!n || !v.isConnected) return;
+    if (n.roles !== d.roles && !editing(v)) return route();
+    const t = document.createElement("div"); t.innerHTML = topologyHTML(n);
+    $$("[data-live]", v).forEach((a) => { const b = $(`[data-live="${a.dataset.live}"]`, t); if (b) a.replaceWith(b); });
+  }, 10000);
   $$("[data-forget]", v).forEach((b) => b.addEventListener("click", () => openUnregister(v, $(`[data-unreg-slot="${b.dataset.forget}"]`, v), "clusters", b.dataset.forget, () => viewTopology(v))));
 }
 
@@ -729,8 +759,8 @@ function replGraph(c, rep, hosts) {
     <text class="rg-sub" x="${x + 14}" y="${y + 44}">${esc(sub)}</text></g>`;
   let edges = "", nodes = "";
   const p = o && o.primary;
-  if (prim) nodes += node(prim, px, py, "Primary", p && p.sql_ok ? "good" : "bad",
-    p ? (p.sql_ok ? `쓰기 가능 · GTID ${p.gtid_binlog_pos || "-"}` : "SQL 응답 없음") : "관측 없음");
+  if (prim) nodes += node(prim, px, py, "Primary", p && p.sql_ok && p.read_only === "OFF" ? "good" : "bad",
+    p ? (p.sql_ok ? `${p.read_only === "OFF" ? "쓰기 가능" : p.read_only ? "읽기 전용" : "쓰기 여부 미측정"} · GTID ${p.gtid_binlog_pos || "-"}` : "SQL 응답 없음") : "관측 없음");
   others.forEach((s, i) => {
     const x = step * i + step / 2 - nw / 2, r = o && o.replicas ? o.replicas[s.host_name] : null;
     const fenced = s.desired?.role === "fenced" || byHostState(hosts, s.host_id) === "fenced";
@@ -770,11 +800,11 @@ function replPanel(c, rep, hosts) {
   const free = hosts.filter((h) => ["ready", "operational"].includes(h.state) && !(h.services || []).length);
   const can = canChange();
   return `<div class="repl" data-cluster="${c.id}">
-    <div class="section-head mt"><h3>복제 흐름</h3><span class="small muted">${age == null ? "관측 없음" : `관측 ${Math.round(age)}초 전`} · 하트비트 ${o ? fmtNum(o.heartbeat_interval_s) : "?"}초 간격 · GTID 도메인 ${esc(c.desired?.gtid_domain_id ?? "-")}</span></div>
+    <div data-live="repl-${c.id}"><div class="section-head mt"><h3>복제 흐름</h3><span class="small muted">${age == null ? "관측 없음" : `관측 ${Math.round(age)}초 전`} · 하트비트 ${o ? fmtNum(o.heartbeat_interval_s) : "?"}초 간격 · GTID 도메인 ${esc(c.desired?.gtid_domain_id ?? "-")}</span></div>
     ${alerts.map((a) => `<div class="callout ${a.level === "bad" ? "bad" : ""} small"><b>${esc(a.host || "")} ${esc(a.what)}</b>${a.why ? ` — ${esc(a.why)}` : ""}${a.action ? `<br>다음 행동: ${escLines(a.action)}` : ""}</div>`).join("")}
     <div class="rgraph-wrap">${replGraph(c, rep, hosts)}</div>
     <div class="tablewrap"><table><thead><tr><th>Replica</th><th>상태</th><th>IO / SQL</th><th title="Primary 하트비트 시각 − Replica에 적용된 하트비트 시각 (시계 차이 영향 없음)">하트비트 지연</th><th title="Seconds_Behind_Master: 적용 중 이벤트 기준, 유휴 시 0">SBM</th><th title="받은 Primary GTID 대비 적용 안 된 트랜잭션 수">GTID 뒤처짐</th><th>적용 GTID</th><th>errant</th><th>연결</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="9" class="muted">Replica가 없습니다.</td></tr>`}</tbody></table></div>
+      <tbody>${rows || `<tr><td colspan="9" class="muted">Replica가 없습니다.</td></tr>`}</tbody></table></div></div>
     <p class="small muted">지연 신호를 하나로 합치지 않습니다. 하트비트 지연은 ${o ? fmtNum(o.heartbeat_interval_s) : 2}초 해상도, SBM은 유휴 시 0이고 IO가 끊기면 NULL입니다. ${LAG_ALERT_S}초 이상이면 경보.</p>
     ${fenced.length ? `<div class="callout bad small">${fenced.map((s) => `<b>${esc(s.host_name)}</b> 격리됨 — Failover로 제외된 구 Primary입니다. 데이터는 보존되어 있으며 '재합류'가 GTID 이력을 비교한 뒤에만 Replica로 연결합니다.`).join("<br>")}</div>` : ""}
     <div class="cols even mt">
@@ -801,18 +831,7 @@ function replPanel(c, rep, hosts) {
   </div>`;
 }
 
-async function refreshRepl(v, clusters, repl, hosts) {
-  // live part only (graph + table + alerts); actions keep their state
-  for (const c of clusters.filter((c) => c.topology === "replication")) {
-    const fresh = await api(`/clusters/${c.id}/replication`);
-    const box = v.querySelector(`.repl[data-cluster="${c.id}"]`); if (!box) continue;
-    const tmp = document.createElement("div"); tmp.innerHTML = replPanel(c, fresh, hosts);
-    const nb = tmp.firstElementChild;
-    for (const sel of [".rgraph-wrap", ".tablewrap"]) { const a = box.querySelector(sel), b = nb.querySelector(sel); if (a && b) a.replaceWith(b); }
-  }
-}
-
-function bindRepl(v, reload) {
+function bindRepl(v) {
   const go = async (path, body) => { try { const j = await api(path, { method: "POST", body }); location.hash = `#/jobs/${j.id}`; } catch (e) { fail(e); } };
   $$("[data-rcheck]", v).forEach((b) => b.addEventListener("click", () => go(`/clusters/${b.dataset.rcheck}/check`, {})));
   $$("[data-sw]", v).forEach((b) => b.addEventListener("click", () => go(`/clusters/${b.dataset.sw}/switchover`, { candidate_service_id: +b.closest(".ract").querySelector("[data-swcand]").value })));
@@ -891,8 +910,7 @@ function galeraPanel(c, g) {
   const sig = (x) => (x || []).filter((v) => v != null).join(" · ") || "-";
   const jobLine = (j) => `<li><a href="#/jobs/${j.id}">#${j.id}</a> ${esc(j.title)} ${status(JOB_STATE, j.status)} ${fmtTs(j.created_at)}${j.transfer ? ` · 상태 전송 <b>${esc(j.transfer)}</b>` : ""}${Object.keys(j.joins || {}).length ? ` · ${Object.entries(j.joins).map(([n, k]) => `${esc(n)} ${esc(k || "?")}`).join(", ")}` : ""}${j.decision ? ` · ${esc(j.decision.mode)} → ${esc(j.decision.node || "-")}` : ""}</li>`;
   return `<div class="gal" data-gcluster="${c.id}">
-    <div class="section-head mt"><h3>Galera 멤버십</h3><span class="small muted">${g.observed_age_s == null ? "관측 없음" : `관측 ${Math.round(g.observed_age_s)}초 전`} · wsrep_cluster_name ${esc(meta.cluster_name || "-")} · server_id ${esc(meta.server_id ?? "-")} · wsrep GTID 도메인 ${esc(meta.wsrep_gtid_domain_id ?? "-")} · SST ${esc(meta.sst_method || "-")}</span></div>
-    <div class="gal-live">
+    <div data-live="gal-${c.id}"><div class="section-head mt"><h3>Galera 멤버십</h3><span class="small muted">${g.observed_age_s == null ? "관측 없음" : `관측 ${Math.round(g.observed_age_s)}초 전`} · wsrep_cluster_name ${esc(meta.cluster_name || "-")} · server_id ${esc(meta.server_id ?? "-")} · wsrep GTID 도메인 ${esc(meta.wsrep_gtid_domain_id ?? "-")} · SST ${esc(meta.sst_method || "-")}</span></div>
     <p class="gal-quorum">${status({ x: [qc, qw] }, "x")} <span class="small muted">과반 기준 ${q ? q.majority : "?"}대 · Primary ${q ? esc((q.primary_members || []).join(", ") || "없음") : "미측정"}${q && q.non_primary.length ? ` · non-Primary ${esc(q.non_primary.join(", "))}` : ""}${q && (q.stopped || []).length ? ` · 정지 ${esc(q.stopped.join(", "))}` : ""}${q && q.unmeasured.length ? ` · 미측정 ${esc(q.unmeasured.join(", "))}` : ""}${q && q.state_uuid ? ` · UUID <span class="mono">${esc(q.state_uuid)}</span>` : ""}</span></p>
     ${alerts.map((a) => `<div class="callout ${a.level === "bad" ? "bad" : ""} small"><b>${esc(a.host || "")} ${esc(a.what)}</b>${a.why ? ` — ${esc(a.why)}` : ""}${a.action ? ` <span class="muted">→ ${escLines(a.action)}</span>` : ""}</div>`).join("")}
     <div class="rgraph-wrap">${galeraGraph(c, g)}</div>
@@ -919,15 +937,6 @@ function galeraPanel(c, g) {
         <div class="row">${c.services.map((s) => `<a class="btn" href="#/hosts/${s.host_id}">${esc(s.host_name)}</a>`).join("")}</div></div>
     </div>` : ""}
   </div>`;
-}
-
-async function refreshGalera(v, clusters) {
-  for (const c of clusters.filter((c) => c.topology === "galera")) {
-    const box = v.querySelector(`.gal[data-gcluster="${c.id}"]`); if (!box) continue;
-    const fresh = await api(`/clusters/${c.id}/galera`);
-    const tmp = document.createElement("div"); tmp.innerHTML = galeraPanel(c, fresh);
-    const a = box.querySelector(".gal-live"), b = tmp.firstElementChild.querySelector(".gal-live"); if (a && b) a.replaceWith(b);
-  }
 }
 
 function planOrReasons(btn, outSel, path, body, label) {
