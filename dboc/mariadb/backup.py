@@ -34,7 +34,7 @@ from ..db import jdumps, jloads
 from ..jobs import JobContext, JobDefinition, PlanBlocked, Step, StepFailed
 from ..ssh import q
 from . import adapter
-from .replication import admin, cluster_row, consistency, host_row, members, node_status, primary_of, wait_gtid
+from .replication import _ended, _reopen_action, admin, cluster_row, consistency, host_row, members, node_status, primary_of, wait_gtid
 
 SYSTEM_DBS = ("mysql", "information_schema", "performance_schema", "sys")
 VERIFY_ROOT = "/var/lib/dboc-verify"
@@ -288,10 +288,23 @@ async def _backup_failure(ctx: JobContext):
     ctx.db.execute("UPDATE backups SET status='failed', finished_at=? WHERE job_id=? AND status='running'", (time.time(), ctx.job_id))
 
 
+def _copy_interrupted(db, job: dict, started: set[str]):
+    """The Controller stopped while a copy was being made: drop the partial files. A replica source still has its SQL thread stopped."""
+    b = db.one("SELECT b.id, h.name, s.desired_json FROM backups b JOIN services s ON s.id=b.service_id JOIN hosts h ON h.id=s.host_id "
+               "WHERE b.job_id=? AND b.status='running'", (job["id"],))
+    if not b:
+        return None
+    shutil.rmtree(backup_root() / f"b{b['id']:05d}", ignore_errors=True)
+    if (jloads(b["desired_json"], {}) or {}).get("role") != "replica":
+        return None
+    return (f"사본을 만드는 중에 멈췄습니다 — {b['name']}의 복제 적용(SQL 스레드)이 멈춘 채일 수 있습니다. 반쪽 사본은 지웠습니다.",
+            f"클러스터 화면의 '복제 적용 일시 중지·재개'에서 {b['name']}의 적용 재개를 실행하세요.")
+
+
 BACKUP = JobDefinition(
     type="backup", plan=_backup_plan, steps=_backup_steps,
     title=lambda ctx: f"논리 백업: {ctx.params.get('cluster_name')} ({ctx.host['name'] if ctx.host else ''})",
-    risk="low", requires_approval=False, changes_remote=True, on_failure=_backup_failure,
+    risk="low", requires_approval=False, changes_remote=True, on_failure=_backup_failure, on_interrupted=_copy_interrupted,
 )
 
 
@@ -512,11 +525,12 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
         return f"pre-restore 백업 #{bid} ({src['host_name']})"
 
     async def freeze(ctx: JobContext):
+        ctx.data["frozen"] = True       # before the statement: without a reply it may still have been applied
         await admin(ctx, prim(), "SET GLOBAL read_only=ON")
-        ctx.data["frozen"] = True
         return f"{prim()['host_name']} read_only=ON"
 
     async def load(ctx: JobContext):
+        ctx.data["loading"] = True
         b = ctx.db.one("SELECT * FROM backups WHERE id=?", (int(p["backup_id"]),))
         man = jloads(b["manifest_json"], {})
         ssh = await ctx.ssh()
@@ -561,15 +575,34 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
             Step("unfreeze", "쓰기 재개", unfreeze, verify=True)]
 
 
+def _restore_left(prim: str, pre, loading: bool, how: str) -> tuple[str, str]:
+    if not loading:
+        return (f"복원이 쓰기 중지 뒤, 데이터를 바꾸기 전에 {how} — {prim}의 쓰기가 멈춘 채입니다.", _reopen_action(prim))
+    return (f"복원 도중 {how} — {prim}의 데이터가 일부만 바뀌었을 수 있어 쓰기를 자동으로 재개하지 않습니다(read_only=ON).",
+            f"되돌리려면 ① 백업 화면에서 복원 직전 사본 #{pre}의 '복원 검증'을 실행하고 ② {prim}의 MariaDB를 DBOC에서 다시 시작해 쓰기를 연 뒤 "
+            f"③ 곧바로 사본 #{pre}를 복원하세요. ②와 ③ 사이에는 애플리케이션 쓰기를 막아 두세요.")
+
+
 async def _restore_failure(ctx: JobContext):
-    if ctx.data.get("frozen"):
-        ctx.log("error", "복원이 쓰기 중지(read_only=ON) 상태에서 멈췄습니다. 데이터 상태를 확인하기 전에는 자동으로 쓰기를 재개하지 않습니다. "
-                         f"pre-restore 백업 #{ctx.result.get('pre_restore_backup_id')}으로 되돌릴 수 있습니다.")
     await _backup_failure(ctx)
+    if ctx.data.get("frozen"):
+        prim = next(m for m in members(ctx.db, int(ctx.params["cluster_id"])) if m["id"] == ctx.params["primary_service_id"])
+        ctx.attention(*_restore_left(prim["host_name"], ctx.result.get("pre_restore_backup_id"), bool(ctx.data.get("loading")), _ended(ctx)))
+
+
+def _restore_interrupted(db, job: dict, started: set[str]):
+    left = _copy_interrupted(db, job, started)
+    if "freeze" not in started:
+        return left
+    if db.one("SELECT 1 FROM job_steps WHERE job_id=? AND key='unfreeze' AND status='succeeded'", (job["id"],)):
+        return None
+    pre = db.one("SELECT id FROM backups WHERE job_id=? AND purpose='pre-restore' AND status='ok'", (job["id"],))
+    host = db.one("SELECT h.name FROM services s JOIN hosts h ON h.id=s.host_id WHERE s.id=?", (job["params"]["primary_service_id"],))
+    return _restore_left(host["name"], pre["id"] if pre else "?", "load" in started, "멈춤")
 
 
 RESTORE = JobDefinition(
     type="restore", plan=_restore_plan, steps=_restore_steps,
     title=lambda ctx: f"백업 복원: {ctx.params.get('backup_label')} → {ctx.host['name'] if ctx.host else ''}",
-    risk="high", requires_approval=True, changes_remote=True, on_failure=_restore_failure,
+    risk="high", requires_approval=True, changes_remote=True, on_failure=_restore_failure, on_interrupted=_restore_interrupted,
 )

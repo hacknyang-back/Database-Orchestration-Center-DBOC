@@ -19,6 +19,7 @@ import gzip
 import hashlib
 import json
 import re
+import sqlite3
 import threading
 import time
 
@@ -27,6 +28,7 @@ import pymysql
 import pytest
 
 from dboc import app as app_mod
+from dboc import db as db_mod
 from dboc.config import Settings
 from dboc.db import jdumps, jloads
 from dboc.jobs import FINAL
@@ -590,11 +592,29 @@ class Ssh:
 
 # ---- the Controller -------------------------------------------------------------------------------------
 
+def _no_sync(connect):
+    """Throwaway database files: do not wait for the disk. Only the speed changes (a stopped process still leaves what it committed)."""
+    if getattr(connect, "no_sync", False):
+        return connect
+
+    class Conn(sqlite3.Connection):
+        def execute(self, sql, *a):
+            return super().execute("PRAGMA synchronous=OFF" if sql.startswith("PRAGMA synchronous") else sql, *a)
+
+    def fast(*a, **k):
+        c = connect(*a, factory=Conn, **k)
+        c.execute("PRAGMA synchronous")
+        return c
+    fast.no_sync = True
+    return fast
+
+
 class Lab:
     """A throwaway Controller (real app) wired to a World. Everything runs on one event loop owned by the test."""
 
-    def __init__(self, tmp, mp):
-        self.w, self.tmp, self.mp = World(), tmp, mp
+    def __init__(self, tmp, mp, light=False):
+        """light: services and restart recovery without the web application (for tests that start hundreds of Controllers)."""
+        self.w, self.tmp, self.mp, self.light = World(), tmp, mp, light
         self.loop = asyncio.new_event_loop()
         self.n, self.sid, self.hid, self.cid, self.layer = {}, {}, {}, None, None
         clk = self.w.clock
@@ -603,24 +623,31 @@ class Lab:
             mp.setattr(m, "time", fake_time)
             mp.setattr(m, "asyncio", fake_aio)
         mp.setattr(pymysql, "connect", self._sql_connect)
+        mp.setattr(db_mod.sqlite3, "connect", _no_sync(sqlite3.connect))
         self.settings = Settings(data_dir=tmp / "data", master_key_path=tmp / "master.key", listen_host="127.0.0.1", listen_port=1, controller_ip="192.0.2.10")
         mp.setattr(backup, "settings", self.settings)    # backup_root() must stay inside this scenario
         self.boot()
 
     def boot(self):
-        self.app = app_mod.create_app(self.settings, start_background=False)
-        self.svc = self.app.state.svc
+        if self.light:
+            self.svc = app_mod.build_services(self.settings)
+        else:
+            self.app = app_mod.create_app(self.settings, start_background=False)
+            self.svc = self.app.state.svc
         self.svc.ssh.connect = self._ssh_connect
-        self.svc.db._conn.execute("PRAGMA synchronous=OFF")                # throwaway file: only the test's speed changes
         self.w.dead, self.w.on_death = False, self.svc.db._conn.close      # a dead process writes nothing more
         self.w.step = lambda: (self.svc.db.one("SELECT key FROM job_steps WHERE status='running' ORDER BY id DESC LIMIT 1") or {}).get("key")
-        self._life = self.app.router.lifespan_context(self.app)
-        self.run(self._life.__aenter__())
         self._http = None
+        if self.light:
+            self.svc.jobs.recover_after_restart()       # all the lifespan does without background tasks
+        else:
+            self._life = self.app.router.lifespan_context(self.app)
+            self.run(self._life.__aenter__())
 
     def close(self):
         if not self.w.dead:
-            self.run(self._life.__aexit__(None, None, None))
+            if not self.light:
+                self.run(self._life.__aexit__(None, None, None))
             self.svc.db._conn.close()
         self.loop.run_until_complete(self.loop.shutdown_default_executor())
         self.loop.close()
@@ -732,7 +759,9 @@ class Lab:
             await self.svc.jobs.wait(jid)
         try:
             self.run(go())
-        except ControllerDied:
+        except BaseException:       # `finally` blocks of the product may replace ControllerDied by an error of the closed database
+            if not self.w.dead:
+                raise
             return {"id": jid, "status": "controller-died"}
         return self.job(jid)
 

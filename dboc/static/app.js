@@ -770,7 +770,7 @@ function replPanel(c, rep, hosts) {
   const can = canChange();
   return `<div class="repl" data-cluster="${c.id}">
     <div class="section-head mt"><h3>복제 흐름</h3><span class="small muted">${age == null ? "관측 없음" : `관측 ${Math.round(age)}초 전`} · 하트비트 ${o ? fmtNum(o.heartbeat_interval_s) : "?"}초 간격 · GTID 도메인 ${esc(c.desired?.gtid_domain_id ?? "-")}</span></div>
-    ${alerts.map((a) => `<div class="callout ${a.level === "bad" ? "bad" : ""} small"><b>${esc(a.host || "")} ${esc(a.what)}</b>${a.why ? ` — ${esc(a.why)}` : ""}</div>`).join("")}
+    ${alerts.map((a) => `<div class="callout ${a.level === "bad" ? "bad" : ""} small"><b>${esc(a.host || "")} ${esc(a.what)}</b>${a.why ? ` — ${esc(a.why)}` : ""}${a.action ? `<br>다음 행동: ${esc(a.action)}` : ""}</div>`).join("")}
     <div class="rgraph-wrap">${replGraph(c, rep, hosts)}</div>
     <div class="tablewrap"><table><thead><tr><th>Replica</th><th>상태</th><th>IO / SQL</th><th title="Primary 하트비트 시각 − Replica에 적용된 하트비트 시각 (시계 차이 영향 없음)">하트비트 지연</th><th title="Seconds_Behind_Master: 적용 중 이벤트 기준, 유휴 시 0">SBM</th><th title="받은 Primary GTID 대비 적용 안 된 트랜잭션 수">GTID 뒤처짐</th><th>적용 GTID</th><th>errant</th><th>연결</th></tr></thead>
       <tbody>${rows || `<tr><td colspan="9" class="muted">Replica가 없습니다.</td></tr>`}</tbody></table></div>

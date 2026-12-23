@@ -68,7 +68,12 @@ class JobDefinition:
     requires_approval: Any = False         # bool or callable(ctx)
     changes_remote: bool = True
     on_success: Callable[["JobContext"], Awaitable[None]] | None = None
+    # Also runs when a job is cancelled after it stopped writes (ctx.data["frozen"], set BEFORE the statement that stops them);
+    # ctx.data["cancelled"] tells the two apart. ctx.data["no_cancel"] postpones a cancel: only forward is safe there.
     on_failure: Callable[["JobContext"], Awaitable[None]] | None = None
+    # (db, job row with parsed params, keys of the steps that had started) -> (why, next action), or None when nothing is left open.
+    # Runs when the Controller starts and finds the job unfinished; ctx is gone, so only the database is available.
+    on_interrupted: Callable[[Database, dict, set[str]], tuple[str, str] | None] | None = None
     # False: the job takes no host/cluster locks and never blocks or waits for other jobs. Only for jobs that act
     # as an application client (e.g. proxy traffic probes meant to run DURING a failover) and change no config.
     exclusive: bool = True
@@ -119,6 +124,17 @@ class JobContext:
         except sqlite3.Error as e:
             log.error("job #%s: log line not stored (%s): %s", self.job_id, e, message[:500])
 
+    def attention(self, why: str, action: str) -> None:
+        """The job ends with something left open: say so in the job log, on the cluster screen (via the result) and as an event."""
+        why, action = self._clean(why), self._clean(action)
+        self.result["attention"] = {"why": why, "action": action}
+        self.log("error", why)
+        self.log("error", f"다음 행동: {action}")
+        try:
+            _attention_event(self.db, self.job_id, self.params.get("cluster_id"), "작업 뒤 조치 필요", why, action)
+        except sqlite3.Error as e:
+            log.error("job #%s: event not stored (%s)", self.job_id, e)
+
     async def ssh(self) -> SSHConnection:
         if self._ssh is None:
             if not self.host:
@@ -138,6 +154,11 @@ class JobContext:
             self.host = self.db.one("SELECT * FROM hosts WHERE id=?", (self.host["id"],))
 
 
+def _attention_event(db: Database, job_id: int, cluster_id, title: str, why: str, action: str) -> None:
+    db.insert("INSERT INTO events(ts, source, severity, scope, title, detail) VALUES (?,?,?,?,?,?)",
+              (time.time(), "job", "bad", f"cluster:{cluster_id}" if cluster_id else f"job:{job_id}", f"{title} (작업 #{job_id})", f"{why} 다음 행동: {action}"))
+
+
 class JobEngine:
     def __init__(self, db: Database, secrets: SecretStore, ssh: SSHManager):
         self.db = db
@@ -154,15 +175,27 @@ class JobEngine:
         self.definitions[d.type] = d
 
     def recover_after_restart(self) -> int:
-        rows = self.db.all("SELECT id, status FROM jobs WHERE status IN ('queued','running','verifying')")
+        rows = self.db.all("SELECT * FROM jobs WHERE status IN ('queued','running','verifying')")
         for r in rows:
+            started = {s["key"] for s in self.db.all("SELECT key FROM job_steps WHERE job_id=? AND status NOT IN ('pending','cancelled')", (r["id"],))}
+            d = self.definitions.get(r["type"])
+            left = None
+            try:
+                if d and d.on_interrupted:
+                    left = d.on_interrupted(self.db, {**r, "params": jloads(r["params_json"], {}) or {}}, started)
+            except Exception:       # a warning that cannot be written must not keep the Controller from starting
+                log.exception("job #%s: on_interrupted failed", r["id"])
             self.db.execute(
-                "UPDATE jobs SET status='interrupted', finished_at=?, error=? WHERE id=?",
-                (time.time(), "Controller 재시작으로 중단됨 — 원격 서버의 실제 상태를 확인한 뒤 재실행하세요 "
-                              "(완료된 단계는 재실행 시 건너뜁니다).", r["id"]))
+                "UPDATE jobs SET status='interrupted', finished_at=?, error=?, result_json=COALESCE(?, result_json) WHERE id=?",
+                (time.time(), "Controller 재시작으로 중단됨 — " + (f"{left[0]} 다음 행동: {left[1]}" if left else
+                              "원격 서버의 실제 상태를 확인한 뒤 다시 계획하세요."),
+                 jdumps({"attention": {"why": left[0], "action": left[1]}}) if left else None, r["id"]))
             self.db.execute("UPDATE job_steps SET status='interrupted' WHERE job_id=? AND status='running'", (r["id"],))
-            self.db.insert("INSERT INTO job_logs(job_id, ts, level, message) VALUES (?,?,?,?)",
-                           (r["id"], time.time(), "error", "Controller 재시작 감지: 작업이 'interrupted'로 표시되었습니다."))
+            for msg in ["Controller 재시작 감지: 작업이 'interrupted'로 표시되었습니다."] + ([left[0], f"다음 행동: {left[1]}"] if left else []):
+                self.db.insert("INSERT INTO job_logs(job_id, ts, level, message) VALUES (?,?,?,?)", (r["id"], time.time(), "error", msg))
+            if left:
+                _attention_event(self.db, r["id"], r["cluster_id"], "작업 중단: Controller 재시작", *left)
+        self.db.execute("UPDATE backups SET status='failed', finished_at=? WHERE status='running'", (time.time(),))      # nothing runs yet
         return len(rows)
 
     def scope(self, host_id: int | None, cluster_id: int | None) -> set[int]:
@@ -306,12 +339,15 @@ class JobEngine:
         async with _AllLocks(locks):
             steps = d.steps(ctx)
             seq = step = failed_at = None
+            done: list[str] = []
             try:
                 self.db.execute("UPDATE jobs SET status='running', started_at=? WHERE id=?", (time.time(), job_id))
                 for seq, step in enumerate(steps, 1):
-                    if job_id in self._cancel_requested:
+                    if job_id in self._cancel_requested and not ctx.data.get("no_cancel"):
                         self._cancel_requested.discard(job_id)
-                        self.db.execute("UPDATE job_steps SET status='cancelled' WHERE job_id=? AND status='pending'", (job_id,))
+                        if ctx.data.get("frozen"):
+                            ctx.data["cancelled"] = True
+                            await self._undo(d, ctx)
                         self._finish(job_id, "cancelled", f"사용자 요청으로 {seq}단계 이전에 정지", ctx)
                         return
                     if step.verify:
@@ -335,6 +371,7 @@ class JobEngine:
                     outcome = outcome or "ok"
                     self.db.execute("UPDATE job_steps SET status='succeeded', outcome=?, finished_at=? WHERE job_id=? AND seq=?",
                                     (outcome, time.time(), job_id, seq))
+                    done.append(step.title)
                     ctx.log("ok", f"✔ {step.title} — {outcome}")
                 ctx.step_seq = None
                 if d.on_success:
@@ -345,17 +382,19 @@ class JobEngine:
                 ctx.step_seq = seq
                 ctx.log("error", f"✖ 실패: {msg}" + (f"\n조치 힌트: {hint}" if hint else ""))
                 ctx.result["stopped_at"] = {"seq": seq, "step": step.key if step else None, "title": step.title if step else None}
-                done = self.db.all("SELECT seq, title FROM job_steps WHERE job_id=? AND status='succeeded' ORDER BY seq", (job_id,))
-                ctx.result["completed_steps"] = [r["title"] for r in done]
-                if d.on_failure:
-                    try:
-                        await d.on_failure(ctx)
-                    except Exception as e:
-                        ctx.log("error", f"실패 후처리 오류: {e!r}")
+                ctx.result["completed_steps"] = done
+                await self._undo(d, ctx)
                 # recorded last: with a full disk or a locked file these fail, and the undo above must have run by then
                 self._finish(job_id, "failed", ctx._clean(msg), ctx, seq, hint)
             finally:
                 await ctx.close()
+
+    async def _undo(self, d: JobDefinition, ctx: JobContext) -> None:
+        if d.on_failure:
+            try:
+                await d.on_failure(ctx)
+            except Exception as e:
+                ctx.log("error", f"후처리 오류: {e!r}")
 
     def _finish(self, job_id: int, status: str, error: str | None, ctx: JobContext, failed_seq: int | None = None, hint: str | None = None) -> None:
         try:
@@ -364,6 +403,8 @@ class JobEngine:
                     db.execute("UPDATE job_steps SET status='failed', finished_at=?, detail=? WHERE job_id=? AND seq=?",
                                (time.time(), ctx._clean((error or "") + (f"\n조치 힌트: {hint}" if hint else "")), job_id, failed_seq))
                     db.execute("UPDATE job_steps SET status='not-run' WHERE job_id=? AND status='pending'", (job_id,))
+                elif status == "cancelled":
+                    db.execute("UPDATE job_steps SET status='cancelled' WHERE job_id=? AND status='pending'", (job_id,))
                 db.execute("UPDATE jobs SET status=?, finished_at=?, error=?, result_json=? WHERE id=?",
                            (status, time.time(), error, jdumps(ctx.result), job_id))
                 db.audit(ctx.actor, f"job.finish:{status}", f"job#{job_id}", {"error": error} if error else None)

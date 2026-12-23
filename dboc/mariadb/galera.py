@@ -37,7 +37,7 @@ from ..sqlexec import SQLError, _connect, session
 from ..ssh import q
 from . import adapter
 from .deploy import MARKER
-from .replication import _admin_pw, admin, cluster_row, host_row, members, primary_of
+from .replication import (_admin_pw, _ended, _reopen_action, admin, cluster_row, host_row, members, primary_of, set_writable)
 
 DATADIR = "/var/lib/mysql"
 GRASTATE = f"{DATADIR}/grastate.dat"
@@ -650,8 +650,8 @@ def _create_steps(ctx: JobContext) -> list[Step]:
 
     async def freeze(ctx: JobContext):
         ms, seed, joiners = ms_now()
+        ctx.data["frozen"] = True       # before the statement: without a reply it may still have been applied
         await admin(ctx, seed, "SET GLOBAL read_only=ON")
-        ctx.data["frozen"] = True
         pos = (await admin(ctx, seed, "SELECT @@gtid_binlog_pos", log=False))[0].rows[0][0]
         for j in joiners:
             r = await admin(ctx, j, (f"SELECT MASTER_GTID_WAIT(%s, %s)", (pos, 60)), timeout=75)
@@ -836,23 +836,33 @@ async def _create_failure(ctx: JobContext):
         try:
             ms = members(ctx.db, int(p["cluster_id"]))
             seed = next(m for m in ms if m["id"] == int(p["seed_service_id"]))
-            await admin(ctx, seed, "SET GLOBAL read_only=OFF")
-            ctx.log("warn", f"노드 정지 전 실패 — {seed['host_name']}의 read_only를 OFF로 되돌렸습니다. "
-                            "복제 채널을 이미 해제했다면 Replica는 복제가 끊긴 상태입니다(데이터는 그대로).")
-        except Exception as e:
-            ctx.log("error", f"read_only 되돌리기 실패: {e}")
+            await set_writable(ctx, seed, True)
+            ctx.log("warn", f"노드 정지 전 {_ended(ctx)} — {seed['host_name']} read_only=OFF 확인 (쓰기 재개). "
+                            "복제 채널을 이미 해제했다면 Replica는 복제가 끊긴 상태입니다(데이터는 그대로) — '재합류'로 연결하세요.")
+        except StepFailed as e:
+            ctx.attention(f"노드 정지 전 {_ended(ctx)} — {seed['host_name']}의 쓰기를 다시 열었는지 확인하지 못했습니다: {e}", _reopen_action(seed["host_name"]))
     elif ctx.data.get("converting"):
         with ctx.db.transaction() as db:
             for m in members(ctx.db, int(p["cluster_id"])):
                 db.execute("UPDATE services SET desired_json=json_set(COALESCE(desired_json,'{}'), '$.status', 'deployed') WHERE id=?", (m["id"],))
-        ctx.log("error", "노드 정지 이후 단계에서 실패 — 자동으로 되돌리지 않습니다. 각 노드의 보존 복사본"
+        ctx.log("error", f"노드 정지 이후 단계에서 {_ended(ctx)} — 자동으로 되돌리지 않습니다. 각 노드의 보존 복사본"
                          f"({adapter.DBOC_BACKUP_DIR}/pre-galera-*)과 VM 스냅샷으로 복원하거나 실패 원인을 고친 뒤 'Galera 복구'를 검토하세요.")
+
+
+def _create_interrupted(db, job: dict, started: set[str]):
+    if "freeze" not in started or "model" in started:
+        return None
+    if "stop_all" in started:
+        return ("Galera 전환이 노드 정지 이후에 멈췄습니다 — 자동으로 되돌리지 않습니다.",
+                f"각 노드의 보존 복사본({adapter.DBOC_BACKUP_DIR}/pre-galera-*)과 노드 상태를 확인한 뒤 복원하거나 'Galera 복구'를 검토하세요.")
+    seed = db.one("SELECT h.name FROM services s JOIN hosts h ON h.id=s.host_id WHERE s.id=?", (int(job["params"]["seed_service_id"]),))["name"]
+    return f"Galera 전환이 노드 정지 전에 멈췄습니다 — 원본 {seed}의 쓰기가 멈춘 채일 수 있습니다.", _reopen_action(seed)
 
 
 GALERA_CREATE = JobDefinition(
     type="galera-create", plan=_create_plan, steps=_create_steps,
     title=lambda ctx: f"Galera 전환: {ctx.params.get('cluster_name')} (원본 {ctx.host['name'] if ctx.host else '?'})",
-    risk="high", requires_approval=True, changes_remote=True, on_failure=_create_failure,
+    risk="high", requires_approval=True, changes_remote=True, on_failure=_create_failure, on_interrupted=_create_interrupted,
 )
 
 

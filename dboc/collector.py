@@ -368,6 +368,50 @@ def prune_lag_observations(db) -> list[int]:
     return gone
 
 
+ROLE_JOBS = "('switchover','failover','rejoin','restore','galera-create')"     # jobs that stop or move writes
+
+
+def _writers(self, c: dict, svcs: list[dict]) -> list[dict]:
+    """Managed replication clusters: exactly the model's primary must accept writes. Returns alerts; first completes the record of a
+    role change that ended early, once the servers show that its promotion happened. Silent while such a job runs."""
+    from .mariadb.replication import adopt_promotion
+    if c["mode"] != "managed" or self.db.one(f"SELECT 1 FROM jobs WHERE cluster_id=? AND status IN ('running','verifying') AND type IN {ROLE_JOBS}", (c["id"],)):
+        return []
+    obs = {s["id"]: jloads(s["observed_json"], {}) or {} for s in svcs}
+    at = {s["id"]: s["observed_at"] or 0 for s in svcs}
+
+    def ro(sid):                    # "ON" | "OFF" | None (no current reading)
+        return obs[sid].get("read_only") if sid in obs and obs[sid].get("sql_ok") else None
+    job = adopt_promotion(self.db, c["id"],
+                          lambda sid, t: ro(sid) == "OFF" and not obs[sid].get("replica_channels") and at[sid] > t,
+                          lambda sid, t, failover: at.get(sid, 0) > t and (ro(sid) == "ON" or (failover and ro(sid) is None)))
+    if job:
+        c["desired_json"] = self.db.one("SELECT desired_json FROM clusters WHERE id=?", (c["id"],))["desired_json"]
+        for s in svcs:
+            s["desired_json"] = self.db.one("SELECT desired_json FROM services WHERE id=?", (s["id"],))["desired_json"]
+    names = {s["id"]: s["host_name"] for s in svcs}
+    pid = (jloads(c["desired_json"], {}) or {}).get("primary_service_id")
+    if job:
+        self.db.insert("INSERT INTO events(ts, source, severity, scope, title, detail) VALUES (?,?,?,?,?,?)",
+                       (time.time(), "collector", "warn", f"cluster:{c['id']}", f"끝나지 않은 역할 전환을 관측으로 확인 (작업 #{job['id']})",
+                        f"{names[pid]}가 쓰기 가능으로 관측되어 Primary로 기록했습니다. 다른 서버는 '재합류'로 연결하세요."))
+    writable = [sid for sid in names if ro(sid) == "OFF"]
+    out = []
+    for sid in writable:
+        if sid != pid:
+            two = pid in writable
+            out.append({"level": "bad", "host": names[sid], "what": "쓰기 가능한 노드가 둘 이상" if two else "Primary가 아닌 노드가 쓰기 가능",
+                        "why": f"DBOC 기록의 Primary는 {names.get(pid)}입니다. " + ("두 노드가 각각 쓰기를 받으면 데이터가 갈라집니다." if two else ""),
+                        "action": f"애플리케이션이 {names[sid]}에 쓰지 않는지 확인하고 '재합류' 계획으로 갈라진 쓰기가 있는지 확인하세요."})
+    if not writable and ro(pid) == "ON":
+        last = self.db.one(f"SELECT id, json_extract(result_json, '$.attention.action') AS action FROM jobs WHERE cluster_id=? AND type IN {ROLE_JOBS} "
+                           "AND started_at IS NOT NULL ORDER BY id DESC LIMIT 1", (c["id"],))
+        out.append({"level": "bad", "host": names[pid], "what": "쓰기 가능한 노드 없음", "why": "Primary가 읽기 전용(read_only=ON)입니다.",
+                    "action": f"{last['action']} (작업 #{last['id']})" if last and last["action"] else
+                              f"{names[pid]}의 MariaDB를 DBOC에서 다시 시작하세요. 그래도 읽기 전용이면 그 서버의 {adapter.DBOC_CNF}에 read_only = ON 줄이 있는지 확인하세요."})
+    return out
+
+
 def _repl_pass(self):
     """Per replication cluster: lag signals per replica (separate values, never merged), alerts, metrics."""
     now = time.time()
@@ -376,10 +420,10 @@ def _repl_pass(self):
     # as a stale observation. Replicas keep theirs even when collection fails, so a real gap still shows as stale.
     prune_lag_observations(self.db)
     for c in self.db.all("SELECT * FROM clusters WHERE topology='replication'"):
-        d = jloads(c["desired_json"], {}) or {}
-        pid = d.get("primary_service_id")
         svcs = self.db.all("SELECT s.*, h.name AS host_name, h.address, h.state AS host_state FROM services s "
                            "JOIN hosts h ON h.id=s.host_id WHERE s.cluster_id=?", (c["id"],))
+        writer_alerts = _writers(self, c, svcs)
+        pid = (jloads(c["desired_json"], {}) or {}).get("primary_service_id")
         prim = next((s for s in svcs if s["id"] == pid), None)
         if not prim:
             continue
@@ -387,7 +431,7 @@ def _repl_pass(self):
         # server_id can be unknown (an imported Primary reporting 0/none): heartbeat rows are keyed by it, so lag stays
         # unmeasured instead of one cluster stopping the pass for every cluster.
         p_sid = int(prim["server_id"]) if prim["server_id"] is not None else None
-        reps, alerts = {}, []
+        reps, alerts = {}, writer_alerts
         for s in svcs:
             if s["id"] == pid:
                 continue
@@ -418,7 +462,7 @@ def _repl_pass(self):
             reps[s["host_name"]] = item
             if role == "fenced":
                 alerts.append({"level": "warn", "host": s["host_name"], "what": "격리된 구 Primary",
-                               "why": "Failover 후 자동 재합류하지 않습니다.", "action": "노드 복구 후 '재합류' 작업"})
+                               "why": "Failover나 끝나지 않은 Switchover 뒤에는 자동 재합류하지 않습니다.", "action": "노드 복구 후 '재합류' 작업"})
                 continue
             if not item["sql_ok"]:
                 alerts.append({"level": "bad", "host": s["host_name"], "what": "Replica SQL 수집 실패", "why": item.get("sql_error"),
@@ -434,6 +478,9 @@ def _repl_pass(self):
                     alerts.append({"level": "bad" if item["io"] == "No" else "warn", "host": s["host_name"],
                                    "what": f"IO 스레드 {item['io']}", "why": f"{item['io_errno']}: {item['io_error'] or '-'}",
                                    "action": "Primary 상태·네트워크·dboc_repl 계정 확인"})
+                if c["mode"] == "managed" and item["source"] != prim["address"]:
+                    alerts.append({"level": "bad", "host": s["host_name"], "what": "Primary가 아닌 서버에서 복제 중", "why": f"현재 원본 {item['source']}, Primary {prim['address']}",
+                                   "action": f"{s['host_name']}에 '재합류'를 실행하세요"})
                 lag = max([x for x in (item.get("hb_lag_s"), item.get("sbm")) if x is not None], default=None)
                 if lag is not None and lag > LAG_ALERT_S:
                     alerts.append({"level": "warn", "host": s["host_name"], "what": f"복제 지연 {lag:.0f}초",

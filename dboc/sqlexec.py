@@ -28,7 +28,7 @@ class SQLResult:
 def _connect(host: str, port: int, user: str, password: str, database: str | None, timeout: float):
     try:
         return pymysql.connect(host=host, port=port, user=user, password=password, database=database,
-                               connect_timeout=timeout, read_timeout=timeout * 3, write_timeout=timeout * 3,
+                               connect_timeout=min(timeout, 10), read_timeout=timeout * 3, write_timeout=timeout * 3,
                                charset="utf8mb4", autocommit=True, cursorclass=pymysql.cursors.Cursor,
                                client_flag=0)  # no CLIENT.MULTI_STATEMENTS: one statement per call
     except pymysql.err.OperationalError as e:

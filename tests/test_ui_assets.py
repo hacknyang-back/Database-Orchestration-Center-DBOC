@@ -338,3 +338,10 @@ def test_unregister_ui_shows_the_impact_and_needs_the_typed_name():
     assert 'H.unregister(v.querySelector("#unreg-slot"), "proxies"' in px
     for fn in ("openUnregister",):
         assert "document.querySelector" not in body and "document.getElementById" not in body
+
+
+def test_the_cluster_screen_shows_the_next_action_of_a_replication_alert():
+    js = (STATIC / "app.js").read_text()
+    panel = js[js.index("function replPanel("):js.index("function replPanel(") + 6000]
+    line = next(l for l in panel.splitlines() if "alerts.map(" in l)
+    assert "a.action" in line
