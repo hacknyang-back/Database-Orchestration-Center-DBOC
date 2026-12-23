@@ -1246,7 +1246,7 @@ async function viewSQL(v) {
       : repl && !prim ? `${role} 노드에는 쓰기를 실행하지 않습니다 — 쓰기는 Primary에서만 (Replica 직접 쓰기는 errant GTID를 만들어 승격·재지정을 깨뜨립니다)` : "";
     return { ...s, cluster: c.name, role, why };
   }));
-  v.innerHTML = `${page("SQL 콘솔", "한 번에 한 문장을 실행합니다. 읽기 모드는 READ ONLY 트랜잭션에서 SELECT, SHOW, DESCRIBE, EXPLAIN만 허용합니다. 모든 실행은 감사 로그에 남고 비밀번호 리터럴은 가려집니다.")}
+  v.innerHTML = `${page("SQL 콘솔", "한 번에 한 문장을 실행합니다. 읽기 모드는 READ ONLY 트랜잭션에서 SELECT, SHOW, DESCRIBE, EXPLAIN만 허용합니다. 모든 실행은 감사 로그에 남습니다. 비밀번호가 들어갈 수 있는 문장은 문자열을 가립니다.")}
     <section class="panel"><div class="sqlbar">
       <select id="svc" aria-label="대상 서비스">${svcs.map((s) => `<option value="${s.id}" data-why="${esc(s.why)}">${esc(s.cluster)} / ${esc(s.host_name)}:${s.port} (${s.role ? `${s.role}, ` : ""}${s.mode === "managed" ? "관리" : "관찰 전용"})</option>`).join("")}</select>
       <div class="seg" role="group" aria-label="실행 모드"><button id="mode-r" class="on" aria-pressed="true">읽기</button><button id="mode-w" aria-pressed="false" ${canChange() ? "" : "disabled"}>쓰기</button></div>
