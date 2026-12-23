@@ -21,18 +21,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 INCLUDE = [
-    ".gitignore", "README.md", "VERSION", "NOTICE", "requirements.txt", "deploy/dboc.service",
+    ".gitignore", "README.md", "CHANGELOG.md", "VERSION", "NOTICE", "requirements.txt", "deploy/dboc.service",
     "dboc/*.py", "dboc/mariadb/*.py", "dboc/proxysql/*.py", "dboc/assets/*.gpg",
     "dboc/static/*", "dboc/static/brand/*", "dboc/static/hn/**", "dboc/static/trust/**",
     "docs/INSTALL.md", "docs/QUICKSTART.md", "docs/GALLERY.md", "docs/RELEASE.md", "docs/SECURITY_AND_TRUST.md",
-    "docs/VERIFICATION.md", "docs/evidence/*/*",
+    "docs/VERIFICATION.md", "docs/TO_VERIFY.md", "docs/evidence/*/*",
     # 1.0.1 real-node captures (addresses masked) and 1.1 captures from an isolated synthetic-data Controller. The
     # development captures in docs/screenshots/hads show lab addresses and stay private.
     "docs/screenshots/*.webp", "docs/screenshots/v1.1/*.webp",
     "scripts/install-controller.sh", "scripts/run-dboc.sh", "scripts/controller_backup.py", "scripts/build_trust_report.py",
     "scripts/make_release.py",
-    "tests/test_core.py", "tests/test_galera.py", "tests/test_proxysql.py", "tests/test_ui_assets.py", "tests/test_security_api.py",
-    "tests/test_unregister.py", "tests/test_recovery.py",
+    "tests/*.py",
 ]
 PRODUCT = ["VERSION", "requirements.txt", "deploy/*", "dboc/**", "scripts/*"]
 NOT_PRODUCT = ["dboc/static/trust/**"]
