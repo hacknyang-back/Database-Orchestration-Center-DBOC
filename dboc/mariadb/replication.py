@@ -32,7 +32,7 @@ from ..sqlexec import SQLError, query, session
 from ..ssh import q
 from ..topology import next_server_id
 from . import adapter
-from .deploy import MARKER, _steps as deploy_steps, read_marker
+from .deploy import MARKER, _steps as deploy_steps, read_marker, unfinished
 
 WAIT_GTID_S = 60
 
@@ -333,6 +333,7 @@ async def _add_plan(ctx: JobContext) -> dict:
     mine = next((m for m in ms if m["host_id"] == host["id"]), None)
     if mine and not retry:
         raise PlanBlocked("이 서버는 이미 클러스터 구성원입니다.")
+    unfinished(ctx.db.one("SELECT desired_json FROM services WHERE host_id=? AND kind='mariadb'", (host["id"],)))
     if not mine and ctx.db.one("SELECT 1 AS x FROM services WHERE host_id=?", (host["id"],)):
         raise PlanBlocked("이 서버에는 다른 클러스터의 MariaDB 서비스가 있습니다.")
     # live primary check

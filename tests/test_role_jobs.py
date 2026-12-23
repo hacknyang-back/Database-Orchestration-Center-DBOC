@@ -305,7 +305,8 @@ def test_following_the_advice_before_the_next_collection_never_opens_two_writers
     with pytest.raises(PlanBlocked, match="쓰기를 받는 서버는 db-02"):
         lab.plan("rejoin", cluster_id=lab.cid, service_id=lab.sid["db-02"])
     assert lab.primary() == "db-02" and lab.role("db-01") == "fenced"
-    assert lab.finish(restart)["status"] == "failed", "fenced since the plan was made"
+    with pytest.raises(PlanBlocked, match="역할이 바뀌었습니다"):
+        lab.finish(restart)                         # planned while db-01 was still recorded as the primary
     assert lab.w.writers() == ["db-02"] and lab.w.max_writers == 1
 
 

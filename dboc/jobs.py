@@ -215,7 +215,7 @@ class JobEngine:
 
     async def create(self, job_type: str, params: dict, actor: str) -> int:
         d = self.definitions[job_type]
-        planning_started = time.time()
+        planning_started, roles = time.time(), _roles(self.db)
         host = None
         if params.get("host_id"):
             host = self.db.one("SELECT * FROM hosts WHERE id=?", (params["host_id"],))
@@ -242,6 +242,9 @@ class JobEngine:
             why = stale_reference(db, {"created_at": planning_started, "params": named})
             if why:
                 raise PlanBlocked(why)
+            cid = _cluster_of(db, params)
+            if cid in roles:            # as they were before planning: a change during the planning counts too
+                plan["_roles"] = {"cluster_id": cid, **roles[cid]}
             if d.changes_remote and d.exclusive:
                 scope = self.scope(host["id"] if host else None, params.get("cluster_id"))
                 for other in db.all("SELECT id, type, host_id, cluster_id FROM jobs WHERE status IN ('queued','running','verifying')"):
@@ -280,6 +283,8 @@ class JobEngine:
         why = stale_reference(self.db, {"created_at": job["created_at"], "params": jloads(job["params_json"], {})})
         if why:                                       # defence in depth: the plan names something that is gone or was replaced
             raise PlanBlocked(why)
+        if changed := _roles_changed(self.db, jloads(job["plan_json"], {})):
+            raise PlanBlocked(f"{ROLES_CHANGED} 이 작업을 취소하고 다시 계획하세요.", changed)
         if job["risk"] in ("medium", "high") and job["host_id"]:
             host = self.db.one("SELECT name FROM hosts WHERE id=?", (job["host_id"],))
             if (confirm or "").strip() != host["name"]:
@@ -341,6 +346,11 @@ class JobEngine:
             seq = step = failed_at = None
             done: list[str] = []
             try:
+                if changed := _roles_changed(self.db, ctx.plan):       # again under the locks: the job may have waited for the one that changed them
+                    msg = f"{ROLES_CHANGED} ({'; '.join(changed)}) 다시 계획하세요."
+                    ctx.log("error", f"✖ {msg}")
+                    self._finish(job_id, "failed", msg, ctx)            # no undo: nothing was done
+                    return
                 self.db.execute("UPDATE jobs SET status='running', started_at=? WHERE id=?", (time.time(), job_id))
                 for seq, step in enumerate(steps, 1):
                     if job_id in self._cancel_requested and not ctx.data.get("no_cancel"):
@@ -427,6 +437,40 @@ class _AllLocks:
     async def __aexit__(self, *exc):
         for lk in reversed(self.locks):
             lk.release()
+
+
+ROLES_CHANGED = "계획을 만든 뒤 역할이 바뀌었습니다. 아무것도 실행하지 않았습니다."
+
+
+def _roles(db) -> dict[int, dict]:
+    """What a plan relies on, per cluster: the primary and each member's role."""
+    out = {c["id"]: {"primary": c["p"], "roles": {}} for c in db.all("SELECT id, json_extract(desired_json, '$.primary_service_id') AS p FROM clusters")}
+    for s in db.all("SELECT id, cluster_id, json_extract(desired_json, '$.role') AS role FROM services"):
+        if s["cluster_id"] in out:
+            out[s["cluster_id"]]["roles"][str(s["id"])] = s["role"]
+    return out
+
+
+def _cluster_of(db, params: dict) -> int | None:
+    if params.get("cluster_id"):
+        return int(params["cluster_id"])
+    for key, table in (("layer_id", "proxy_layers"), ("service_id", "services")):
+        if params.get(key) and (r := db.one(f"SELECT cluster_id FROM {table} WHERE id=?", (params[key],))):
+            return r["cluster_id"]
+    return None
+
+
+def _roles_changed(db, plan: dict) -> list[str]:
+    """What is different from the roles the plan was made for ([] also for plans stored by a version that did not record them)."""
+    was = (plan or {}).get("_roles")
+    if not was:
+        return []
+    now = _roles(db).get(was["cluster_id"]) or {"primary": None, "roles": {}}
+    names = {str(r["id"]): r["name"] for r in db.all("SELECT s.id, h.name FROM services s JOIN hosts h ON h.id=s.host_id")}
+    label = lambda i: names.get(str(i), f"#{i}") if i else "없음"  # noqa: E731
+    out = [f"Primary: {label(was['primary'])} → {label(now['primary'])}"] if was["primary"] != now["primary"] else []
+    return out + [f"{label(i)}: {was['roles'].get(i) or '없음'} → {now['roles'].get(i) or '없음'}"
+                  for i in sorted({*was["roles"], *now["roles"]}, key=int) if was["roles"].get(i) != now["roles"].get(i)]
 
 
 def _public_params(params: dict) -> dict:

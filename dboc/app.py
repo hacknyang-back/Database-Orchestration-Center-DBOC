@@ -560,8 +560,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             if j["type"] != "deploy-standalone":
                 raise HTTPException(400, "비밀번호 교체는 배포 작업 재실행에서만 지원합니다")
             j["params"]["rotate_credentials"] = True
-        if j["status"] not in ("failed", "interrupted", "cancelled") and not (j["type"] == "deploy-standalone" and j["status"] == "succeeded"):
-            raise HTTPException(409, "실패/중단/취소된 작업만 재시도할 수 있습니다 (배포는 성공 후 재적용 가능)")
+        if j["status"] not in ("failed", "interrupted", "cancelled"):
+            raise HTTPException(409, "실패/중단/취소된 작업만 재시도할 수 있습니다")
         if j["type"] == "import-observe":
             raise HTTPException(409, "가져오기는 비밀번호를 다시 입력해 새로 실행하세요")
         if j["type"] in ADMIN_JOB_TYPES and u["role"] != "admin":     # the same role the endpoint that creates this type needs

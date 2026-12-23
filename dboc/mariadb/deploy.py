@@ -48,6 +48,13 @@ async def local_sql(ctx: JobContext, sql: str, *, log_sql: bool = True) -> str:
     return r.stdout
 
 
+def unfinished(svc: dict | None) -> None:
+    """A retry only continues a deployment that did not finish: replaying a finished one would rewrite the role and configuration of a server in use."""
+    status = (jloads(svc["desired_json"], {}) or {}).get("status") if svc else "deploying"
+    if status not in ("deploying", "deploy-failed"):
+        raise PlanBlocked("이미 끝난 구축은 다시 실행하지 않습니다 — 서버의 현재 역할과 설정을 되돌리게 됩니다.")
+
+
 # ---- planning ----------------------------------------------------------------
 
 async def _plan(ctx: JobContext) -> dict:
@@ -72,6 +79,7 @@ async def _plan(ctx: JobContext) -> dict:
     svc = ctx.db.one("SELECT * FROM services WHERE host_id=? AND kind='mariadb'", (host["id"],))
     if svc and not retry:
         raise PlanBlocked("이 호스트에는 이미 DBOC에 등록된 MariaDB 서비스가 있습니다.")
+    unfinished(svc)
 
     # Live, read-only re-check right before planning (Preflight results may be stale).
     facts = await gather_facts(ctx)
