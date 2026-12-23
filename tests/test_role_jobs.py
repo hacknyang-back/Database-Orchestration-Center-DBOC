@@ -4,7 +4,7 @@ import pytest
 from dboc.jobs import PlanBlocked
 from dboc.mariadb import replication, service as service_mod
 
-from fakes import CNF, Unscripted, lab  # noqa: F401
+from fakes import CNF, Ssh, Unscripted, lab  # noqa: F401
 
 
 # ---- the stand-in itself: without a fault everything must pass, and it must not hide what it does not know ----------------
@@ -293,6 +293,22 @@ def test_a_primary_that_was_fenced_after_it_was_opened_is_not_opened_again(lab, 
     monkeypatch.setattr(replication, "set_cnf_role", set_cnf_role)
     j = service(lab, "db-01")
     assert lab.w.writers() == ["db-02"] and lab.w.max_writers == 1 and j["status"] == "failed" and "다른 서버로 바뀌었습니다" in j["error"]
+
+
+def test_a_server_that_became_the_primary_during_its_restart_must_accept_writes_too(lab, monkeypatch):
+    """The promotion was applied, its file is still closed, and it is recorded just before the restart."""
+    in_doubt(lab)
+    db02_is_back(lab)
+    real = Ssh.run
+
+    async def run(self, c, *a, **k):
+        if c.startswith("systemctl restart"):
+            await lab.svc.collector.collect_sql_all()
+            assert lab.primary() == "db-02" and lab.w.writers() == ["db-02"], "the set-up"
+        return await real(self, c, *a, **k)
+    monkeypatch.setattr(Ssh, "run", run)
+    j = service(lab, "db-02")
+    assert lab.w.writers() == [] and j["status"] == "failed" and "쓰기를 받지 않" in j["error"], j["log"]
 
 
 def test_one_lost_answer_does_not_turn_a_good_restart_into_a_failure(lab, monkeypatch):

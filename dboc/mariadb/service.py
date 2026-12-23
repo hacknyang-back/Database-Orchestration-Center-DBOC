@@ -296,7 +296,7 @@ def _steps(ctx: JobContext) -> list[Step]:
                 raise StepFailed(f"기동 후 복제가 재개되지 않았습니다: IO={rep and rep.get('Slave_IO_Running')} SQL={rep and rep.get('Slave_SQL_Running')}",
                                  rep and (rep.get("Last_IO_Error") or rep.get("Last_SQL_Error")))
             ctx.result["replication"] = {k: rep.get(k) for k in ("Slave_IO_Running", "Slave_SQL_Running", "Gtid_Slave_Pos", "Seconds_Behind_Master")}
-        if primary := ctx.data["role"] == "primary":
+        if primary := "primary" in (ctx.data["role"], (json.loads(svc["desired_json"] or "{}") or {}).get("role")):          # then or now
             from .replication import _open_now, members
             me = next(m for m in members(ctx.db, svc["cluster_id"]) if m["id"] == svc["id"])
             if me["desired"].get("role") != "primary":

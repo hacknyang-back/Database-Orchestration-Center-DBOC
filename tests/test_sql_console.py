@@ -234,6 +234,9 @@ PW = "Hunter2xq"        # no word in it that the masking looks for
     (f"UPDATE member SET h=MD5('{PW}')", None),
     (f"UPDATE member SET 비밀번호='{PW}'", None),
     (f"UPDATE member SET 암호='{PW}'", None),
+    (f"UPDATE t SET authkey='{PW}'", None),
+    (f"INSERT INTO t(access_key) VALUES ('{PW}')", None),
+    (f"CREATE TABLE x (a int) ENGINE=CONNECT TABLE_TYPE=MYSQL DBNAME='mysql://root:{PW}@192.0.2.9/d'", None),
     (f"GRANT ALL ON *.* TO bob IDENTIFIED BY '{PW}'", (2003, None)),
     (f"GRANT ALL ON *.* TO bob IDENTIFIED BY '{PW}'", (1133, f"no user for '{PW}'"))])
 def test_no_password_reaches_the_audit_log(console, sql, err):

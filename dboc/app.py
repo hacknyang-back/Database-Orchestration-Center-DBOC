@@ -1195,7 +1195,7 @@ _PLAIN_STMT_RE = re.compile(r"\s*((SELECT|SHOW|DESC|DESCRIBE|EXPLAIN|WITH|INSERT
                             r"SET\s+(GLOBAL|SESSION)\s+\w+\s*=\s*(ON|OFF|\d+)\s*\Z)", re.I)
 _SETTING_RE = re.compile(r"\s*SET\s+(GLOBAL|SESSION)\b", re.I)
 _SECRET_WORD_RE = re.compile(r"PASS|PAS+W|PWD|(?<![A-Z])PW|PW(?![A-Z])|IDENTIF|CONNECTION|CRYPT|SECRET|CREDENTIAL|(?<![A-Z])AUTH(?![A-Z])|AUTHENTICATION|TOKEN|"
-                             r"(API|PRIVATE)_?KEY|SHA\d?\s*\(|MD5|HASH|비밀번호|비번|암호|패스워드", re.I)
+                             r"(API|PRIVATE|ACCESS|AUTH)_?KEY|://[^/\s'\"@]*@|SHA\d?\s*\(|MD5|HASH|비밀번호|비번|암호|패스워드", re.I)
 _FIRST_WORDS_RE = re.compile(r"\s*((?:(?:CREATE|ALTER|DROP|RENAME|SET|GRANT|REVOKE|CHANGE|EXECUTE|PREPARE|KILL|CALL|START|STOP|RESET|FLUSH|OR|REPLACE|IMMEDIATE|USER|ROLE|"
                              r"PASSWORD|SERVER|MASTER|PROCEDURE|FUNCTION|EVENT|TRIGGER|TABLE|SELECT|SHOW|INSERT|UPDATE|DELETE|GLOBAL|SESSION)\b\s*)*)", re.I)
 _TOKEN_RE = re.compile(r"/\*.*?(?:\*/|\Z)|(?:--(?=\s|\Z)|#)[^\n]*|`[^`]*(?:`|\Z)|'(?:[^'\\]|\\.)*(?:'|\\?\Z)|\"(?:[^\"\\]|\\.)*(?:\"|\\?\Z)", re.S)
