@@ -25,6 +25,7 @@ import uuid
 
 import pymysql
 
+from .. import sqlwire
 from ..db import jdumps, jloads
 from ..jobs import JobContext, JobDefinition, PlanBlocked, Step, StepFailed
 from ..mariadb import adapter as madapter
@@ -324,8 +325,7 @@ async def cluster_checksums(ctx: JobContext, inst: dict) -> list[dict]:
 # ---------------------------------------------------------------------------------------------------------
 
 def _conn(host: str, port: int, user: str, pw: str, timeout: float = 3.0):
-    return pymysql.connect(host=host, port=port, user=user, password=pw, connect_timeout=timeout,
-                           read_timeout=timeout * 4, write_timeout=timeout * 4, autocommit=True, charset="utf8mb4")
+    return sqlwire.Wire(host=host, port=port, user=user, password=pw, connect_timeout=timeout, read_timeout=timeout * 4, autocommit=True, charset="utf8mb4")
 
 
 def _probe(host: str, port: int, pw: str, via: str, reads: int = 12, raw_n: int = 10) -> dict:

@@ -1,7 +1,7 @@
 """Stand-in MariaDB, ProxySQL and SSH for tests that drive the REAL app, job engine and SQLite.
 
 Real: dboc.app.create_app, plans, steps, failure handling, the SQLite model, the collector's SQL pass.
-Stand-in: pymysql.connect (the one seam every SQL path uses) and SSHManager.connect.
+Stand-in: sqlwire.Wire (the one seam every SQL path uses) and SSHManager.connect.
 A result obtained here proves the Controller's decisions only, never how MariaDB, Galera or ProxySQL behave.
 
 What keeps the stand-in honest:
@@ -30,6 +30,7 @@ import pytest
 
 from dboc import app as app_mod
 from dboc import db as db_mod
+from dboc import sqlwire
 from dboc.config import Settings
 from dboc.db import jdumps, jloads
 from dboc.jobs import FINAL
@@ -643,7 +644,7 @@ class Lab:
         for m in (backup, deploy, galera, replication, service, proxy_jobs):
             mp.setattr(m, "time", fake_time)
             mp.setattr(m, "asyncio", fake_aio)
-        mp.setattr(pymysql, "connect", self._sql_connect)
+        mp.setattr(sqlwire, "Wire", self._sql_connect)
         mp.setattr(db_mod.sqlite3, "connect", _no_sync(sqlite3.connect))
         self.settings = Settings(data_dir=tmp / "data", master_key_path=tmp / "master.key", listen_host="127.0.0.1", listen_port=1, controller_ip="192.0.2.10")
         mp.setattr(backup, "settings", self.settings)    # backup_root() must stay inside this scenario

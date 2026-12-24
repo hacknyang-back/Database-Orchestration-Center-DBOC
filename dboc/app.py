@@ -835,6 +835,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         service_id: int
         sql: str = Field(max_length=20000)
         write: bool = False
+        no_cancel_ok: bool = False          # said on the screen, after CannotCancel: run it although it may not be possible to stop it
 
     running = collections.Counter()         # user -> statements that have not ended: one user must not take every thread of the console
 
@@ -886,13 +887,15 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         try:
             if b.write:
                 r = await sqlexec.guarded_write(x["address"], x["port"], user_, pw, stmt, model_role=model_role,
-                                                is_model_primary=is_primary)
+                                                is_model_primary=is_primary, no_cancel_ok=b.no_cancel_ok)
             else:
                 r = await _read_only_query(x["address"], x["port"], user_, pw, stmt)
             err = unknown = result = None
         except sqlexec.WriteRefused as e:
             svc.db.audit(u["username"], "sql.write-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt, False)[:2000], "reason": str(e)})
             raise HTTPException(409, str(e))
+        except sqlexec.CannotCancel as e:       # a question to the person, nothing was run
+            raise HTTPException(409, {"message": str(e), "no_cancel": True})
         except sqlexec.SQLError as e:
             r, err, unknown = None, str(e), b.write and isinstance(e, sqlexec.ResultUnknown)
             code, sent, cancelled = e.code, b.write and isinstance(e, sqlexec.StatementError), isinstance(e, sqlexec.Cancelled)
@@ -904,7 +907,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         finally:
             running[u["username"]] -= 1
         svc.db.audit(u["username"], "sql.write" if b.write else "sql.read", f"{x['host_name']}:{x['port']}",
-                     {"sql": redact_sql(stmt, not err)[:2000], "as": user_, "error": err and f"SQL 오류 {code if isinstance(code, int) else '번호 없음'}", "ms": round((time.time() - t0) * 1000), **({"result": result} if result and b.write else {})})
+                     {"sql": redact_sql(stmt, not err)[:2000], "as": user_, "error": err and f"SQL 오류 {code if isinstance(code, int) else '번호 없음'}", "ms": round((time.time() - t0) * 1000), **({"result": result} if result and b.write else {}), **({"no_cancel_ok": True} if b.write and b.no_cancel_ok else {})})
         if unknown:
             raise HTTPException(504, {"message": err, "unknown": True})
         if err:

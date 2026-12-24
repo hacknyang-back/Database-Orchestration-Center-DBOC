@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import socket
 import threading
 import time
@@ -11,6 +12,8 @@ from dataclasses import dataclass
 
 import pymysql
 import pymysql.cursors
+
+from . import sqlwire
 
 
 class SQLError(Exception):
@@ -34,10 +37,15 @@ class Cancelled(StatementError):
 # A write of the console ends at the first of these: its thread, one of the few below, must come back.
 WRITE_S, WRITE_ROWS, WRITE_BYTES = 60, 100_000, 64 * 2 ** 20
 GRACE_S = 5             # how long the server has to answer a cancel
+# The whole of what the console waits for besides that, sign-in included: a server that keeps sending a little never counts as silent.
+READ_S = 60             # one read; the server itself ends its statement after 30
+CHECK_S = 30            # everything before a write is sent
 
 # Statements people type run here: slow ones take these threads, not the default ones that jobs and the collector share.
 CONSOLE = ThreadPoolExecutor(8, thread_name_prefix="sql-console")
 
+_TOO_LONG = "실행 시간이 {:g}초를"
+_INTERRUPTED = (1317, 1969)        # by a KILL, by max_statement_time
 _CUT_SHORT = (1053, 1180, 1927)     # from the server, but no verdict on the statement: shutdown, error during COMMIT, connection killed
 
 
@@ -51,38 +59,52 @@ class SQLResult:
     warnings: list | None = None
 
 
-def _connect(host: str, port: int, user: str, password: str, database: str | None, timeout: float):
+def _connect(host: str, port: int, user: str, password: str, database: str | None, timeout: float, until: float | None = None):
+    """until: see sqlwire.Wire."""
     try:
-        return pymysql.connect(host=host, port=port, user=user, password=password, database=database,
-                               connect_timeout=min(timeout, 10), read_timeout=timeout * 3, write_timeout=timeout * 3,
-                               charset="utf8mb4", autocommit=True, cursorclass=pymysql.cursors.Cursor,
-                               client_flag=0)  # no CLIENT.MULTI_STATEMENTS: one statement per call
+        return sqlwire.Wire(host=host, port=port, user=user, password=password, database=database,
+                            connect_timeout=min(timeout, 10), read_timeout=timeout * 3, until=until,
+                            charset="utf8mb4", autocommit=True, cursorclass=pymysql.cursors.Cursor,
+                            client_flag=0)  # no CLIENT.MULTI_STATEMENTS: one statement per call
     except pymysql.err.OperationalError as e:
         code = e.args[0] if e.args else None
-        raise SQLError(f"MariaDB 접속 실패 {user}@{host}:{port} — {e.args[1] if len(e.args) > 1 else e}", code) from e
+        raise SQLError(f"MariaDB 접속 실패 {user}@{host}:{port} — {_text(e)}", code) from e
+
+
+def _text(e: Exception) -> str:
+    return str(e.args[1] if len(e.args) > 1 else e)[:1000]      # MariaDB's own texts have at most 512 bytes; this one is stored and shown
 
 
 def _failed(e: Exception, kind=SQLError) -> SQLError:
     code = e.args[0] if e.args else None
-    return kind(f"SQL 오류 {code}: {e.args[1] if len(e.args) > 1 else e}", code)
+    return kind(f"SQL 오류 {code}: {_text(e)}", code)
 
 
-def _query(host, port, user, password, sql, params, database, timeout, max_rows, hold=True) -> SQLResult:
+def _query(host, port, user, password, sql, params, database, timeout, max_rows, hold=True, until=None) -> SQLResult:
     """hold=False, a write of the console: rows past max_rows and further results are read, so that the statement ends, but not kept; after `timeout`
-    seconds, WRITE_ROWS or WRITE_BYTES it is cancelled."""
+    seconds, WRITE_ROWS or WRITE_BYTES it is cancelled. until: the last moment to send it."""
     t0 = time.monotonic()
-    conn = _connect(host, port, user, password, database, timeout if hold else 10)
+    conn = _connect(host, port, user, password, database, timeout if hold else 10, until)
     over: list[str] = []            # the limit it went past
     if not hold:
         try:
             with conn.cursor() as cur:
-                seen_as = _holder(cur, "CONNECTION_ID()")
+                # the server's own clock, a second later: it needs no second connection and no privilege. A shorter limit that is already set stays
+                cur.execute(f"SET SESSION max_statement_time=IF(@@max_statement_time > 0, LEAST(@@max_statement_time, {timeout + 1:g}), {timeout + 1:g})")
+                known_as = _identity(cur, "CONNECTION_ID()")
         except pymysql.err.MySQLError as e:         # the write was not sent yet
             conn.close()
             raise _failed(e) from e
-        conn._read_timeout = timeout + 3 * GRACE_S          # silence is not the end of it: the cancel comes first
+        conn.patience = timeout + 3 * GRACE_S       # silence is not the end of it: the cancel comes first
+        conn.until, conn.most = time.monotonic() + timeout + 3 * GRACE_S, None
     try:
-        with (conn.cursor() if hold else _row_by_row(conn)) as cur, (contextlib.nullcontext() if hold else _cancelled_past(conn, seen_as, (host, port, user, password), timeout, over)) as stop:
+        with (conn.cursor() if hold else _row_by_row(conn)) as cur, (contextlib.nullcontext() if hold else _cancelled_past(conn, known_as, (host, port, user, password), timeout, over)) as stop:
+            sent = time.monotonic()
+
+            def late():         # the clock of the server can end the statement before the timer here gets its turn
+                if not hold and not over and time.monotonic() - sent >= timeout:
+                    over.append(_TOO_LONG.format(timeout))
+                return over
             try:
                 cur.execute(sql, params)
                 cols, done = [d[0] for d in cur.description or []], cur.rowcount
@@ -97,18 +119,19 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows,
                         break
                     if max(seen, sets) > WRITE_ROWS:
                         stop(f"결과가 {WRITE_ROWS:,}행을")
-                if over:                    # a handler can turn the cancel into a normal end: rolled back, or a part of the work left out (seen on MariaDB 11.8)
+                if late():                  # a handler can turn the cancel into a normal end: rolled back, or a part of the work left out (seen on MariaDB 11.8)
                     raise ResultUnknown(f"{over[0]} 넘어 취소를 요청했는데, 서버는 문장이 끝났다고 답했습니다. 모두 적용됐거나, 일부만 적용됐거나, 되돌려졌을 수 있습니다")
             except pymysql.err.MySQLError as e:
                 code = e.args[0] if e.args else None        # 2xxx: the driver's own codes; some of its errors have only a text
-                if over and code == 1317:
+                if late() and code in _INTERRUPTED:
                     raise Cancelled(f"{over[0]} 넘어 문장을 취소했습니다", code) from e
                 answered = isinstance(code, int) and code and not 2000 <= code < 3000 and code not in _CUT_SHORT
                 if over and not answered:
-                    raise ResultUnknown(f"{over[0]} 넘어 취소를 요청했지만, 문장이 끝났는지 서버의 답을 받지 못했습니다", code) from e
+                    raise ResultUnknown(f"{over[0]} 넘어 취소를 요청했지만, 문장이 끝났는지 서버의 답을 받지 못했습니다. 서버에서 아직 실행 중일 수 있습니다", code) from e
                 raise _failed(e, StatementError if answered else ResultUnknown) from e
             warnings = None
             if cur.warning_count if hasattr(cur, "warning_count") else False:
+                conn.most, conn.until = 2 ** 20, time.monotonic() + GRACE_S
                 with contextlib.suppress(pymysql.err.MySQLError):       # the statement itself is done
                     cur.execute("SHOW WARNINGS")
                     warnings = [list(r) for r in cur.fetchall()]
@@ -117,25 +140,35 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows,
         conn.close()
 
 
-def _holder(cur, id_) -> str | None:
-    """The address and port of the client that has this connection id, as the server sees it."""
-    cur.execute(f"SELECT HOST FROM information_schema.PROCESSLIST WHERE ID={id_}")
+def _identity(cur, id_) -> tuple[float, str | None]:
+    """When this run of the server began, on the clock of the Controller, and the port of the client that has this connection id. No port: there is none, or
+    this account may not see it (without PROCESS, a connection that is inside a procedure of another definer). The address is left out: inside such a
+    procedure the server shows the host of the definer in its place."""
+    cur.execute(f"SELECT VARIABLE_VALUE, (SELECT HOST FROM information_schema.PROCESSLIST WHERE ID={id_}) FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME='UPTIME'")
     row = cur.fetchone()
-    return row and row[0]
+    try:
+        return time.monotonic() - float(row[0]), row[1] and str(row[1]).rpartition(":")[2]
+    except (TypeError, ValueError, IndexError):
+        return float("nan"), None       # equal to nothing
+
+
+def _same(before, now) -> bool:
+    """Is the connection id still ours? A server gives an id to one connection only, until it restarts and counts from the beginning."""
+    return now[0] - before[0] < 5 and now[1] in (None, before[1])       # seconds: its uptime is a whole number and a clock can be corrected
 
 
 @contextlib.contextmanager
-def _cancelled_past(conn, seen_as, login, seconds: float, over: list[str]):
+def _cancelled_past(conn, known_as, login, seconds: float, over: list[str]):
     """Within it the statement of conn is cancelled after `seconds` or WRITE_BYTES, or by the function it yields; `over` then says why. Whoever reads
     from conn goes on reading and hears from the server how the statement ended, or loses the connection: 2 * GRACE_S after the cancel at the latest."""
     done, first = threading.Event(), threading.Lock()
 
     def kill(what):
         with contextlib.suppress(SQLError, pymysql.err.MySQLError, OSError):
-            other = _connect(*login, None, GRACE_S)
+            other = _connect(*login, None, GRACE_S, time.monotonic() + 2 * GRACE_S)
             try:
                 with other.cursor() as cur:
-                    if not seen_as or _holder(cur, conn.thread_id()) != seen_as:
+                    if not _same(known_as, _identity(cur, conn.thread_id())):
                         return              # the server restarted and gave the id to somebody else
                     cur.execute(f"KILL SOFT {what} {conn.thread_id()}")      # SOFT: leaves the building of an Aria or MyISAM index whole
             finally:
@@ -165,7 +198,7 @@ def _cancelled_past(conn, seen_as, login, seconds: float, over: list[str]):
                 raise pymysql.err.OperationalError(2013, "too large")
         return read(n)
     conn._read_bytes = counted
-    timer = threading.Timer(seconds, stop, (f"실행 시간이 {seconds:g}초를",))
+    timer = threading.Timer(seconds, stop, (_TOO_LONG.format(seconds),))
     timer.daemon = True
     timer.start()
     try:
@@ -218,7 +251,7 @@ def _at_most(conn, left: int) -> None:
 def read_only(host, port, user, password, sql, max_rows=1000) -> SQLResult:
     """One read of the console. No more of the result is read than is shown: a LIMIT of its own can ask for a whole table."""
     t0 = time.monotonic()
-    conn = _connect(host, port, user, password, None, 10)
+    conn = _connect(host, port, user, password, None, 10, t0 + READ_S)
     try:
         _at_most(conn, 2 * _MOST_BYTES)
         with _row_by_row(conn) as cur:
@@ -297,8 +330,17 @@ def write_block_reason(*, model_role: str | None, is_model_primary: bool | None,
     return None
 
 
-def _guarded_write(host, port, user, password, sql, timeout, max_rows, model_role, is_model_primary) -> SQLResult:
-    conn = _connect(host, port, user, password, None, 10)
+def _may_cancel(cur) -> bool:
+    """May this account stop a statement that runs in the name of somebody else, as a procedure does by default? Seen on MariaDB 11.8: CONNECTION ADMIN
+    decides, SUPER does not contain it, and PROCESS only shows the connection. Privileges of the roles in use are in the list, too."""
+    cur.execute("SHOW GRANTS")
+    given = [m[1] for g, in cur.fetchall() if (m := re.match(r"GRANT (.+?) ON \*\.\* TO ", str(g)))]
+    return any(p.strip() in ("ALL PRIVILEGES", "CONNECTION ADMIN") for g in given for p in g.split(","))
+
+
+def _guarded_write(host, port, user, password, sql, timeout, max_rows, model_role, is_model_primary, no_cancel_ok=False) -> SQLResult:
+    until = time.monotonic() + CHECK_S
+    conn = _connect(host, port, user, password, None, 10, until)
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT @@read_only")
@@ -314,17 +356,24 @@ def _guarded_write(host, port, user, password, sql, timeout, max_rows, model_rol
                            f"ready={ws.get('wsrep_ready')}, {ws.get('wsrep_local_state_comment')}) — Primary Component의 Synced 노드에서 실행하세요.")
             if why:
                 raise WriteRefused(why)
+            if not no_cancel_ok and not _may_cancel(cur):
+                raise CannotCancel(f"{user} 계정에는 CONNECTION ADMIN 권한이 없습니다. 다른 사용자가 정의자(DEFINER)인 프로시저, 함수, 트리거가 이 문장에서 실행되면 "
+                                   "한도를 넘어도 DBOC가 취소하지 못할 수 있고, 그러면 문장이 서버에서 계속 실행됩니다")
     except pymysql.err.MySQLError as e:
         raise _failed(e) from e
     finally:
         conn.close()
-    return _query(host, port, user, password, sql, None, None, timeout, max_rows, hold=False)
+    return _query(host, port, user, password, sql, None, None, timeout, max_rows, hold=False, until=until)
 
 
 class WriteRefused(SQLError):
     pass
 
 
+class CannotCancel(SQLError):
+    """Nothing was sent: whoever runs the write has to know first that the console could not stop it."""
+
+
 async def guarded_write(host, port, user, password, sql, *, model_role=None, is_model_primary=None,
-                        timeout: float = WRITE_S, max_rows: int = 1000) -> SQLResult:
-    return await asyncio.get_running_loop().run_in_executor(CONSOLE, _guarded_write, host, port, user, password, sql, timeout, max_rows, model_role, is_model_primary)
+                        no_cancel_ok: bool = False, timeout: float = WRITE_S, max_rows: int = 1000) -> SQLResult:
+    return await asyncio.get_running_loop().run_in_executor(CONSOLE, _guarded_write, host, port, user, password, sql, timeout, max_rows, model_role, is_model_primary, no_cancel_ok)

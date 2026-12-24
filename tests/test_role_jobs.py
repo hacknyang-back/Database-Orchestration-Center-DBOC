@@ -555,10 +555,9 @@ def test_a_third_server_that_is_down_is_a_warning_and_does_not_stop_the_switchov
 
 
 def test_a_connection_attempt_has_its_own_short_limit(monkeypatch):
-    import pymysql
-    from dboc import sqlexec
+    from dboc import sqlexec, sqlwire
     seen = {}
-    monkeypatch.setattr(pymysql, "connect", lambda **k: seen.update(k))
+    monkeypatch.setattr(sqlwire, "Wire", lambda **k: seen.update(k))
     sqlexec._connect("192.0.2.1", 3306, "u", "p", None, 70)
     assert seen["connect_timeout"] <= 10 and seen["read_timeout"] >= 70
 

@@ -1275,7 +1275,10 @@ async function viewSQL(v) {
     if (write && !confirm(`${name}\n\n${head.slice(0, 80)}${head.length > 80 ? "…" : ""}\n\n쓰기 모드로 실행합니다. 데이터나 스키마가 바뀔 수 있습니다. 계속할까요?`)) return;
     $("#run", v).disabled = true; $("#res", v).innerHTML = '<p class="muted">실행 중…</p>';
     const gone = (what) => { if (write && !v.isConnected) toast(`${name}의 쓰기: ${what}`, true); };      /* the console was left meanwhile */
-    try { const r = await api("/sql", { method: "POST", body: { service_id: +$("#svc", v).value, sql, write } });
+    const send = (more) => api("/sql", { method: "POST", body: { service_id: +$("#svc", v).value, sql, write, ...more } });
+    /* the Controller asks before it runs a write that it may not be able to stop; without a yes nothing has been run */
+    const ask = (e) => { if (!write || !e.detail?.no_cancel || !v.isConnected || !confirm(`${name}\n\n아직 실행하지 않았습니다.\n\n${e.message}.\n\n그런 문장이면 여기서 그만두고, 노드에서 직접 실행하거나 이 계정에 CONNECTION ADMIN 권한을 준 뒤 다시 실행하세요.\n\n취소하지 못할 수 있어도 실행할까요?`)) throw e; return send({ no_cancel_ok: true }); };
+    try { const r = await send().catch(ask);
       gone("끝났습니다");
       $("#res", v).innerHTML = `<section class="panel flush"><div class="resmeta"><span>${esc(r.host)}</span><span>실행 계정 <span class="mono">${esc(r.executed_as)}</span></span><span class="num">${r.duration_ms}ms</span><span>${r.columns.length ? `${r.rows.length}행${r.truncated ? " (뒤에 더 있음)" : ""}` : `영향 받은 행 ${r.rowcount}`}</span></div>
         ${r.columns.length ? `<div class="resgrid"><table><thead><tr>${r.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${r.rows.map((row) => `<tr>${row.map((x) => x === null ? '<td class="null">NULL</td>' : `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : ""}</section>`;
@@ -1313,7 +1316,7 @@ async function viewPassword(v) {
 async function viewAudit(v) {
   if (ME.role !== "admin") { v.innerHTML = `${page("감사 로그", "")}<div class="callout">관리자만 볼 수 있습니다.</div>`; return; }
   const rows = await api("/audit");
-  v.innerHTML = `${page("감사 로그", "추가만 가능하며 수정과 삭제는 DB 트리거로 막혀 있습니다. SQL 콘솔의 문장은 모양과 대상만 남고 값은 가립니다. 1.2.0까지의 기록에는 값이 남아 있을 수 있습니다(설치 문서 4절).", `<input id="q" type="search" placeholder="사용자, 동작, 대상, 내용 검색" aria-label="감사 로그 검색">`)}
+  v.innerHTML = `${page("감사 로그", "추가만 가능하며 수정과 삭제는 DB 트리거로 막혀 있습니다. SQL 콘솔의 문장은 모양과 대상만 남고 값은 가립니다. 로그인 실패는 계정이 있는 이름만 남깁니다. 옛 버전의 기록에는 값이 남아 있을 수 있습니다(설치 문서 4절).", `<input id="q" type="search" placeholder="사용자, 동작, 대상, 내용 검색" aria-label="감사 로그 검색">`)}
     <section class="panel flush"><div class="tablewrap"><table><thead><tr><th>시각</th><th>사용자</th><th>동작</th><th>대상</th><th>내용</th></tr></thead><tbody id="arows"></tbody></table></div></section>`;
   const draw = (q) => {
     const f = rows.filter((r) => !q || [r.actor, r.action, r.target, r.detail].join(" ").toLowerCase().includes(q));

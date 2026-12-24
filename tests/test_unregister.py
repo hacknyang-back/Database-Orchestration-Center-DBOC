@@ -10,6 +10,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
+from dboc import sqlwire
 from dboc.app import create_app
 from dboc.config import Settings
 
@@ -26,6 +27,7 @@ def ctl(tmp_path, monkeypatch):
         raise AssertionError(SSH_MSG)
     monkeypatch.setattr(asyncssh, "connect", refuse)
     monkeypatch.setattr(pymysql, "connect", refuse)
+    monkeypatch.setattr(sqlwire, "Wire", refuse)
     s = Settings(data_dir=tmp_path / "data", master_key_path=tmp_path / "master.key", listen_host="127.0.0.1",
                  listen_port=1, controller_ip="192.0.2.10")
     app = create_app(s, start_background=False)
@@ -260,7 +262,7 @@ def test_active_jobs_block_every_step_and_finished_ones_do_not(ctl, status):
 
 
 def test_unregister_never_touches_a_remote_server(ctl):
-    """asyncssh.connect and pymysql.connect are replaced by functions that raise: the full sequence passes without them."""
+    """asyncssh.connect, pymysql.connect and sqlwire.Wire are replaced by functions that raise: the full sequence passes without them."""
     app, c, svc = ctl
     ids = seed(svc)
     assert post(c, f"/api/proxies/{ids['layer']}/forget", "px").status_code == 200

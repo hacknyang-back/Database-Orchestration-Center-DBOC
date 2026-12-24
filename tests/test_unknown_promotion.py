@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from dboc import collector
+from dboc import collector, sqlwire
 from dboc.jobs import PlanBlocked, Step
 from dboc.mariadb import replication
 
@@ -1269,13 +1269,13 @@ def test_the_plan_says_that_a_candidate_without_a_channel_misses_later_writes(la
 def full(lab, monkeypatch, name):
     """The server runs and answers every new connection of the Controller with "too many connections"."""
     import pymysql
-    real = pymysql.connect
+    real = sqlwire.Wire
 
     def connect(*a, **k):
         if k.get("host") == lab.n[name].addr and lab.n[name].up:
             raise pymysql.err.OperationalError(1040, "Too many connections")
         return real(*a, **k)
-    monkeypatch.setattr(pymysql, "connect", connect)
+    monkeypatch.setattr(sqlwire, "Wire", connect)
 
 
 @pytest.mark.parametrize("when", ["planning", "running"])
