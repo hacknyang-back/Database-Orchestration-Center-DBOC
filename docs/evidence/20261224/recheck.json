@@ -1,0 +1,121 @@
+{
+ "date": "2026-12-24",
+ "target_commit": "a8357bcb395fccb9439def5f7caba4e8240909c1",
+ "environment": "격리 환경과 합성 데이터. 실제 DB 노드 없음",
+ "bandit": {
+  "version": "1.9.4",
+  "scope": "dboc, scripts",
+  "loc": 11249,
+  "results": 66,
+  "results_1.2.0": 65,
+  "new_since_1.2.0": "B608 1건: 연결 번호(정수)와 상수로 만든 PROCESSLIST 조회라 오탐",
+  "true_positive_unresolved": 0
+ },
+ "semgrep": {
+  "version": "1.189.0",
+  "rules": [
+   "p/python",
+   "p/javascript",
+   "p/secrets",
+   "p/security-audit"
+  ],
+  "results": 4,
+  "same_as_1.2.0": true,
+  "true_positive_unresolved": 0
+ },
+ "pip_audit": {
+  "version": "2.10.1",
+  "target": "requirements.txt",
+  "vulnerable": 0
+ },
+ "gitleaks": {
+  "version": "8.30.1",
+  "target": "저장소 이력 전체와 작업 트리",
+  "results": 5,
+  "real_secrets": 0,
+  "triage": "공개 서명 키 지문과 합성 시험 문자열"
+ },
+ "dast": {
+  "tool": "OWASP ZAP 2.17.1 + Temurin JRE 21.0.13.1",
+  "operations": 73,
+  "active_scan": "11분 24초에 완료(한도 30분)",
+  "requests": 29176,
+  "http_500": 0,
+  "exceptions": 0,
+  "alerts": [
+   {
+    "plugin": "40018, 40019",
+    "alert": "SQL Injection (MySQL)",
+    "risk": "High",
+    "where": "POST /api/sql, sql",
+    "triage": "오탐. SQL을 실행하는 것이 이 입력의 기능(로그인과 역할 필요)"
+   },
+   {
+    "plugin": "10035",
+    "alert": "Strict-Transport-Security Header Not Set",
+    "risk": "Low",
+    "triage": "위험 수용(R8)"
+   },
+   {
+    "plugin": "10096",
+    "alert": "Timestamp Disclosure",
+    "risk": "Low",
+    "triage": "의도한 값(생성 시각)"
+   },
+   {
+    "plugin": "10111, 10027, 10015, 10104",
+    "risk": "Informational",
+    "triage": "조치할 것 없음"
+   }
+  ],
+  "console_statements_from_scan": 161,
+  "audit_rows_with_a_value": 0
+ },
+ "malware": {
+  "tool": "ClamAV 1.5.5",
+  "signatures": "daily 28213 (2026-12-16), 3,628,208개",
+  "files": 4378,
+  "infected": 0,
+  "control": "EICAR 시험 파일 탐지됨"
+ },
+ "network": {
+  "screens": 21,
+  "browser_requests": 90,
+  "browser_requests_to_other_origins": 0,
+  "outbound": [
+   "TCP 22: 등록한 합성 서버(문서용 주소), 일부러 실행한 호스트 키 조회"
+  ],
+  "dns": 0,
+  "during_zap_outbound": 0
+ },
+ "behavior": {
+  "tool": "strace 5.16",
+  "programs": [
+   "서버(python)",
+   "ldconfig, gcc, ld (asyncssh의 암호 라이브러리 탐색)"
+  ],
+  "writes": [
+   "데이터 폴더(SQLite, TLS)",
+   "/dev/null",
+   "임시 파일(삭제됨)"
+  ],
+  "connects": [
+   "로컬 MariaDB",
+   "합성 서버 SSH 22"
+  ]
+ },
+ "integrity": {
+  "design_system_files": "일치",
+  "signing_keys_in_keyrings": "코드에 고정한 지문을 포함, 1.1.0에서 변경 없음"
+ },
+ "pytest": {
+  "version": "9.2.0",
+  "passed": 724,
+  "failed": 0,
+  "access_control_and_input_api_tests": 23
+ },
+ "not_run_again": [
+  "ShellCheck",
+  "설치 스크립트 격리 컨테이너 시험"
+ ]
+}
