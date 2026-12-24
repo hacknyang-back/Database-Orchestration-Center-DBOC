@@ -9,7 +9,7 @@ DBOC에서 실제로 찾아 고친 약점을 **언제 어떻게 찾았고, 무�
 | 한 줄 요약 | 감사 로그에 비밀번호가 남을 수 있었음 | 끝나지 않는 쓰기가 콘솔을 붙잡았음 |
 | 영향 받는 버전 | 1.2.0까지 | 1.2.0까지 |
 | 고친 버전 | 1.2.1 | 1.2.1 |
-| 누가 일으킬 수 있었나 | SQL 콘솔에서 쓰기를 할 수 있는 관리자·운영자 | 같음 |
+| 누가 일으킬 수 있었나 | SQL 콘솔을 쓰는 모든 계정(읽기 모드 포함) | 콘솔에서 쓰기를 할 수 있는 관리자·운영자 |
 | 기록 번호 | SF-24 | SF-25 |
 | 고친 코드 | `dboc/sqlmask.py`, `dboc/app.py`, `dboc/audit_check.py` | `dboc/sqlexec.py`, `dboc/app.py` |
 | 시험 | `tests/test_sql_console.py`, `tests/test_audit_check.py` | `tests/test_sql_console.py` |
@@ -38,6 +38,7 @@ DBOC에서 실제로 찾아 고친 약점을 **언제 어떻게 찾았고, 무�
 | --- | --- | --- |
 | `CREATE USER app@'192.0.2.%' IDENTIFIED BY 'Tr0ub4dor'` | `… IDENTIFIED BY '******'` (잘 가림) | `… IDENTIFIED BY '******'` |
 | `UPDATE shop.members SET memo='Tr0ub4dor' WHERE id=7` | **그대로 남음** | `UPDATE shop.members SET memo='******' WHERE ?=?` |
+| `SELECT * FROM shop.members WHERE memo='Tr0ub4dor'` (읽기 모드) | **그대로 남음** | `SELECT * FROM shop.members WHERE ?='******'` |
 | `INSERT INTO app.settings (k, v) VALUES ('smtp', 'Tr0ub4dor')` | **그대로 남음** | `INSERT INTO app.settings (?, ?) VALUES ('******', '******')` |
 | `UPDATE shop.members SET memo='Tr0ub4dor` (따옴표를 닫지 않아 실패) | **그대로 남음** | `UPDATE shop.members … (나머지는 적지 않음)` |
 
