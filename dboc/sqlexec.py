@@ -346,15 +346,15 @@ def write_block_reason(*, model_role: str | None, is_model_primary: bool | None,
     return None
 
 
-def _may_cancel(cur) -> bool:
-    """May this account stop a statement that runs in the name of somebody else, as a procedure does by default? Seen on MariaDB 11.8: CONNECTION ADMIN
+def _may_cancel(cur) -> bool | None:
+    """None: the server does not say (it runs with --skip-grant-tables, for example). May this account stop a statement that runs in the name of somebody else, as a procedure does by default? Seen on MariaDB 11.8: CONNECTION ADMIN
     decides, SUPER does not contain it, and PROCESS only shows the connection. Privileges of the roles in use are in the list, too."""
     try:
         cur.execute("SHOW GRANTS")
     except pymysql.err.MySQLError as e:
         if not isinstance(e.args[0], int) or 2000 <= e.args[0] < 3000:
             raise
-        return False        # the server does not say (it runs with --skip-grant-tables, for example)
+        return None
     given = [m[1] for g, in cur.fetchall() if (m := re.match(r"GRANT ([A-Z_ ,]+) ON \*\.\* TO ", str(g)))]
     return any(p.strip() in ("ALL PRIVILEGES", "CONNECTION ADMIN") for g in given for p in g.split(","))
 
@@ -377,8 +377,8 @@ def _guarded_write(host, port, user, password, sql, timeout, max_rows, model_rol
                            f"ready={ws.get('wsrep_ready')}, {ws.get('wsrep_local_state_comment')}) — Primary Component의 Synced 노드에서 실행하세요.")
             if why:
                 raise WriteRefused(why)
-            if not no_cancel_ok and not _may_cancel(cur):
-                raise CannotCancel(f"{user} 계정에는 CONNECTION ADMIN 권한이 없습니다. 다른 사용자가 정의자(DEFINER)인 프로시저, 함수, 트리거가 이 문장에서 실행되면 "
+            if not no_cancel_ok and not (may := _may_cancel(cur)):
+                raise CannotCancel((f"{user} 계정에는 CONNECTION ADMIN 권한이 없습니다" if may is False else f"{user} 계정에 CONNECTION ADMIN 권한이 있는지 서버가 알려 주지 않습니다") + ". 다른 사용자가 정의자(DEFINER)인 프로시저, 함수, 트리거가 이 문장에서 실행되면 "
                                    f"한도({timeout:g}초, 결과 {WRITE_ROWS:,}행이나 {WRITE_BYTES // 2 ** 20}MiB)를 넘어도 DBOC가 취소하지 못할 수 있고, 그러면 문장이 서버에서 계속 실행됩니다")
     except pymysql.err.MySQLError as e:
         raise _failed(e) from e

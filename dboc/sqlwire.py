@@ -36,6 +36,7 @@ class Wire(Connection):
     _signed_in, _busy, _describing, _columns, _timed, _plain, _gone = False, False, False, 0, None, None, False
 
     def __init__(self, *, connect_timeout, read_timeout, until=None, **kw):
+        self._handle = threading.Lock()         # one for each: a collection of garbage closes connections in any thread, also in one that somebody with a common lock waits for
         self.until, self.patience = until, read_timeout
         now = time.monotonic()
         self._end, self._left = now + connect_timeout + read_timeout, SIGN_IN_BYTES
@@ -69,7 +70,7 @@ class Wire(Connection):
     def cut(self):
         """From any thread: a read that waits ends. By way of a second handle of the connection: the first belongs to the TLS library from the moment
         the change to TLS begins."""
-        with _lock, contextlib.suppress(OSError, AttributeError):
+        with self._handle, contextlib.suppress(OSError, AttributeError):
             self._plain.shutdown(socket.SHUT_RDWR)
 
     # ---- what the driver calls ----
@@ -131,7 +132,7 @@ class Wire(Connection):
     def _force_close(self):
         super()._force_close()
         self._timed, self._gone = None, True
-        with _lock:         # not while cut() uses it
+        with self._handle:          # not while cut() uses it
             plain, self._plain = self._plain, None
             if plain:
                 plain.close()
@@ -157,7 +158,7 @@ def _understood(signing_in=False):
 
 
 # ---- one thread that ends the reads that do not notice their own end ----
-_open, _lock, _watcher = weakref.WeakSet(), threading.RLock(), None        # RLock: the collector of garbage can close a connection inside of it
+_open, _lock, _watcher = weakref.WeakSet(), threading.Lock(), None
 
 
 def _watch(wire: Wire):

@@ -307,7 +307,7 @@ def test_nonsense_before_a_write_does_not_call_it_unknown(server, at, bad):
 def test_a_server_without_accounts_still_takes_a_write_after_the_question(server):
     """MariaDB with --skip-grant-tables answers SHOW GRANTS with error 1290."""
     srv = server({**MAY, "SHOW GRANTS": packets([b"\xff" + struct.pack("<H", 1290) + b"#HY000running with --skip-grant-tables"]), "CALL": packets([OK])})
-    assert isinstance(write(srv)[0], sqlexec.CannotCancel)
+    assert isinstance(r := write(srv)[0], sqlexec.CannotCancel) and "알려 주지 않습니다" in str(r)
     assert isinstance(sqlexec._guarded_write(*srv.at, "u", "p", "CALL p()", 1, 9, None, None, True), sqlexec.SQLResult)
 
 
@@ -391,9 +391,39 @@ def test_a_connection_leaves_nothing_behind(server, tls):
             for _ in range(5):
                 read(srv)
         time.sleep(.3)          # the other side of them
-        assert len(os.listdir("/proc/self/fd")) <= before + 3 and not [w for w in sqlwire._open if not w._gone]
+        assert len(os.listdir("/proc/self/fd")) <= before + 3 and not [w for w in sqlwire._open if not w._gone or w._timed]
     finally:
         gc.enable()
+
+
+def test_a_collection_of_garbage_never_stops_the_connections():
+    """It closes forgotten connections in whatever thread it runs: here in the one that watches, while the thread that starts it waits for it."""
+    code = """if 1:
+        import gc, socket, threading
+        from dboc import sqlwire
+        gc.disable()
+        def forget():
+            w = sqlwire.Wire.__new__(sqlwire.Wire)
+            w._handle, w.me = threading.Lock(), w
+        ident = threading.Thread._set_ident
+        def collect(self):
+            ident(self)
+            if self.name == "sql-watch":
+                gc.collect()
+        threading.Thread._set_ident = collect
+        forget()
+        srv = socket.create_server(("127.0.0.1", 0))
+        srv.listen()
+        threading.Thread(target=lambda: srv.accept()[0].close(), daemon=True).start()
+        try:
+            sqlwire.Wire(host="127.0.0.1", port=srv.getsockname()[1], user="u", password="p", connect_timeout=1, read_timeout=1)
+        except Exception as e:
+            print(type(e).__name__)
+    """
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=20)
+    assert r.stdout == "OperationalError\n", r
 
 
 def test_the_limits_hold_inside_tls(server, short, tls):

@@ -49,7 +49,7 @@ def _names(c: sqlite3.Connection) -> tuple[int, int]:
         seen += 1
         if actor not in known:
             found += 1
-            there = came.get(_ip(detail), [])
+            there = came.get(ip, []) if (ip := _ip(detail)) else []
             after = there[n][1:] if (n := bisect.bisect(there, id_, key=lambda x: x[0])) < len(there) else None
             print(_plain(f"#{id_} {_when(ts)} 로그인 실패: 계정에 없는 이름 | {detail or ''} | 그 뒤 같은 IP의 첫 로그인: " + (f"{after[1]} {_when(after[0])}" if after else "없음")))
     return seen, found

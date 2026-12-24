@@ -123,6 +123,13 @@ def test_broken_rows_do_not_hide_the_others(tmp_path, capsys):
     assert audit_check.main(["--data-dir", str(tmp_path), "--show", "9"]) == 0
 
 
+def test_a_failed_sign_in_without_an_address_points_at_nobody(tmp_path, capsys):
+    db = _sign_ins(tmp_path)
+    db.execute("INSERT INTO audit_log(ts, actor, action, detail) VALUES (1, 'typo', 'auth.login-failed', '{\"ip\": null}'), (2, 'kim', 'auth.login', '{\"ip\": null}')")
+    assert audit_check.main(["--data-dir", str(tmp_path)]) == 0
+    assert [x for x in capsys.readouterr().out.splitlines() if x.startswith("#8 ")][0].endswith("없음")
+
+
 def test_a_damaged_copy_without_the_accounts_is_still_checked(tmp_path, capsys):
     db = _sign_ins(tmp_path)
     db.execute("PRAGMA foreign_keys=OFF")
