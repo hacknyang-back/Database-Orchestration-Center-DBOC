@@ -203,13 +203,15 @@ def test_unknown_and_known_usernames_cost_the_same_hashing(ctl, monkeypatch):
 
 
 @pytest.mark.parametrize("typed", ["Tr0ub4dor-and-3", "비밀번호 1234!", "KNOWN", "known ", "x" * 64])
-def test_a_password_typed_as_the_user_name_is_kept_nowhere(ctl, typed):
+def test_a_password_typed_as_the_user_name_is_kept_nowhere(ctl, caplog, capfd, typed):
     """The audit log cannot be changed afterwards. Only the name of an account may stay in it."""
     app, c, s = ctl
     db = app.state.svc.db
     app.state.svc.auth.create_user("known", "correct horse battery", "admin")
-    codes = [c.post("/api/login", headers=W, json={"username": typed, "password": "x"}).status_code for _ in range(6)]
-    assert codes == [401] * 5 + [429]
+    caplog.set_level("DEBUG", "dboc")
+    answers = [c.post("/api/login", headers=W, json={"username": typed, "password": "x"}) for _ in range(6)]
+    assert [r.status_code for r in answers] == [401] * 5 + [429]
+    assert typed not in caplog.text + "".join(capfd.readouterr()) + "".join(r.text for r in answers)
     rows = db.all("SELECT * FROM audit_log")
     assert [r["action"] for r in rows] == ["auth.login-failed"] * 5 + ["auth.login-throttled"]
     assert {r["actor"] for r in rows} == {auth_mod.NO_ACCOUNT} and all("testclient" in r["detail"] for r in rows), "when and from where is still known"

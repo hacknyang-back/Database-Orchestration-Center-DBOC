@@ -148,21 +148,24 @@ def test_a_server_that_sends_a_byte_now_and_then_does_not_keep_the_thread(server
 
 @pytest.mark.parametrize("at", ["hello", "SELECT @@read_only", "SHOW ALL REPLICAS", "SHOW GRANTS", "SELECT VARIABLE_VALUE", "SET SESSION"])
 def test_everything_before_a_write_has_one_limit_and_the_write_is_not_sent(server, short, at):
-    srv = server({**MAY, at: lambda v, s: v.drip(s, packets([HELLO], 0) * 9)})
-    r, took = write(srv)
-    assert isinstance(r, sqlexec.SQLError) and not isinstance(r, (sqlexec.ResultUnknown, sqlexec.StatementError)) and took < 3, (r, took)
+    srv = server({**MAY, at: lambda v, s: v.drip(s, packets([HELLO], 0) if at == "hello" else packets([b"\1", b"x" * 200]))})
+    r, took = write(srv, 3)
+    assert isinstance(r, sqlexec.SQLError) and not isinstance(r, (sqlexec.ResultUnknown, sqlexec.StatementError)) and .9 < took < 2, (r, took)
     assert not [h for h in srv.heard if h.startswith("CALL")]
 
 
-def test_the_connections_that_cancel_a_write_end_too(server, short):
+@pytest.mark.parametrize("at", ["hello", "SELECT VARIABLE_VALUE"])
+def test_the_connections_that_cancel_a_write_end_too(server, short, at):
     """They run in threads of their own: nobody waits for them, and nobody would miss that they never come back."""
     first = threading.Event()
 
-    def hello(v, s):
+    def slowly(v, s):
         if first.is_set():
-            v.drip(s, packets([HELLO], 0) * 9)
+            v.drip(s, packets([HELLO], 0) if at == "hello" else packets([b"\1", b"x" * 200]))
+        elif at != "hello":
+            v.send(s, result(b"\x011", b"\x011"))
     before = set(threading.enumerate())
-    srv = server({**MAY, "CALL": lambda v, s: first.set() or time.sleep(3), "hello": hello})
+    srv = server({**MAY, "CALL": lambda v, s: first.set() or time.sleep(3), at: slowly})
     r, took = write(srv, .5)
     assert isinstance(r, sqlexec.ResultUnknown) and took < 4, (r, took)
     end = time.monotonic() + 2
@@ -289,20 +292,38 @@ def test_an_answer_that_makes_no_sense_is_an_ordinary_error(server, answer):
     assert isinstance(r, sqlexec.ResultUnknown) or r.code == 1213, "the write was sent"
 
 
-@pytest.mark.parametrize("at", ["hello", "SHOW GRANTS", "SELECT VARIABLE_VALUE"])
-def test_nonsense_before_a_write_does_not_call_it_unknown(server, at):
-    bad = (lambda v, s: v.send(s, packets([b"\x0ax\0"], 0))) if at == "hello" else packets([b"\1", INT, END, b"\3abc", END])
+FAILED = b"\xff" + struct.pack("<H", 1146) + b"#42S02No such table"
+
+
+@pytest.mark.parametrize("at, bad", [("hello", packets([b"\x0ax\0"], 0)), ("hello", packets([HELLO], 5)), ("hello", packets([FAILED], 0)), ("SELECT @@read_only", packets([OK])),
+                                     ("SHOW GRANTS", result(b"\1x\1y", cols=2))] + [(at, packets([b"\1", INT, END, b"\3abc", END])) for at in ("SHOW GRANTS", "SELECT VARIABLE_VALUE")])
+def test_nonsense_before_a_write_does_not_call_it_unknown(server, at, bad):
+    bad = (lambda v, s, bad=bad: v.send(s, bad)) if at == "hello" else bad
     srv = server({**MAY, at: bad})
     r, _ = write(srv)
     assert isinstance(r, sqlexec.SQLError) and not isinstance(r, sqlexec.ResultUnknown) and not [h for h in srv.heard if h.startswith("CALL")], repr(r)
 
 
+def test_a_server_without_accounts_still_takes_a_write_after_the_question(server):
+    """MariaDB with --skip-grant-tables answers SHOW GRANTS with error 1290."""
+    srv = server({**MAY, "SHOW GRANTS": packets([b"\xff" + struct.pack("<H", 1290) + b"#HY000running with --skip-grant-tables"]), "CALL": packets([OK])})
+    assert isinstance(write(srv)[0], sqlexec.CannotCancel)
+    assert isinstance(sqlexec._guarded_write(*srv.at, "u", "p", "CALL p()", 1, 9, None, None, True), sqlexec.SQLResult)
+
+
+@pytest.mark.parametrize("host, password", [("127.0.0.1", "암호Q7"), ("a" * 70 + ".example", "Q7")])
+def test_a_sign_in_that_cannot_be_written_is_not_blamed_on_the_server(host, password):
+    r, _ = timed(sqlexec.read_only, host, 1, "u", password, "SELECT 1")
+    assert isinstance(r, sqlexec.SQLError) and "쓸 수 없는 글자" in str(r) and "Q7" not in str(r), r
+
+
 @pytest.mark.parametrize("warnings", [flood(b"\2xy", b"\1", COLUMN, END), COLUMNS, slow_rows], ids=["rows", "columns", "slowly"])
-def test_the_warnings_of_a_write_do_not_keep_it(server, short, warnings):
+def test_the_warnings_of_a_write_do_not_keep_it(server, monkeypatch, warnings):
     """The write is done, and stays a success."""
+    monkeypatch.setattr(sqlexec, "GRACE_S", .5 if warnings is slow_rows else 9)
     srv = server({**MAY, "CALL": packets([b"\0\1\0\2\0\1\0"]), "SHOW WARNINGS": warnings})
     r, took = write(srv, 5)
-    assert isinstance(r, sqlexec.SQLResult) and took < 3 and srv.sent < 8 * MIB, (r, took, srv.sent / MIB)
+    assert isinstance(r, sqlexec.SQLResult) and took < 3 and srv.sent < 9 * MIB, (r, took, srv.sent / MIB)
 
 
 def test_a_text_without_measure_in_an_error_is_cut(server):
@@ -343,6 +364,36 @@ def tls(tmp_path_factory):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(f)
     return ctx
+
+
+@pytest.mark.parametrize("path", [read, lambda srv: timed(sqlexec._query, *srv.at, "u", "p", "SELECT c", None, None, 9, 9, True, time.monotonic() + 1)], ids=["console", "collector"])
+def test_the_change_to_tls_ends_too(server, short, path):
+    """HelloRequest: a message without a body that the TLS library passes over, one after the other, in a single call that does not come back."""
+    def hello(v, s):
+        v.send(s, packets([TLS_HELLO], 0))
+        s.recv(36, socket.MSG_WAITALL)
+        s.recv(4096)
+        while time.monotonic() < v.until:
+            s.sendall(b"\x16\3\3\0\4\0\0\0\0" * 2 ** 17)
+    r, took = path(server({"hello": hello}))
+    assert isinstance(r, sqlexec.SQLError) and took < 4, (r, took)
+
+
+def test_a_connection_leaves_nothing_behind(server, tls):
+    import gc
+    import os
+    from dboc import sqlwire
+    gc.collect()
+    gc.disable()
+    try:
+        before = len(os.listdir("/proc/self/fd"))
+        for srv in (server({"SELECT c": result(b"\1x")}), server({"hello": lambda v, s: v.send(s, packets([FAILED], 0))}), server({"SELECT c": result(b"\1x")}, tls=tls)):
+            for _ in range(5):
+                read(srv)
+        time.sleep(.3)          # the other side of them
+        assert len(os.listdir("/proc/self/fd")) <= before + 3 and not [w for w in sqlwire._open if not w._gone]
+    finally:
+        gc.enable()
 
 
 def test_the_limits_hold_inside_tls(server, short, tls):

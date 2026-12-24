@@ -64,8 +64,10 @@ async def _table_facts(ctx: JobContext, m: dict, dbs: list[str]) -> dict:
     tabs = [(s, t) for s, t in r[0].rows]
     if not tabs:
         return {}
-    idents = ", ".join(adapter.qualified(s, t) for s, t in tabs)
-    cs = {row[0]: row[1] for row in (await admin(ctx, m, f"CHECKSUM TABLE {idents}", log=False))[0].rows}
+    cs = {}
+    for i in range(0, len(tabs), 50):       # one answer has a last moment
+        idents = ", ".join(adapter.qualified(s, t) for s, t in tabs[i:i + 50])
+        cs.update((row[0], row[1]) for row in (await admin(ctx, m, f"CHECKSUM TABLE {idents}", log=False))[0].rows)
     out = {}
     for s, t in tabs:
         n = (await admin(ctx, m, f"SELECT COUNT(*) FROM {adapter.qualified(s, t)}", log=False))[0].rows[0][0]

@@ -8,6 +8,7 @@ prints one of them, only with control characters as escapes."""
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import re
 import sqlite3
@@ -40,13 +41,26 @@ def _names(c: sqlite3.Connection) -> tuple[int, int]:
     accounts: every name counts."""
     accounts = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").fetchone()
     known = {r[0] for r in (c.execute("SELECT username FROM users") if accounts else ())} | {NO_ACCOUNT}
+    came = {}           # address -> the sign-ins from there
+    for id_, ts, actor, detail in c.execute("SELECT id, ts, actor, detail FROM audit_log WHERE action='auth.login' ORDER BY id"):
+        came.setdefault(_ip(detail), []).append((id_, ts, actor))
     seen = found = 0
     for id_, ts, actor, detail in c.execute("SELECT id, ts, actor, detail FROM audit_log WHERE action IN ('auth.login-failed', 'auth.login-throttled') ORDER BY id"):
         seen += 1
         if actor not in known:
             found += 1
-            print(_plain(f"#{id_} {_when(ts)} 로그인 실패: 계정에 없는 이름 | {detail or ''}"))
+            there = came.get(_ip(detail), [])
+            after = there[n][1:] if (n := bisect.bisect(there, id_, key=lambda x: x[0])) < len(there) else None
+            print(_plain(f"#{id_} {_when(ts)} 로그인 실패: 계정에 없는 이름 | {detail or ''} | 그 뒤 같은 IP의 첫 로그인: " + (f"{after[1]} {_when(after[0])}" if after else "없음")))
     return seen, found
+
+
+def _ip(detail):
+    try:
+        ip = json.loads(detail or "{}").get("ip")
+    except (ValueError, AttributeError):
+        return None
+    return ip if isinstance(ip, str) else None
 
 
 def _when(ts: float) -> str:
@@ -113,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     print("--show <번호>로 내용을 확인하고, 비밀번호가 보이면 그 비밀번호를 바꾸세요. 기록은 지우거나 고치지 않습니다.")
     if names:
-        print("이름만으로는 누구의 비밀번호인지 알 수 없습니다. 감사 로그 화면에서 같은 IP가 바로 뒤에 로그인한 계정(auth.login)을 먼저 확인하세요.")
+        print("이름만으로는 누구의 비밀번호인지 알 수 없습니다. 바로 뒤에 같은 IP에서 로그인한 계정을 먼저 확인하세요.")
     print("같은 기록이 Controller 백업과 recovery/pre-reset-*, pre-restore-* 사본에도 있습니다(--db <파일>로 확인).")
     return 0
 

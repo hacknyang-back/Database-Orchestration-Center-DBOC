@@ -108,6 +108,8 @@ def test_it_names_the_failed_sign_ins_that_hold_something_else_than_an_account(t
     assert audit_check.main(["--data-dir", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert [x.split()[0] for x in out.splitlines() if x.startswith("#")] == ["#1", "#2", "#7"] and "192.0.2.7" in out
+    first, last = [x for x in out.splitlines() if x.startswith(("#1 ", "#7 "))]
+    assert "같은 IP의 첫 로그인: kim 20" in first and last.endswith("없음"), "whose password it probably is; the screen shows only the last 200 rows"
     assert PW not in out and "\x1b" not in out and "로그인 실패 기록 6건 중 3건" in out and "비밀번호를 바꾸" in out
 
 

@@ -1271,6 +1271,7 @@ async function viewSQL(v) {
   $("#mode-w", v).addEventListener("click", () => setMode(true));
   $("#svc", v).addEventListener("change", () => setMode(false));
   const run = async () => {
+    if ($("#run", v).disabled) return;      /* Ctrl+Enter while one is on its way */
     const write = $("#write", v).checked, sql = $("#sql", v).value, service_id = +$("#svc", v).value, name = $("#svc", v).selectedOptions[0].textContent, head = sql.trim();
     if (write && !confirm(`${name}\n\n${head.slice(0, 80)}${head.length > 80 ? "…" : ""}\n\n쓰기 모드로 실행합니다. 데이터나 스키마가 바뀔 수 있습니다. 계속할까요?`)) return;
     $("#run", v).disabled = true; $("#res", v).innerHTML = '<p class="muted">실행 중…</p>';
@@ -1291,7 +1292,7 @@ async function viewSQL(v) {
         : !write ? `<div class="callout bad"><b>결과를 받지 못했습니다</b><pre>${esc(e.message)}</pre></div>`
         : e.detail?.no_cancel ? `<div class="callout"><b>실행하지 않았습니다</b><p>${esc(name)}에서 취소하지 못할 수 있는 문장이라 보내지 않았습니다. 데이터는 그대로입니다.</p></div>`
         : refused ? `<div class="callout bad"><b>실행하지 않았습니다</b><pre>${esc(e.message)}</pre></div>`
-        : `<div class="callout bad"><b>결과를 모릅니다. 적용됐을 수 있습니다</b><p>${esc(name)}에서 데이터를 확인한 뒤 다시 실행하세요. 감사 로그(관리자)에 이 문장이 오류 없이 남아 있으면 적용된 것입니다. 기록이 없거나 '모름'이면 데이터로만 알 수 있습니다.</p><pre>${esc(e.message)}</pre></div>`; }
+        : `<div class="callout bad"><b>결과를 모릅니다. 적용됐을 수 있습니다</b><p>문장이 서버에서 아직 실행 중일 수도 있습니다. 먼저 노드에서 <span class="mono">SHOW PROCESSLIST</span>로 끝났는지 보고, ${esc(name)}에서 데이터를 확인한 뒤 다시 실행하세요. 감사 로그(관리자)에 이 문장이 오류 없이 남아 있으면 적용된 것입니다. 기록이 없거나 '모름'이면 데이터로만 알 수 있습니다.</p><pre>${esc(e.message)}</pre></div>`; }
     finally { $("#run", v).disabled = false; }
   };
   $("#run", v).addEventListener("click", run);

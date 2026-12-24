@@ -33,7 +33,7 @@ class Wire(Connection):
     until = most = None
     together = False
     patience = _end = _left = _names = FOREVER
-    _signed_in, _busy, _describing, _columns, _timed = False, False, False, 0, None
+    _signed_in, _busy, _describing, _columns, _timed, _plain, _gone = False, False, False, 0, None, None, False
 
     def __init__(self, *, connect_timeout, read_timeout, until=None, **kw):
         self.until, self.patience = until, read_timeout
@@ -42,7 +42,7 @@ class Wire(Connection):
         if until is not None:
             connect_timeout = max(.1, min(connect_timeout, until - now))
         _watch(self)
-        with _understood():
+        with _understood(signing_in=True):
             super().__init__(connect_timeout=connect_timeout, read_timeout=read_timeout, write_timeout=read_timeout, **kw)
         self._signed_in, self.most, self._left = True, ANSWER_BYTES, ANSWER_BYTES
         self._end = FOREVER             # until the first statement
@@ -62,13 +62,15 @@ class Wire(Connection):
             self._give_up("서버의 답이 너무 커서 읽기를 멈추고 연결을 끊었습니다")
 
     def overdue(self) -> bool:
-        """The reader is past its last moment and has not noticed: inside TLS a server can keep the library busy in one call without a byte for us."""
-        return self._busy and self._remaining() < -1
+        """The reader is past its last moment and has not noticed: inside TLS, the change to it included, a server can keep the library busy in one call
+        without a byte for us."""
+        return (self._busy or not self._signed_in) and self._remaining() < -1
 
     def cut(self):
-        """From any thread: a read that waits ends. Not the method of a TLS socket, which another thread may be using."""
-        with contextlib.suppress(OSError, AttributeError, TypeError):
-            socket.socket.shutdown(self._sock, socket.SHUT_RDWR)
+        """From any thread: a read that waits ends. By way of a second handle of the connection: the first belongs to the TLS library from the moment
+        the change to TLS begins."""
+        with _lock, contextlib.suppress(OSError, AttributeError):
+            self._plain.shutdown(socket.SHUT_RDWR)
 
     # ---- what the driver calls ----
     def _execute_command(self, command, sql):
@@ -89,11 +91,16 @@ class Wire(Connection):
             self._columns += 1
             if self._columns > MOST_COLUMNS:
                 self._give_up(f"서버의 답에 열이 {MOST_COLUMNS:,}개보다 많아 연결을 끊었습니다")
-        self._cost(1024 if self._describing else 64 * (1 + self._columns))
+            self._cost(1024)
+        elif self._left != FOREVER:
+            self._cost(64 * (1 + self._columns))
         return super()._read_packet(packet_type)
 
     def _read_bytes(self, n):
-        self._cost(n)
+        if self._describing or self._left != FOREVER:
+            self._cost(n)
+        if self._plain is None:
+            self._plain = self._sock.dup()
         if self._rfile is not self._timed:          # a new one after the change to TLS
             self._timed, raw = self._rfile, self._rfile.raw
             raw.readinto = self._in_time(raw.readinto)
@@ -121,22 +128,36 @@ class Wire(Connection):
         self._write_timeout = max(.001, min(self.patience, left))
         super()._write_bytes(data)
 
+    def _force_close(self):
+        super()._force_close()
+        self._timed, self._gone = None, True
+        with _lock:         # not while cut() uses it
+            plain, self._plain = self._plain, None
+            if plain:
+                plain.close()
+
+    __del__ = _force_close
+
     def close(self):
         self.patience = min(self.patience, 1)       # for the goodbye
         super().close()
 
 
 @contextlib.contextmanager
-def _understood():
+def _understood(signing_in=False):
     """What the driver raises when an answer makes no sense to it becomes one of its own errors."""
     try:
         yield
     except NONSENSE as e:
+        if isinstance(e, UnicodeError) and not isinstance(e, UnicodeDecodeError) and signing_in:
+            raise pymysql.err.OperationalError(MALFORMED, "주소, 계정이나 비밀번호에 접속에 쓸 수 없는 글자가 있거나 주소가 너무 깁니다") from None
+        if isinstance(e, RuntimeError):         # an authentication that needs a package that is not installed
+            raise pymysql.err.OperationalError(MALFORMED, str(e)) from e
         raise pymysql.err.OperationalError(MALFORMED, f"서버의 답을 해석하지 못했습니다({type(e).__name__})") from e
 
 
 # ---- one thread that ends the reads that do not notice their own end ----
-_open, _lock, _watcher = weakref.WeakSet(), threading.Lock(), None
+_open, _lock, _watcher = weakref.WeakSet(), threading.RLock(), None        # RLock: the collector of garbage can close a connection inside of it
 
 
 def _watch(wire: Wire):
@@ -153,7 +174,7 @@ def _look():
     while True:
         time.sleep(.5)
         with _lock:
-            wires = [w for w in _open if not (w._signed_in and w._sock is None)]
+            wires = [w for w in _open if not w._gone]
             _open.clear()
             _open.update(wires)
             if not wires:

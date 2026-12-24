@@ -711,8 +711,8 @@ def test_a_write_that_ends_well_after_a_cancel_is_not_called_a_success(quiet, sm
         assert isinstance(e, sqlexec.ResultUnknown) and "1초" in str(e) and "일부만" in str(e), e
 
 
-@pytest.mark.parametrize("holder, up", [(b"10.1.1.1:6", 1000), (b"10.1.1.1:6", 0), (b"10.1.1.1:5", 0), (b"", 0), (b"", "?")],
-                         ids=["somebody else", "somebody else after a restart", "the same port after a restart", "nobody we may see after a restart", "an answer that makes no sense"])
+@pytest.mark.parametrize("holder, up", [(b"10.1.1.1:6", 1000), (b"10.1.1.1:6", 0), (b"10.1.1.1:5", 0), (b"", 0), (b"", 9000), (b"", "?")],
+                         ids=["somebody else", "somebody else after a restart", "the same port after a restart", "nobody we may see after a restart", "nobody we may see on a server that is older", "an answer that makes no sense"])
 def test_a_cancel_never_hits_the_connection_of_somebody_else(quiet, small, holder, up):
     """A server that restarts counts its connections from the beginning: the id can belong to another client by then."""
     with busy(silent, holder=holder, up=up) as (at, heard, gone):
@@ -746,9 +746,9 @@ def test_an_answer_that_takes_long_does_not_look_like_a_restart(monkeypatch):
             return str(int(self.up)), None
     before = sqlexec._identity(Slow(8), 7)
     clock[0] += 60
-    assert sqlexec._same(before, sqlexec._identity(Slow(8), 7, later=True))
+    assert sqlexec._same(before, sqlexec._identity(Slow(8), 7))
     clock[0] += 60
-    assert not sqlexec._same(before, (170.0, None))
+    assert not sqlexec._same(before, (170.0, 171.0, None))
 
 
 TIMED_OUT = b"\xff" + struct.pack("<H", 1969) + b"#70100Query execution was interrupted (max_statement_time exceeded)"
@@ -827,6 +827,8 @@ def test_the_screen_asks_before_it_runs_a_write_that_could_not_be_cancelled():
     js = (Path(sqlexec.__file__).parent / "static" / "app.js").read_text()
     ask = js[js.index("const ask = (e)"):js.index("send().catch(ask)")]
     assert "!e.detail?.no_cancel" in ask and "confirm(" in ask and ask.index("throw e") < ask.index("no_cancel_ok: true")
+    assert "|| !v.isConnected || !confirm(" in ask, "a no throws, and nothing is sent"
+    assert js[js.index("const run = async"):].split("\n")[1].strip().startswith('if ($("#run", v).disabled) return;'), "Ctrl+Enter twice"
     assert "#svc" not in ask[:ask.index("confirm(")] and "service_id" in js[js.index("const send = (more)"):js.index("const ask = (e)")]
     assert "#svc" not in js[js.index("const send = (more)"):js.index("const ask = (e)")], "the list of servers can be changed while the question is open"
     assert all(w in ask for w in ("아직 실행하지 않았습니다", "CONNECTION ADMIN", "e.message"))

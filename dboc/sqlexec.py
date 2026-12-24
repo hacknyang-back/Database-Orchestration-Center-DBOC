@@ -66,8 +66,8 @@ def _connect(host: str, port: int, user: str, password: str, database: str | Non
                             connect_timeout=min(timeout, 10), read_timeout=timeout * 3, until=until,
                             charset="utf8mb4", autocommit=True, cursorclass=pymysql.cursors.Cursor,
                             client_flag=0)  # no CLIENT.MULTI_STATEMENTS: one statement per call
-    except pymysql.err.OperationalError as e:
-        code = e.args[0] if e.args else None
+    except pymysql.err.MySQLError as e:
+        code = e.args[0] if e.args and isinstance(e.args[0], int) else None
         raise SQLError(f"MariaDB 접속 실패 {user}@{host}:{port} — {_text(e)}", code) from e
 
 
@@ -152,22 +152,24 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows,
         conn.close()
 
 
-def _identity(cur, id_, later=False) -> tuple[float, str | None]:
-    """When this run of the server began, on the clock of the Controller, and the port of the client that has this connection id. No port: there is none, or
-    this account may not see it (without PROCESS, a connection that is inside a procedure of another definer). The address is left out: inside such a
-    procedure the server shows the host of the definer in its place. An answer that takes long must not look like a later start (later: the second time)."""
+def _identity(cur, id_) -> tuple[float, float, str | None]:
+    """When this run of the server began, on the clock of the Controller (not before, not after: an answer can take long), and the port of the client that
+    has this connection id. No port: there is none, or this account may not see it (without PROCESS, a connection that is inside a procedure of another
+    definer). The address is left out: inside such a procedure the server shows the host of the definer in its place."""
     before = time.monotonic()
     cur.execute(f"SELECT VARIABLE_VALUE, (SELECT HOST FROM information_schema.PROCESSLIST WHERE ID={id_}) FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME='UPTIME'")
     row = cur.fetchone()
     try:
-        return (before if later else time.monotonic()) - float(row[0]), row[1] and str(row[1]).rpartition(":")[2]
+        return before - float(row[0]), time.monotonic() - float(row[0]), row[1] and str(row[1]).rpartition(":")[2]
     except (TypeError, ValueError, IndexError):
-        return float("nan"), None       # equal to nothing
+        return float("nan"), float("nan"), None       # equal to nothing
 
 
 def _same(before, now) -> bool:
-    """Is the connection id still ours? A server gives an id to one connection only, until it restarts and counts from the beginning."""
-    return now[0] - before[0] < 5 and now[1] in (None, before[1])       # seconds: its uptime is a whole number and a clock can be corrected
+    """Is the connection id still ours? A server gives an id to one connection only, until it restarts and counts from the beginning. Without the port, a
+    server that began earlier is another one, too: the address can have moved to it."""
+    slack = 5       # seconds: its uptime is a whole number and a clock can be corrected
+    return now[0] - before[1] < slack and (now[2] == before[2] is not None or now[2] is None and before[0] - now[1] < slack)
 
 
 @contextlib.contextmanager
@@ -181,7 +183,7 @@ def _cancelled_past(conn, known_as, login, seconds: float, over: list[str]):
             other = _connect(*login, None, GRACE_S, time.monotonic() + 2 * GRACE_S)
             try:
                 with other.cursor() as cur:
-                    if not _same(known_as, _identity(cur, conn.thread_id(), later=True)):
+                    if not _same(known_as, _identity(cur, conn.thread_id())):
                         return              # the server restarted and gave the id to somebody else
                     cur.execute(f"KILL SOFT {what} {conn.thread_id()}")      # SOFT: leaves the building of an Aria or MyISAM index whole
             finally:
@@ -347,7 +349,12 @@ def write_block_reason(*, model_role: str | None, is_model_primary: bool | None,
 def _may_cancel(cur) -> bool:
     """May this account stop a statement that runs in the name of somebody else, as a procedure does by default? Seen on MariaDB 11.8: CONNECTION ADMIN
     decides, SUPER does not contain it, and PROCESS only shows the connection. Privileges of the roles in use are in the list, too."""
-    cur.execute("SHOW GRANTS")
+    try:
+        cur.execute("SHOW GRANTS")
+    except pymysql.err.MySQLError as e:
+        if not isinstance(e.args[0], int) or 2000 <= e.args[0] < 3000:
+            raise
+        return False        # the server does not say (it runs with --skip-grant-tables, for example)
     given = [m[1] for g, in cur.fetchall() if (m := re.match(r"GRANT ([A-Z_ ,]+) ON \*\.\* TO ", str(g)))]
     return any(p.strip() in ("ALL PRIVILEGES", "CONNECTION ADMIN") for g in given for p in g.split(","))
 
@@ -372,9 +379,11 @@ def _guarded_write(host, port, user, password, sql, timeout, max_rows, model_rol
                 raise WriteRefused(why)
             if not no_cancel_ok and not _may_cancel(cur):
                 raise CannotCancel(f"{user} 계정에는 CONNECTION ADMIN 권한이 없습니다. 다른 사용자가 정의자(DEFINER)인 프로시저, 함수, 트리거가 이 문장에서 실행되면 "
-                                   "한도를 넘어도 DBOC가 취소하지 못할 수 있고, 그러면 문장이 서버에서 계속 실행됩니다")
+                                   f"한도({timeout:g}초, 결과 {WRITE_ROWS:,}행이나 {WRITE_BYTES // 2 ** 20}MiB)를 넘어도 DBOC가 취소하지 못할 수 있고, 그러면 문장이 서버에서 계속 실행됩니다")
     except pymysql.err.MySQLError as e:
         raise _failed(e) from e
+    except _NONSENSE as e:
+        raise SQLError(f"서버의 답을 해석하지 못했습니다({type(e).__name__})", sqlwire.MALFORMED) from e
     finally:
         conn.close()
     return _query(host, port, user, password, sql, None, None, timeout, max_rows, hold=False, until=until)
