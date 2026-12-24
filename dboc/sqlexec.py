@@ -74,18 +74,31 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows,
     conn = _connect(host, port, user, password, database, timeout if hold else 10)
     over: list[str] = []            # the limit it went past
     if not hold:
+        try:
+            with conn.cursor() as cur:
+                seen_as = _holder(cur, "CONNECTION_ID()")
+        except pymysql.err.MySQLError as e:         # the write was not sent yet
+            conn.close()
+            raise _failed(e) from e
         conn._read_timeout = timeout + 3 * GRACE_S          # silence is not the end of it: the cancel comes first
     try:
-        with (conn.cursor() if hold else _row_by_row(conn)) as cur, (contextlib.nullcontext() if hold else _cancelled_past(conn, (host, port, user, password), timeout, over)) as stop:
+        with (conn.cursor() if hold else _row_by_row(conn)) as cur, (contextlib.nullcontext() if hold else _cancelled_past(conn, seen_as, (host, port, user, password), timeout, over)) as stop:
             try:
                 cur.execute(sql, params)
                 cols, done = [d[0] for d in cur.description or []], cur.rowcount
                 rows, truncated = _first_rows(cur, max_rows, hold)
-                more = 0
-                while not hold and (cur.description and cur.fetchone() is not None or cur.nextset()):
-                    more += 1               # a procedure works on after its first result, and can still fail
-                    if more == WRITE_ROWS:
+                seen, sets = len(rows) + truncated, 0
+                while not hold:             # a procedure works on after its first result, and can still fail
+                    if cur.description and cur.fetchone() is not None:
+                        seen += 1
+                    elif cur.nextset():
+                        sets += 1
+                    else:
+                        break
+                    if max(seen, sets) > WRITE_ROWS:
                         stop(f"결과가 {WRITE_ROWS:,}행을")
+                if over:                    # a handler can turn the cancel into a normal end: rolled back, or a part of the work left out (seen on MariaDB 11.8)
+                    raise ResultUnknown(f"{over[0]} 넘어 취소를 요청했는데, 서버는 문장이 끝났다고 답했습니다. 모두 적용됐거나, 일부만 적용됐거나, 되돌려졌을 수 있습니다")
             except pymysql.err.MySQLError as e:
                 code = e.args[0] if e.args else None        # 2xxx: the driver's own codes; some of its errors have only a text
                 if over and code == 1317:
@@ -104,8 +117,15 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows,
         conn.close()
 
 
+def _holder(cur, id_) -> str | None:
+    """The address and port of the client that has this connection id, as the server sees it."""
+    cur.execute(f"SELECT HOST FROM information_schema.PROCESSLIST WHERE ID={id_}")
+    row = cur.fetchone()
+    return row and row[0]
+
+
 @contextlib.contextmanager
-def _cancelled_past(conn, login, seconds: float, over: list[str]):
+def _cancelled_past(conn, seen_as, login, seconds: float, over: list[str]):
     """Within it the statement of conn is cancelled after `seconds` or WRITE_BYTES, or by the function it yields; `over` then says why. Whoever reads
     from conn goes on reading and hears from the server how the statement ended, or loses the connection: 2 * GRACE_S after the cancel at the latest."""
     done, first = threading.Event(), threading.Lock()
@@ -115,6 +135,8 @@ def _cancelled_past(conn, login, seconds: float, over: list[str]):
             other = _connect(*login, None, GRACE_S)
             try:
                 with other.cursor() as cur:
+                    if not seen_as or _holder(cur, conn.thread_id()) != seen_as:
+                        return              # the server restarted and gave the id to somebody else
                     cur.execute(f"KILL SOFT {what} {conn.thread_id()}")      # SOFT: leaves the building of an Aria or MyISAM index whole
             finally:
                 other.close()

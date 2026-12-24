@@ -21,7 +21,13 @@ OLD = [     # as 1.0 to 1.2.0 stored them -> what is said about them, or None
     ("sql.write", f"UPDATE t SET a='{PW}", None, "해석하지 못한 문장"),
     ("sql.write", "CREATE USER 'bob'@'%' IDENTIFIED BY '******'", None, None),
     ("sql.write", "ALTER USER … (비밀번호가 있을 수 있어 나머지는 적지 않음)", "SQL 오류 1064 (문장을 인용할 수 있어 내용은 적지 않음)", None),
-    ("sql.read", "SELECT a, b FROM t", None, None)]
+    ("sql.read", "SELECT a, b FROM t", None, None),
+    # these only look like a statement of which the end was left out
+    ("sql.write", f"INSERT INTO t VALUES ('{PW}','… (a)'),(1,'2 … (b)')", None, "문자열"),
+    ("sql.write", f"UPDATE t SET memo='{PW}… (메모)' WHERE id IN (1)", None, "문자열"),
+    ("sql.write", f"UPDATE t SET memo='{PW}' WHERE id=1 -- 확인 … (임시)", None, "문자열"),
+    ("sql.write", f"UPDATE t SET memo='{PW}' -- … (나머지는 적지 않음)", None, "문자열")]
+FOUND = f"{sum(1 for x in OLD if x[3])}건"
 
 
 @pytest.fixture
@@ -52,7 +58,7 @@ def test_it_names_the_rows_with_a_value_and_not_the_value(data, capsys):
         line = next((x for x in out.splitlines() if x.startswith(f"#{n} ")), None)
         assert (line is None) if said is None else (line and said in line), (n, said, line)
     assert not [x for x in out.splitlines() if x.startswith("#") and int(x.split()[0][1:]) > len(OLD) + 1], "rows of this version are clean"
-    assert "8건" in out and "비밀번호를 바꾸" in out
+    assert FOUND in out and "비밀번호를 바꾸" in out and "pre-reset-" in out and "pre-restore-" in out
     assert _hash(data) == before
 
 
@@ -69,8 +75,18 @@ def test_a_copy_in_a_backup_folder_can_be_checked_and_stays_as_it_is(data, tmp_p
     db._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     shutil.copy(data / "dboc.sqlite3", b / "controller.sqlite3")
     assert audit_check.main(["--db", str(b / "controller.sqlite3")]) == 0
-    assert "8건" in capsys.readouterr().out and [f.name for f in b.iterdir()] == ["controller.sqlite3"]
+    assert FOUND in capsys.readouterr().out and [f.name for f in b.iterdir()] == ["controller.sqlite3"]
     assert audit_check.main(["--db", str(b / "missing.sqlite3")]) == 1
+
+
+def test_a_copy_with_rows_only_in_its_wal_file_is_read_and_keeps_its_content(data, tmp_path, capsys):
+    b = tmp_path / "copy"
+    b.mkdir()
+    for f in ("dboc.sqlite3", "dboc.sqlite3-wal"):
+        shutil.copy(data / f, b / f)
+    before = {f: f.read_bytes() for f in b.iterdir()}
+    assert audit_check.main(["--db", str(b / "dboc.sqlite3")]) == 0
+    assert FOUND in capsys.readouterr().out and {f: f.read_bytes() for f in before} == before
 
 
 def test_nothing_found_is_said(tmp_path, capsys):

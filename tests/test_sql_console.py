@@ -342,7 +342,7 @@ def test_only_known_words_and_targets_are_kept():
         sql = " ".join(rnd.choice(pieces) for _ in range(rnd.randint(1, 12)))
         for done in (True, False):
             kept = sqlmask.redact_sql(sql, done)
-            assert not re.search(r"zq[125678]|abc|12|99", re.sub("'zq1'|\"zq2\"", "", kept) if re.match(r"\s*(GRANT|SET)\b", sql) else kept), (sql, kept)
+            assert not re.search(r"zq[125678]|abc|12|99", re.sub("'zq1'|\"zq2\"", "", kept) if re.match(r"\s*GRANT\b", sql) else kept), (sql, kept)
             assert done or not re.search("zq3|zq4|가나", re.sub(r"^UPDATE \S+", "", kept)), (sql, kept)
 
 
@@ -394,6 +394,12 @@ def test_the_driver_never_offers_several_statements_per_call(monkeypatch):
     assert not (seen["client_flag"] | CLIENT.CAPABILITIES) & CLIENT.MULTI_STATEMENTS
 
 
+def who(send, host):
+    """The answer to: which client has this connection id?"""
+    for k, body in enumerate([*HEAD, b"\xfe\0\0\2\0", *([bytes([len(host)]) + host] if host else []), b"\xfe\0\0\2\0"]):
+        send(1 + k, body)
+
+
 @contextlib.contextmanager
 def wire(row, rows=None, cols=1, then=()):
     """A server that speaks the protocol, for what only the real driver shows: endless rows, or some and then a lost connection. Yields its address
@@ -415,8 +421,8 @@ def wire(row, rows=None, cols=1, then=()):
         send(0, b"\x0a5.5.5-stand-in\0" + b"\1\0\0\0" + b"a" * 8 + b"\0" + struct.pack("<HBHH", 0xF7FF, 45, 2, 0x81FF) + bytes([21]) + bytes(10) + b"b" * 12 + b"\0mysql_native_password\0")
         command()
         send(2, ok)
-        while not command().startswith((b"\3SELECT", b"\3CALL")):
-            send(1, ok)
+        while b"PROCESSLIST" in (c := command()) or not c.startswith((b"\3SELECT", b"\3CALL")):
+            who(send, b"10.1.1.1:5") if b"PROCESSLIST" in c else send(1, ok)
         send(1, b"\xfc" + struct.pack("<H", cols))
         for n in range(cols):
             send(2 + n, b"\3def\0\0\0\1c\0\x0c" + struct.pack("<HIBHB", 45, 100, 253, 0, 0) + b"\0\0")
@@ -533,9 +539,9 @@ OK = b"\0\0\0\2\0\0\0"
 
 
 @contextlib.contextmanager
-def busy(flow, obeys=("QUERY", "CONNECTION"), answer=INTERRUPTED, killable=True):
+def busy(flow, obeys=("QUERY", "CONNECTION"), answer=INTERRUPTED, killable=True, holder=b"10.1.1.1:5"):
     """A server with a statement that goes on for ever. flow(send, n): sends its next piece, n is the number of the packet; returns the next number.
-    obeys: which KILLs end it; answer: its last word then. Yields the address, the statements of the other connections, and an event: its client is gone."""
+    obeys: which KILLs end it; answer: its last word then; holder: who has the id of that connection when somebody asks later. Yields the address, the statements of the other connections, and an event: its client is gone."""
     srv, heard, kill, gone, end = socket.create_server(("127.0.0.1", 0)), [], {k: threading.Event() for k in ("QUERY", "CONNECTION")}, threading.Event(), time.monotonic() + 12
     srv.settimeout(12)
 
@@ -551,11 +557,14 @@ def busy(flow, obeys=("QUERY", "CONNECTION"), answer=INTERRUPTED, killable=True)
         send(0, b"\x0a5.5.5-stand-in\0" + struct.pack("<I", 7) + b"a" * 8 + b"\0" + struct.pack("<HBHH", 0xF7FF, 45, 2, 0x81FF) + bytes([21]) + bytes(10) + b"b" * 12 + b"\0mysql_native_password\0")
         command()
         send(2, OK)
-        while first and not command().startswith((b"\3CALL", b"\3UPDATE")):
-            send(1, OK)
+        while first and not (c := command()).startswith((b"\3CALL", b"\3UPDATE")):
+            who(send, b"10.1.1.1:5") if b"PROCESSLIST" in c else send(1, OK)
         if not first:
             while (c := command())[:1] == b"\3":
                 heard.append(c[1:].decode())
+                if "PROCESSLIST" in heard[-1]:
+                    who(send, holder)
+                    continue
                 if "KILL" in heard[-1]:
                     kill["QUERY" if "QUERY" in heard[-1] else "CONNECTION"].set()
                 send(1, OK)
@@ -684,10 +693,26 @@ def test_a_long_limit_does_not_mean_a_long_wait_for_the_connection(console, monk
     assert seen == [(10, 30), (10, 30)]
 
 
-def test_a_write_that_ends_while_it_is_being_cancelled_is_a_success(quiet, small):
+def test_a_write_that_ends_well_after_a_cancel_is_not_called_a_success(quiet, small):
+    """MariaDB 11.8: a procedure whose handler rolls back when it is cancelled answers OK, and nothing has changed."""
     with busy(silent, answer=OK) as (at, _, _):
-        r, _ = write(at, 1)
-        assert isinstance(r, sqlexec.SQLResult)
+        e, _ = write(at, 1)
+        assert isinstance(e, sqlexec.ResultUnknown) and "1초" in str(e) and "일부만" in str(e), e
+
+
+@pytest.mark.parametrize("holder", [b"10.1.1.1:6", b""], ids=["somebody else", "nobody"])
+def test_a_cancel_never_hits_the_connection_of_somebody_else(quiet, small, holder):
+    """A server that restarts counts its connections from the beginning: the id can belong to another client by then."""
+    with busy(silent, holder=holder) as (at, heard, gone):
+        e, took = write(at, 1)
+        assert isinstance(e, sqlexec.ResultUnknown) and took < 6 and gone.wait(5), (e, took)
+        assert heard and not [h for h in heard if "KILL" in h], heard
+
+
+@pytest.mark.parametrize("rows, over", [(2000, False), (2001, True)])
+def test_the_limit_of_rows_is_the_number_on_the_screen(quiet, small, rows, over):
+    with wire(X, rows=rows, then=[OK]) as (at, _):
+        assert isinstance(write(at, 30)[0], sqlexec.ResultUnknown if over else sqlexec.SQLResult)
 
 
 def test_a_write_within_its_limits_is_left_alone(quiet, small):
@@ -718,4 +743,5 @@ def test_the_screen_says_the_limits_of_a_write_and_what_a_cancel_leaves_behind()
     assert f"{sqlexec.WRITE_S}초, 결과 {sqlexec.WRITE_ROWS:,}행이나 {sqlexec.WRITE_BYTES // 2 ** 20}MiB" in js
     told = js[js.index("e.detail?.cancelled"):]
     assert all(w in told for w in ("InnoDB", "Aria", "MyISAM", "CALL", "Replica"))
+    assert "INSERT, UPDATE, DELETE가 바꾼 행은 되돌려졌습니다" in told and "CREATE OR REPLACE TABLE은 원래 테이블이 없어졌을 수 있습니다" in told     # seen on MariaDB 11.8
     assert "비밀 값은 기록하지 않습니다" not in js and "값은 가립니다" in js

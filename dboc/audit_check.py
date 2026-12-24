@@ -17,11 +17,15 @@ from pathlib import Path
 from .sqlmask import redact_sql, values_left
 
 
+# what 1.2.0 and later write after the beginning of a statement when they leave out the rest
+_MARK_RE = re.compile(r" ?… \((비밀번호가 있을 수 있어 나머지는 적지 않음|나머지는 적지 않음|해석하지 못한 문장이라 적지 않음)\)\Z")
+
+
 def _left(action: str, d: dict) -> list[str]:
     sql, err = str(d.get("sql") or ""), str(d.get("error") or "")
-    known = re.sub(r" ?… \(.*\)\Z", "", sql)         # the mark of a statement of which only the beginning was kept
+    known = _MARK_RE.sub("", sql)
     if known != sql:
-        found = []
+        found = values_left(known)
     elif action == "sql.write-refused" or err:
         found = [] if redact_sql(sql, False) == sql else ["성공하지 않은 문장"]
     else:
@@ -43,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     if not path.is_file():
         print(f"오류: 파일이 없습니다: {path}", file=sys.stderr)
         return 1
-    # a copy without its -wal file is complete by itself; opened as immutable, nothing is created next to it
+    # a copy without its -wal file is complete by itself; opened as immutable, nothing is created next to it. With one, SQLite may add its -shm index
     alone = "" if Path(f"{path}-wal").exists() else "&immutable=1"
     c = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro{alone}", uri=True, timeout=30)
     try:
@@ -71,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     print(f"\nSQL 콘솔 기록 {seen}건 중 {found}건에 값이 남아 있습니다. 대부분은 비밀번호가 아닌 값입니다.")
     print("--show <번호>로 내용을 확인하고, 비밀번호가 보이면 그 비밀번호를 바꾸세요. 기록은 지우거나 고치지 않습니다.")
-    print("같은 기록이 Controller 백업과 recovery/pre-reset-* 사본에도 있습니다(--db <파일>로 확인).")
+    print("같은 기록이 Controller 백업과 recovery/pre-reset-*, pre-restore-* 사본에도 있습니다(--db <파일>로 확인).")
     return 0
 
 
