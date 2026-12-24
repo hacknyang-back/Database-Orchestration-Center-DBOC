@@ -1271,11 +1271,11 @@ async function viewSQL(v) {
   $("#mode-w", v).addEventListener("click", () => setMode(true));
   $("#svc", v).addEventListener("change", () => setMode(false));
   const run = async () => {
-    const write = $("#write", v).checked, sql = $("#sql", v).value, name = $("#svc", v).selectedOptions[0].textContent, head = sql.trim();
+    const write = $("#write", v).checked, sql = $("#sql", v).value, service_id = +$("#svc", v).value, name = $("#svc", v).selectedOptions[0].textContent, head = sql.trim();
     if (write && !confirm(`${name}\n\n${head.slice(0, 80)}${head.length > 80 ? "…" : ""}\n\n쓰기 모드로 실행합니다. 데이터나 스키마가 바뀔 수 있습니다. 계속할까요?`)) return;
     $("#run", v).disabled = true; $("#res", v).innerHTML = '<p class="muted">실행 중…</p>';
     const gone = (what) => { if (write && !v.isConnected) toast(`${name}의 쓰기: ${what}`, true); };      /* the console was left meanwhile */
-    const send = (more) => api("/sql", { method: "POST", body: { service_id: +$("#svc", v).value, sql, write, ...more } });
+    const send = (more) => api("/sql", { method: "POST", body: { service_id, sql, write, ...more } });
     /* the Controller asks before it runs a write that it may not be able to stop; without a yes nothing has been run */
     const ask = (e) => { if (!write || !e.detail?.no_cancel || !v.isConnected || !confirm(`${name}\n\n아직 실행하지 않았습니다.\n\n${e.message}.\n\n그런 문장이면 여기서 그만두고, 노드에서 직접 실행하거나 이 계정에 CONNECTION ADMIN 권한을 준 뒤 다시 실행하세요.\n\n취소하지 못할 수 있어도 실행할까요?`)) throw e; return send({ no_cancel_ok: true }); };
     try { const r = await send().catch(ask);
@@ -1289,6 +1289,7 @@ async function viewSQL(v) {
       $("#res", v).innerHTML = cancelled ? `<div class="callout bad"><b>한도를 넘어 취소했습니다</b><p>${esc(e.message)}. InnoDB 테이블에서 INSERT, UPDATE, DELETE가 바꾼 행은 되돌려졌습니다.</p><p>Aria와 MyISAM 테이블은 취소 전까지 바꾼 행이 남고, CALL은 취소 전에 끝난 문장의 변경이 남습니다. CREATE OR REPLACE TABLE은 원래 테이블이 없어졌을 수 있습니다. 그런 경우에는 ${esc(name)}의 데이터와 Replica의 복제 상태를 확인한 뒤 다시 실행하세요. 오래 걸리는 문장은 노드에서 직접 실행하고, 많은 행을 조회하려면 읽기 모드를 쓰세요.</p></div>`
         : sent ? `<div class="callout bad"><b>오류로 끝났습니다</b><p>대상이 여럿인 문장(예: DROP TABLE a, b), CALL, 트랜잭션이 없는 테이블의 문장은 오류가 나기 전까지 바꾼 것이 남아 있을 수 있습니다. ${esc(name)}에서 확인한 뒤 다시 실행하세요.</p><pre>${esc(e.message)}</pre></div>`
         : !write ? `<div class="callout bad"><b>결과를 받지 못했습니다</b><pre>${esc(e.message)}</pre></div>`
+        : e.detail?.no_cancel ? `<div class="callout"><b>실행하지 않았습니다</b><p>${esc(name)}에서 취소하지 못할 수 있는 문장이라 보내지 않았습니다. 데이터는 그대로입니다.</p></div>`
         : refused ? `<div class="callout bad"><b>실행하지 않았습니다</b><pre>${esc(e.message)}</pre></div>`
         : `<div class="callout bad"><b>결과를 모릅니다. 적용됐을 수 있습니다</b><p>${esc(name)}에서 데이터를 확인한 뒤 다시 실행하세요. 감사 로그(관리자)에 이 문장이 오류 없이 남아 있으면 적용된 것입니다. 기록이 없거나 '모름'이면 데이터로만 알 수 있습니다.</p><pre>${esc(e.message)}</pre></div>`; }
     finally { $("#run", v).disabled = false; }

@@ -217,6 +217,16 @@ def test_a_password_typed_as_the_user_name_is_kept_nowhere(ctl, typed):
     assert not [f.name for f in s.data_dir.rglob("*") if f.is_file() and typed.encode() in f.read_bytes()]
 
 
+@pytest.mark.parametrize("path, body", [("/api/login", '{"username": "SecretAAA\\ud800", "password": "SecretBBB\\ud800"}'), ("/api/login", '{"username": ["SecretAAA"], "password": 7}'),
+                                        ("/api/login", '{"username": "SecretAAA'), ("/api/setup", '{"username": "ab", "password": "SecretBBB\\ud800"}')])
+def test_a_request_that_is_not_valid_is_refused_without_repeating_it(ctl, caplog, capfd, path, body):
+    """A broken character made the framework's answer fail, and the server wrote what was typed to its log."""
+    _, c, _ = ctl
+    r = c.post(path, headers={**W, "Content-Type": "application/json"}, content=body)
+    assert r.status_code == 422 and r.json()["detail"] and all(set(x) == {"type", "loc", "msg"} for x in r.json()["detail"])
+    assert "Secret" not in r.text + caplog.text + "".join(capfd.readouterr())
+
+
 def test_a_failed_sign_in_names_the_account_it_was_aimed_at(ctl):
     app, c, _ = ctl
     db = app.state.svc.db

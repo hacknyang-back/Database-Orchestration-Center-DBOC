@@ -44,6 +44,10 @@ STATUS_COLS = ["Connection_name", "Slave_IO_Running", "Slave_SQL_Running", "Mast
                "Last_SQL_Errno", "Last_SQL_Error", "Seconds_Behind_Master", "Master_SSL_Allowed", "Master_SSL_Verify_Server_Cert"]
 
 
+def _no_way_round(*a, **k):
+    raise AssertionError("product code opens database connections with sqlwire.Wire only")
+
+
 class Unscripted(Exception):
     pass
 
@@ -645,6 +649,7 @@ class Lab:
             mp.setattr(m, "time", fake_time)
             mp.setattr(m, "asyncio", fake_aio)
         mp.setattr(sqlwire, "Wire", self._sql_connect)
+        mp.setattr(pymysql, "connect", _no_way_round)
         mp.setattr(db_mod.sqlite3, "connect", _no_sync(sqlite3.connect))
         self.settings = Settings(data_dir=tmp / "data", master_key_path=tmp / "master.key", listen_host="127.0.0.1", listen_port=1, controller_ip="192.0.2.10")
         mp.setattr(backup, "settings", self.settings)    # backup_root() must stay inside this scenario

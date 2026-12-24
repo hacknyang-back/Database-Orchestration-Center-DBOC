@@ -16,6 +16,7 @@ import pymysql
 import pytest
 
 from dboc import sqlexec, sqlmask, sqlwire
+from tests.fakes import _no_way_round
 from tests.test_security_api import W, _as, ctl  # noqa: F401 (fixture)
 
 LOST = pymysql.err.OperationalError(2013, "Lost connection to MySQL server during query (timed out)")
@@ -84,6 +85,7 @@ def console(ctl, monkeypatch):  # noqa: F811
         log.append("connect")
         return Conn(log, on)
     monkeypatch.setattr(sqlwire, "Wire", connect)
+    monkeypatch.setattr(pymysql, "connect", _no_way_round)
 
     def post(sql, **more):
         return c.post("/api/sql", headers=W, json={"service_id": sid, "sql": sql, **more})
@@ -728,6 +730,27 @@ def test_a_procedure_of_another_definer_is_cancelled(quiet, small, holder):
         assert [h for h in heard if "KILL" in h] == ["KILL SOFT QUERY 7"]
 
 
+def test_an_answer_that_takes_long_does_not_look_like_a_restart(monkeypatch):
+    """The cancel would be given up."""
+    clock = [100.0]
+    monkeypatch.setattr(sqlexec.time, "monotonic", lambda: clock[0])
+
+    class Slow:
+        def __init__(self, seconds):
+            self.seconds = seconds
+
+        def execute(self, sql):
+            self.up, clock[0] = clock[0] - 50, clock[0] + self.seconds     # the server started at 50
+
+        def fetchone(self):
+            return str(int(self.up)), None
+    before = sqlexec._identity(Slow(8), 7)
+    clock[0] += 60
+    assert sqlexec._same(before, sqlexec._identity(Slow(8), 7, later=True))
+    clock[0] += 60
+    assert not sqlexec._same(before, (170.0, None))
+
+
 TIMED_OUT = b"\xff" + struct.pack("<H", 1969) + b"#70100Query execution was interrupted (max_statement_time exceeded)"
 
 
@@ -768,12 +791,20 @@ def test_a_shorter_limit_of_the_statement_itself_is_an_ordinary_error(quiet, sma
 def test_the_server_is_told_the_limit_before_the_write(console):
     console("UPDATE t SET a=1", write=True)
     [limit] = [n for n, s in enumerate(console.log) if "max_statement_time" in s]
-    assert str(sqlexec.WRITE_S + 1) in console.log[limit] and "LEAST(@@max_statement_time" in console.log[limit], "a shorter limit of the server stays"
+    assert str(sqlexec.WRITE_S + sqlexec.GRACE_S) in console.log[limit] and "LEAST(@@max_statement_time" in console.log[limit], "a shorter limit of the server stays"
     assert limit < console.log.index("UPDATE t SET a=1")
 
 
+def test_a_galera_node_is_not_given_a_limit_of_its_own(console):
+    """It would end an ALTER TABLE there while the other nodes carry it out: two tables that differ (seen on MariaDB 11.8)."""
+    console.on["SHOW GLOBAL VARIABLES LIKE 'wsrep_on'"] = [("wsrep_on", "ON")]
+    console("ALTER TABLE t ADD b INT", write=True)
+    assert "ALTER TABLE t ADD b INT" in console.log and not [s for s in console.log if "max_statement_time" in s]
+
+
 MAY = ["GRANT ALL PRIVILEGES ON *.* TO `a`@`h` IDENTIFIED BY PASSWORD '*0' WITH GRANT OPTION", "GRANT PROCESS, CONNECTION ADMIN, READ_ONLY ADMIN ON *.* TO `a`@`h`", "GRANT CONNECTION ADMIN ON *.* TO `r1`"]
-MAY_NOT = ["GRANT PROCESS, SUPER ON *.* TO `a`@`h`", "GRANT ALL PRIVILEGES ON `d`.* TO `a`@`h`", "GRANT USAGE ON *.* TO `CONNECTION ADMIN`@`h`", "GRANT `CONNECTION ADMIN` TO `a`@`h`"]
+MAY_NOT = ["GRANT PROCESS, SUPER ON *.* TO `a`@`h`", "GRANT ALL PRIVILEGES ON `d`.* TO `a`@`h`", "GRANT USAGE ON *.* TO `CONNECTION ADMIN`@`h`", "GRANT `CONNECTION ADMIN` TO `a`@`h`",
+           "GRANT ALL PRIVILEGES ON `t`.* TO `x, CONNECTION ADMIN, ON *.* TO y`@`%`"]
 
 
 @pytest.mark.parametrize("grants, asks", [([g], False) for g in MAY] + [(MAY_NOT[1:] + MAY[2:], False), (MAY_NOT, True), ([], True)])
@@ -796,6 +827,8 @@ def test_the_screen_asks_before_it_runs_a_write_that_could_not_be_cancelled():
     js = (Path(sqlexec.__file__).parent / "static" / "app.js").read_text()
     ask = js[js.index("const ask = (e)"):js.index("send().catch(ask)")]
     assert "!e.detail?.no_cancel" in ask and "confirm(" in ask and ask.index("throw e") < ask.index("no_cancel_ok: true")
+    assert "#svc" not in ask[:ask.index("confirm(")] and "service_id" in js[js.index("const send = (more)"):js.index("const ask = (e)")]
+    assert "#svc" not in js[js.index("const send = (more)"):js.index("const ask = (e)")], "the list of servers can be changed while the question is open"
     assert all(w in ask for w in ("아직 실행하지 않았습니다", "CONNECTION ADMIN", "e.message"))
 
 

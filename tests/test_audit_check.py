@@ -111,6 +111,24 @@ def test_it_names_the_failed_sign_ins_that_hold_something_else_than_an_account(t
     assert PW not in out and "\x1b" not in out and "로그인 실패 기록 6건 중 3건" in out and "비밀번호를 바꾸" in out
 
 
+def test_broken_rows_do_not_hide_the_others(tmp_path, capsys):
+    db = _sign_ins(tmp_path)
+    db.insert("INSERT INTO audit_log(ts, actor, action, detail) VALUES ('x', 'a', 'auth.login-failed', NULL), (1e30, CAST(x'ff41' AS TEXT), 'auth.login-failed', '{\"ip\": \"\x9b31m\"}'), (1, 'adm', 'sql.write', '[1]')")
+    db.audit("adm", "sql.write", "\x1b[2J", {"sql": f"UPDATE t SET a='{PW}'"})
+    assert audit_check.main(["--data-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert [x.split()[0] for x in out.splitlines() if x.startswith("#")] == ["#10", "#11", "#1", "#2", "#7", "#8", "#9"] and not set(out) & {"\x1b", "\x9b"}
+    assert audit_check.main(["--data-dir", str(tmp_path), "--show", "9"]) == 0
+
+
+def test_a_damaged_copy_without_the_accounts_is_still_checked(tmp_path, capsys):
+    db = _sign_ins(tmp_path)
+    db.execute("PRAGMA foreign_keys=OFF")
+    db.execute("DROP TABLE users")
+    assert audit_check.main(["--data-dir", str(tmp_path)]) == 0
+    assert "로그인 실패 기록 6건 중 5건" in capsys.readouterr().out
+
+
 def test_the_name_of_a_failed_sign_in_can_be_shown_and_cannot_steer_the_terminal(tmp_path, capsys):
     _sign_ins(tmp_path)
     assert audit_check.main(["--data-dir", str(tmp_path), "--show", "1"]) == 0 and PW in capsys.readouterr().out

@@ -4,7 +4,7 @@
 
 Up to 1.2.0 the log kept the values of many SQL statements, and up to 1.2.1 whatever was typed as the user name of a sign-in that failed: a password among
 them if somebody typed one there. The log cannot be changed, and this does not try to: it opens the file read-only and says which rows to look at. --show
-prints one of them as it is stored."""
+prints one of them, only with control characters as escapes."""
 from __future__ import annotations
 
 import argparse
@@ -36,26 +36,36 @@ def _left(action: str, d: dict) -> list[str]:
 
 
 def _names(c: sqlite3.Connection) -> tuple[int, int]:
-    """Failed sign-ins: their number, and how many hold a name that no account has. The name itself is not printed."""
-    known = {r[0] for r in c.execute("SELECT username FROM users")} | {NO_ACCOUNT}
+    """Failed sign-ins: their number, and how many hold a name that no account has. The name itself is not printed. A damaged copy without the table of
+    accounts: every name counts."""
+    accounts = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").fetchone()
+    known = {r[0] for r in (c.execute("SELECT username FROM users") if accounts else ())} | {NO_ACCOUNT}
     seen = found = 0
     for id_, ts, actor, detail in c.execute("SELECT id, ts, actor, detail FROM audit_log WHERE action IN ('auth.login-failed', 'auth.login-throttled') ORDER BY id"):
         seen += 1
         if actor not in known:
             found += 1
-            print(f"#{id_} {_when(ts)} 로그인 실패: 계정에 없는 이름 | {detail or ''}")
+            print(_plain(f"#{id_} {_when(ts)} 로그인 실패: 계정에 없는 이름 | {detail or ''}"))
     return seen, found
 
 
 def _when(ts: float) -> str:
-    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "시각 모름"
+
+
+def _plain(text) -> str:
+    """For the terminal: what cannot be seen, control characters among them, as an escape. Other people typed some of it."""
+    return "".join(ch if ch.isprintable() else ch.encode("unicode_escape").decode() for ch in str(text))
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m dboc.audit_check", description="감사 로그에 SQL 문장의 값이나, 로그인 이름 칸에 잘못 넣은 값이 남아 있는지 확인합니다(읽기 전용)")
     ap.add_argument("--data-dir", help="Controller 데이터 폴더(기본: DBOC_DATA_DIR 또는 소스의 var/)")
     ap.add_argument("--db", help="확인할 SQLite 파일(백업 사본 등)")
-    ap.add_argument("--show", type=int, metavar="ID", help="이 번호의 기록을 저장된 그대로 출력합니다. 비밀번호가 화면에 보일 수 있습니다")
+    ap.add_argument("--show", type=int, metavar="ID", help="이 번호의 기록을 가리지 않고 출력합니다. 비밀번호가 화면에 보일 수 있습니다")
     a = ap.parse_args(argv)
     if a.db:
         path = Path(a.db)
@@ -68,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     # a copy without its -wal file is complete by itself; opened as immutable, nothing is created next to it. With one, SQLite may add its -shm index
     alone = "" if Path(f"{path}-wal").exists() else "&immutable=1"
     c = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro{alone}", uri=True, timeout=30)
+    c.text_factory = lambda b: b.decode("utf-8", "backslashreplace")        # one broken row must not hide the others
     try:
         if a.show is not None:
             row = c.execute("SELECT action, actor, detail FROM audit_log WHERE id=? AND (action LIKE 'sql.%' OR action IN ('auth.login-failed', 'auth.login-throttled'))",
@@ -75,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
             if not row:
                 print(f"#{a.show}: SQL 콘솔이나 로그인 실패의 기록이 아닙니다", file=sys.stderr)
                 return 1
-            print(row[2] if row[0].startswith("sql.") else f"입력한 이름: {row[1]!r}")      # anybody could type it: control characters stay harmless
+            print(_plain(row[2] if row[0].startswith("sql.") else f"입력한 이름: {row[1]}"))
             return 0
         seen = found = 0
         for id_, ts, actor, action, target, detail in c.execute("SELECT id, ts, actor, action, target, detail FROM audit_log WHERE action LIKE 'sql.%' ORDER BY id"):
@@ -84,9 +95,10 @@ def main(argv: list[str] | None = None) -> int:
                 d = json.loads(detail or "{}")
             except ValueError:
                 d = {"sql": detail}
+            d = d if isinstance(d, dict) else {"sql": detail}
             if left := _left(action, d):
                 found += 1
-                print(f"#{id_} {_when(ts)} {actor} {target}: {', '.join(left)} | {redact_sql(str(d.get('sql') or ''), False)}")
+                print(_plain(f"#{id_} {_when(ts)} {actor} {target}: {', '.join(left)} | {redact_sql(str(d.get('sql') or ''), False)}"))
         logins, names = _names(c)
     except sqlite3.Error as e:
         print(f"오류: 읽지 못했습니다({type(e).__name__}: {e})", file=sys.stderr)
@@ -100,6 +112,8 @@ def main(argv: list[str] | None = None) -> int:
     if not found and not names:
         return 0
     print("--show <번호>로 내용을 확인하고, 비밀번호가 보이면 그 비밀번호를 바꾸세요. 기록은 지우거나 고치지 않습니다.")
+    if names:
+        print("이름만으로는 누구의 비밀번호인지 알 수 없습니다. 감사 로그 화면에서 같은 IP가 바로 뒤에 로그인한 계정(auth.login)을 먼저 확인하세요.")
     print("같은 기록이 Controller 백업과 recovery/pre-reset-*, pre-restore-* 사본에도 있습니다(--db <파일>로 확인).")
     return 0
 

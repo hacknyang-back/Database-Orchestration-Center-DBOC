@@ -20,6 +20,7 @@ except ImportError:
     pass
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
@@ -122,6 +123,11 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         else:
             resp.headers["Cache-Control"] = "no-cache"
         return resp
+
+    @app.exception_handler(RequestValidationError)
+    async def not_valid(request: Request, e: RequestValidationError):
+        # the framework's own answer repeats what was typed; when that cannot be encoded, it goes to the server's log instead, a password too
+        return JSONResponse({"detail": [{k: x[k] for k in ("type", "loc", "msg")} for x in e.errors()]}, status_code=422)
 
     def user(request: Request) -> dict:
         u = svc.auth.session_user(request.cookies.get(COOKIE))

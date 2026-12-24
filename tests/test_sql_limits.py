@@ -61,7 +61,7 @@ class Server:
             while size and len(body) < size:
                 body += s.recv(size - len(body)) or b"\1" * size
             return body
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError, struct.error):
             s.settimeout(SECONDS)
             if "hello" in self.answers:
                 self.answers["hello"](self, s)
@@ -231,6 +231,68 @@ def test_rows_without_end_do_not_fill_the_memory_of_the_collector(server):
     srv = server({"SELECT c": flood(b"\2xy", ROWS)})
     r, _ = ask(srv, 5)
     assert isinstance(r, sqlexec.SQLError) and r.code == 2013 and srv.sent < 8 * MIB, (r, srv.sent / MIB)
+
+
+def test_long_names_of_columns_do_not_fill_the_memory_of_a_write(server):
+    """Its rows are thrown away, but the driver keeps every column."""
+    def names(v, s):
+        v.send(s, packets([b"\xfc\x20\x4e"]))
+        column = b"\3def\0\0\0\xfd" + (15 * MIB).to_bytes(3, "little") + b"n" * 15 * MIB + b"\0" + COLUMN[-13:]
+        for n in range(2, 300):
+            v.send(s, packets([column], n))
+    srv = server({**MAY, "CALL": names})
+    r, _ = write(srv, 5)
+    assert isinstance(r, sqlexec.ResultUnknown) and srv.sent < 64 * MIB, (r, srv.sent / MIB)
+
+
+def test_the_answers_of_one_session_share_their_size_and_can_share_their_time(server):
+    """A look of the collector at ProxySQL is eleven statements, and all of their results are kept."""
+    big = result(*[b"\xfd" + (MIB).to_bytes(3, "little") + b"x" * MIB] * 9)
+    srv = server({"SELECT": big})
+    r, _ = timed(sqlexec._session, *srv.at, "u", "p", ["SELECT 1"] * 11, 5)
+    assert isinstance(r, sqlexec.SQLError) and r.code == 2013 and len(srv.heard) <= 5, (r, len(srv.heard))
+
+    def later(v, s):
+        time.sleep(.4)
+        v.send(s, result(b"\1x"))
+    r, took = timed(sqlexec._session, *server({"SELECT": later}).at, "u", "p", ["SELECT 1"] * 11, 5, time.monotonic() + 1)
+    assert isinstance(r, sqlexec.SQLError) and took < 2, (r, took)
+
+
+def test_a_read_that_does_not_notice_its_end_is_ended_from_outside(server, short, monkeypatch):
+    """TLS 1.3: a server can send new tickets for ever, and the library reads them all in one call that never comes back to us."""
+    from dboc import sqlwire
+
+    def deaf(self, readinto):
+        def read(buf):
+            self._sock.settimeout(60)
+            self._busy = True
+            return readinto(buf)
+        return read
+    monkeypatch.setattr(sqlwire.Wire, "_in_time", deaf)
+    r, took = read(server({"SELECT c": lambda v, s: time.sleep(SECONDS)}))
+    assert isinstance(r, sqlexec.SQLError) and took < 4, (r, took)
+
+
+INT = COLUMN[:-6] + b"\3" + COLUMN[-5:]         # a column of whole numbers
+
+
+@pytest.mark.parametrize("answer", [packets([b"\1", INT, END, b"\3abc", END]), packets([b"\1", COLUMN, END, b"\2\xff\xfe", END]), packets([b""]), packets([b"\xfb/etc/passwd"]),
+                                    packets([b"\1", COLUMN, END, b"\1x", b"\xfe\0\0\x0a\0", b"\xff" + struct.pack("<H", 1213) + b"#40001Deadlock"])],
+                         ids=["no number", "no text", "nothing", "send me a file", "a second result that fails"])
+def test_an_answer_that_makes_no_sense_is_an_ordinary_error(server, answer):
+    srv = server({**MAY, "SELECT c": answer, "SELECT 1": answer, "CALL": answer})
+    for r, _ in (ask(srv, 2), timed(sqlexec._session, *srv.at, "u", "p", ["SELECT 1"], 2), write(srv, 2)):
+        assert isinstance(r, sqlexec.SQLError), repr(r)
+    assert isinstance(r, sqlexec.ResultUnknown) or r.code == 1213, "the write was sent"
+
+
+@pytest.mark.parametrize("at", ["hello", "SHOW GRANTS", "SELECT VARIABLE_VALUE"])
+def test_nonsense_before_a_write_does_not_call_it_unknown(server, at):
+    bad = (lambda v, s: v.send(s, packets([b"\x0ax\0"], 0))) if at == "hello" else packets([b"\1", INT, END, b"\3abc", END])
+    srv = server({**MAY, at: bad})
+    r, _ = write(srv)
+    assert isinstance(r, sqlexec.SQLError) and not isinstance(r, sqlexec.ResultUnknown) and not [h for h in srv.heard if h.startswith("CALL")], repr(r)
 
 
 @pytest.mark.parametrize("warnings", [flood(b"\2xy", ROWS), COLUMNS, slow_rows], ids=["rows", "columns", "slowly"])
