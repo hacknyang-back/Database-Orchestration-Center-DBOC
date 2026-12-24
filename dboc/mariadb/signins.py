@@ -6,10 +6,14 @@ that is not in the folder cannot be loaded, and MariaDB takes no name with a pat
 the files that a later package update brings. That works at once, without a restart, unless the running server has loaded one before.
 
 - Kept are the ones that only answer a challenge. Everything else that is a client plugin goes, also one that nobody has heard of yet.
+- mysql_old_password is part of mariadbd and stays: it answers a challenge too, with an old and weak method, but never sends the password.
+- The folder is the one that the running server names. The ones of its option files, its command line and the package are done as well, so that the collector, which cannot
+  ask the server, looks at no folder that the job has left out.
 - The programs on the server (mariadb, mariadb-dump) use another folder and are not touched.
 - Back: dpkg-divert --local --rename --remove <file>."""
 from __future__ import annotations
 
+import sqlite3
 import time
 
 from ..db import Database, jdumps, jloads
@@ -22,7 +26,11 @@ LEFT, LOADED = "clear_sign_ins", "clear_sign_ins_loaded"            # names of o
 RUN_S = 30
 
 # client_plugins FOLDER: the ones there that are not known to answer a challenge only. Also part of the collector's script, which runs without root.
+# client_only FILE: not a plugin of the server that has the client library in it. folders: of the package, the option files and the command line.
 LIST = r"""
+client_only() {
+  LC_ALL=C grep -qaF _mysql_client_plugin_declaration_ "$1" 2>/dev/null && ! LC_ALL=C grep -qaE '_(maria|mysql)_plugin_declarations_' "$1" 2>/dev/null
+}
 client_plugins() {
   for f in "$1"/*.so; do
     [ -e "$f" ] || [ -L "$f" ] || continue
@@ -30,51 +38,72 @@ client_plugins() {
     case $n in
       client_ed25519|parsec) continue;;
       @KNOWN@) ;;
-      *) LC_ALL=C grep -qaF _mysql_client_plugin_declaration_ "$f" 2>/dev/null || continue;;
+      *) client_only "$f" || continue;;
     esac
     echo "$n"
   done
 }
-""".replace("@KNOWN@", "|".join(SHOWING))
+folders() {
+  echo @FOLDER@
+  { my_print_defaults --mysqld </dev/null; tr '\0' '\n' <"/proc/$(systemctl show mariadb -p MainPID | sed -n 's/^MainPID=//p')/cmdline"; } 2>/dev/null |
+    sed -n 's/^--plugin[-_]dir=\(\/.*\)$/\1/p'
+}
+all_left() {
+  while read -r d; do [ ! -d "$d" ] || client_plugins "$d"; done | sort -u | tr '\n' ' '
+}
+""".replace("@KNOWN@", "|".join(SHOWING)).replace("@FOLDER@", PLUGIN_DIR)
 
 # As root. The last lines say what is still there and what the running server has in memory.
 SCRIPT = LIST + r"""
-d=$(mariadb --batch --skip-column-names --protocol=socket --skip-ssl -e 'SELECT @@plugin_dir' </dev/null 2>/dev/null)
-d=${d%/}
-[ -n "$d" ] && [ -d "$d" ] || d=@FOLDER@
-[ -d "$d" ] || { echo "error=플러그인 폴더 $d 없음"; exit 0; }
+pid=$(systemctl show mariadb -p MainPID | sed -n 's/^MainPID=//p'); pid=${pid:-0}
+own=
+if [ "$pid" -gt 0 ]; then
+  own=$(mariadb --batch --skip-column-names --protocol=socket --skip-ssl -e 'SELECT @@plugin_dir' </dev/null 2>/dev/null)
+  case $own in /*) ;; *) echo "error=실행 중인 MariaDB에 플러그인 폴더를 묻지 못함"; exit 0;; esac
+fi
 command -v dpkg-divert >/dev/null || { echo "error=dpkg-divert 없음"; exit 0; }
-for n in @ALL@ $(client_plugins "$d"); do
-  p=$d/$n.so
-  if [ -e "$p" ] || [ -L "$p" ]; then       # it came back although one is put aside already
-    if [ -e "$p.dboc-off" ] || [ -L "$p.dboc-off" ]; then mv "$p" "$p.dboc-off-$(date +%s)" 2>&1 | sed 's/^/note=/'; fi
-  fi
-  dpkg-divert --quiet --local --rename --add --divert "$p.dboc-off" "$p" 2>&1 | sed 's/^/note=/'
-done
-echo "dir=$d"
-echo "left=$(client_plugins "$d" | tr '\n' ' ')"
-pid=$(systemctl show mariadb -p MainPID | sed -n 's/^MainPID=//p')
+dirs=$( { folders; [ -z "$own" ] || printf '%s\n' "$own"; } | sed 's/\/*$//' | sort -u)
+aside() {           # a file that is there already is kept, under a name with the time
+  if [ -e "$1.dboc-off" ] || [ -L "$1.dboc-off" ]; then mv "$1" "$1.dboc-off-$(date +%s)"; else mv "$1" "$1.dboc-off"; fi 2>&1 | sed 's/^/note=/'
+}
+while read -r d; do
+  [ -d "$d" ] || continue
+  for n in @ALL@ $(client_plugins "$d"); do
+    p=$d/$n.so
+    if [ -e "$p" ] || [ -L "$p" ]; then       # it came back although one is put aside already
+      if [ -e "$p.dboc-off" ] || [ -L "$p.dboc-off" ]; then aside "$p"; fi
+    fi
+    dpkg-divert --quiet --local --rename --add --divert "$p.dboc-off" "$p" 2>&1 </dev/null | sed 's/^/note=/'
+    if [ -e "$p" ] || [ -L "$p" ]; then aside "$p"; fi      # known to dpkg already, and moved back by hand or never moved
+    [ "$(dpkg-divert --truename "$p" 2>/dev/null </dev/null)" != "$p" ] || echo "loose=$n"
+  done
+done <<END
+$dirs
+END
+echo "dir=${own:-$(folders | tail -n 1)}"
+echo "dirs=$(printf '%s\n' "$dirs" | tr '\n' ':')"
+echo "left=$(printf '%s\n' "$dirs" | all_left)"
 echo "since=$(systemctl show mariadb -p ActiveEnterTimestamp | sed -n 's/^ActiveEnterTimestamp=//p')"
-echo "pid=${pid:-0}"
-if [ "${pid:-0}" -gt 0 ]; then
+echo "pid=$pid"
+if [ "$pid" -gt 0 ]; then
   maps=$(cat "/proc/$pid/maps") && [ -n "$maps" ] || { echo "error=실행 중인 MariaDB의 메모리 목록을 읽지 못함"; exit 0; }
   echo "loaded=$(printf '%s\n' "$maps" | sed -n 's/^[^\/]*\(\/.*\)$/\1/p' | sort -u | while read -r f; do
     n=${f##*/}
-    case $n in *.so*) n=${n%%.so*};; *) continue;; esac
+    case $n in libmariadb.so*|libmariadbclient.so*|libmysqlclient.so*|libmaodbc.so*) continue;; *.so*) n=${n%%.so*};; *) continue;; esac
     case $n in
       client_ed25519|parsec) ;;
       @KNOWN@) echo "$n";;
-      *) if LC_ALL=C grep -qaF _mysql_client_plugin_declaration_ "$f" 2>/dev/null; then echo "$n"; fi;;
+      *) if client_only "$f"; then echo "$n"; fi;;
     esac
   done | sort -u | tr '\n' ' ')"
 else
   echo "loaded="
 fi
 echo done=1
-""".replace("@KNOWN@", "|".join(SHOWING)).replace("@ALL@", " ".join(SHOWING)).replace("@FOLDER@", PLUGIN_DIR)
+""".replace("@KNOWN@", "|".join(SHOWING)).replace("@ALL@", " ".join(SHOWING))
 
 COLLECT = LIST + f"""
-[ -d {PLUGIN_DIR} ] && echo "{LEFT}=$(client_plugins {PLUGIN_DIR} | tr '\\n' ' ')"
+echo "{LEFT}=$(folders | all_left)"
 """
 
 
@@ -95,13 +124,21 @@ async def put_aside(ctx: JobContext, m: dict) -> str:
         raise StepFailed(f"{name}: 비밀번호를 그대로 보내는 로그인 방식을 막지 못했습니다 — {kv.get('error') or r.stderr.strip()[-300:] or f'exit {r.exit_status}'}",
                          f"{notes} 이 서버에서 sudo와 dpkg-divert가 되는지 확인하고 다시 실행하세요".strip())
     left, loaded = kv["left"].split(), kv["loaded"].split()
-    record(ctx.db, m["host_id"], LEFT, left)
-    record(ctx.db, m["host_id"], LOADED, {"names": loaded, "pid": kv["pid"], "since": kv["since"]})
+    try:
+        record(ctx.db, m["host_id"], LEFT, left)
+        record(ctx.db, m["host_id"], LOADED, {"names": loaded, "pid": kv["pid"], "since": kv["since"]})
+    except sqlite3.Error as e:          # only what the screen shows until the collector looks again: no reason to stop a role change halfway
+        ctx.log("warn", f"{name}: 확인한 것을 저장하지 못했습니다({e})")
     if left:
         raise StepFailed(f"{name}: 비밀번호를 그대로 보내는 로그인 방식이 남아 있습니다 — {', '.join(left)} ({kv['dir']})", f"{notes} 이 파일을 치우지 못한 이유를 고치고 다시 실행하세요".strip())
+    if loose := [v for k, v in pairs if k == "loose"]:
+        raise StepFailed(f"{name}: 비밀번호를 그대로 보내는 로그인 방식의 파일은 치웠지만 dpkg에 등록하지 못해, 패키지를 업데이트하면 돌아옵니다 — {', '.join(dict.fromkeys(loose))}",
+                         f"{notes} 이 이유를 고치고 다시 실행하세요".strip())
     if loaded:
         raise StepFailed(f"{name}: {_LOADED.format(', '.join(loaded))}", _RESTART)
-    return f"{name}: 비밀번호를 그대로 보내는 로그인 방식을 쓸 수 없음 ({kv['dir']})"
+    if kv["pid"] == "0":                # it may name another folder when it runs
+        raise StepFailed(f"{name}: MariaDB가 꺼져 있어 어느 폴더를 쓰는지 확인하지 못했습니다. 설정 파일과 패키지의 폴더에서는 치웠습니다", "이 서버의 MariaDB를 시작한 뒤 다시 실행하세요")
+    return f"{name}: 비밀번호를 그대로 보내는 로그인 방식을 쓸 수 없음 ({kv['dir']})" + (f" — dpkg-divert의 말: {notes}" if notes else "")
 
 
 _LOADED = "비밀번호를 그대로 보내는 로그인 방식({})을 실행 중인 MariaDB가 이미 읽어 들였습니다. 파일은 치웠지만 다시 시작할 때까지 쓸 수 있습니다"

@@ -33,6 +33,7 @@ ASK_S = 15              # one question over SSH, connection included
 REFUSED_S = 30          # between two questions about a server that is refused
 UNREAD_S = 60           # between two about one that could not be read yet
 NO_TLS_S = 60           # between two about one that has no TLS by its own word, and shows a certificate
+ROUNDS = 2              # a server that starts again while its certificate is being read shows a third one
 AT_ONCE = 4             # questions at the same time, besides the connections of jobs and the collector
 TURN_S = 45             # how long a question waits for its turn. Nobody waits that long for the answer
 
@@ -73,7 +74,8 @@ class Busy(Exception):
 class Question:
     """One question to one server. It has its own time: whoever needs the answer waits for it as long as he can, and leaves it to the others then."""
     def __init__(self):
-        self.answered, self.answer = threading.Event(), None         # a fingerprint, or why there is none
+        self.answered = threading.Event()
+        self.answer: str | Untrusted = Untrusted("서버의 인증서를 확인하지 못했습니다. 다음에 접속할 때 다시 확인합니다")     # until there is a fingerprint, whatever happens
 
 
 class Trust:
@@ -89,16 +91,16 @@ class Trust:
         if r is None:                   # not a registered server
             return make(None, None)
         pin = self._expected(r, until)
-        try:
-            wire = make(pin, (lambda: self._cleared(r)) if r["error"] else None)
-        except OtherCertificate as e:
-            new = self._ask(r, until, not_=pin)
-            if new == pin:
-                raise self._refuse(r, self._stranger(e.seen, pin)) from None
+        met = (lambda: self._cleared(r)) if r["error"] else None
+        for left in range(ROUNDS, -1, -1):
             try:
-                wire = make(new or None, lambda: self._cleared(r))
-            except OtherCertificate as e2:
-                raise self._refuse(r, self._stranger(e2.seen, new)) from None
+                wire = make(pin, met)
+                break
+            except OtherCertificate as e:
+                new = pin if not left else self._ask(r, until, not_=pin)
+                if new == pin:
+                    raise self._refuse(r, self._stranger(e.seen, pin)) from None
+                pin, met = new or None, lambda: self._cleared(r)
         if r["fingerprint"] == NO_TLS and wire.seen and time.time() - r["checked_at"] > NO_TLS_S:      # it may have TLS now
             self._later(r)
         return wire
@@ -132,7 +134,7 @@ class Trust:
                 break
             if joined and not_ is not None and q.answer == not_:       # it may have been asked before the certificate changed
                 continue
-            if isinstance(q.answer, Exception):
+            if not isinstance(q.answer, str):
                 raise Untrusted(str(q.answer))
             return q.answer
         else:
@@ -150,26 +152,28 @@ class Trust:
                 q.answer = now["fingerprint"]
             elif now["error"] and now["known"] and time.time() - now["error_at"] < (REFUSED_S if now["fingerprint"] else UNREAD_S):
                 q.answer = Untrusted(now["error"])
-            if q.answer is not None:
-                q.answered.set()
+            else:
+                threading.Thread(target=self._find_out, args=(q, key, now), name="db-cert", daemon=True).start()
+                self._open[key] = q
                 return q, False
-            threading.Thread(target=self._find_out, args=(q, key, now), name="db-cert", daemon=True).start()
-            self._open[key] = q
+            q.answered.set()
             return q, False
 
     def _find_out(self, q: Question, key: tuple, r: dict):
         try:
-            fp = self._read(r, ASK_S)
-            self._store(r, r, fp)
-            q.answer = fp
-        except Busy:
-            q.answer = Untrusted("다른 서버들의 인증서를 확인하느라 이 서버의 차례가 오지 않았습니다. 다음에 접속할 때 다시 확인합니다")
-        except Unread as e:
-            q.answer = self._refuse(r, f"서버의 인증서가 고정한 것과 다르거나 달랐는데, 지금 것을 서버에서 확인하지 못해 접속하지 않습니다({e}). {'' if self._proxy(r) else RESTART + ' '}"
-                                       f"할 일: {e.todo}. {_AGAIN}" if r["fingerprint"] else f"인증서를 읽지 못했습니다({e}). 할 일: {e.todo}. {_AGAIN}")
+            try:
+                fp = self._read(r, ASK_S)
+            except Busy:
+                q.answer = Untrusted("다른 서버들의 인증서를 확인하느라 이 서버의 차례가 오지 않았습니다. 다음에 접속할 때 다시 확인합니다")
+            except Unread as e:
+                q.answer = Untrusted(f"서버의 인증서를 확인하지 못했습니다({e})")        # holds also when the database cannot be read below
+                q.answer = self._refuse(r, f"서버의 인증서가 고정한 것과 다르거나 달랐는데, 지금 것을 서버에서 확인하지 못해 접속하지 않습니다({e}). {'' if self._proxy(r) else RESTART + ' '}"
+                                           f"할 일: {e.todo}. {_AGAIN}" if r["fingerprint"] else f"인증서를 읽지 못했습니다({e}). 할 일: {e.todo}. {_AGAIN}")
+            else:
+                self._store(r, r, fp)
+                q.answer = fp
         except Exception as e:          # noqa: BLE001 — also a Controller that is stopping
             log.warning("certificate of %s:%s not found out: %r", r["address"], r["port"], e)
-            q.answer = Untrusted("서버의 인증서를 확인하지 못했습니다")
         finally:
             with self._guard:
                 self._open.pop(key, None)

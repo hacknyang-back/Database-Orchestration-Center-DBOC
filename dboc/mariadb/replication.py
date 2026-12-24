@@ -827,7 +827,7 @@ async def _guard_plan(ctx: JobContext) -> dict:
     ms = members(ctx.db, cl["id"])
     return {"summary": f"{cl['name']}: Primary인 척하는 서버에 복제 계정의 비밀번호를 그대로 보내지 않게 함",
             "changes": [{"kind": "file", "path": f"{signins.PLUGIN_DIR}/<이름>.so", "detail": f"{m['host_name']}: 비밀번호를 그대로 보내는 로그인 플러그인({', '.join(signins.SHOWING)})을 "
-                                                                                          "dpkg-divert로 <이름>.so.dboc-off로 옮김. 패키지를 업데이트해도 유지됨"} for m in ms],
+                                                                                          "dpkg-divert로 <이름>.so.dboc-off로 옮김. 패키지를 업데이트해도 유지됨. plugin_dir을 바꿨다면 그 폴더에서도 함"} for m in ms],
             "data_impact": "없음", "downtime": "없음 (MariaDB를 다시 시작하지 않고 복제도 멈추지 않음)",
             "notes": ["dboc_repl은 이 방식을 쓰지 않으므로 복제에는 영향이 없습니다. 서버의 mariadb, mariadb-dump 명령은 다른 폴더를 씁니다.",
                       "이 MariaDB가 FEDERATED나 Spider 테이블로 PAM 계정에 접속한다면 그 접속은 되지 않게 됩니다.",

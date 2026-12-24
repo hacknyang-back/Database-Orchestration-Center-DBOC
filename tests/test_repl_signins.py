@@ -3,12 +3,14 @@ The script runs for real (sh, dpkg-divert with its own database); what MariaDB d
 import mmap
 import os
 import shutil
+import sqlite3
 import subprocess
 
 import pytest
 
 from dboc.jobs import PlanBlocked
 from dboc.mariadb import signins
+import fakes
 from fakes import lab  # noqa: F401
 
 CLIENT = b"\x7fELF _mysql_client_plugin_declaration_ \xff"
@@ -26,10 +28,11 @@ class Box:
             (tmp / "real" / f"{n}.so").write_bytes(CLIENT)
             (self.dir / f"{n}.so").symlink_to(f"../real/{n}.so")        # as Ubuntu has them
         (self.dir / "server_audit.so").write_bytes(b"\x7fELF no client \xff")
-        self.real, self.tell = tmp / "real", str(self.dir)
+        self.real, self.tell, self.conf, self.std = tmp / "real", None, None, self.dir     # plugin_dir as the running server and as its option files say it; the folder of the package
 
     def run(self, script=signins.SCRIPT):
-        for name, text in (("mariadb", f"echo {self.tell}/"), ("systemctl", f'case "$*" in *MainPID*) echo MainPID={self.pid};; *) echo ActiveEnterTimestamp=Fri;; esac')):
+        script = script.replace(signins.PLUGIN_DIR, str(self.std))
+        for name, text in (("mariadb", f"echo {self.tell or self.std}/" if self.pid else "exit 1"), ("my_print_defaults", f"echo --plugin-dir={self.conf}" if self.conf else "exit 0"), ("systemctl", f'case "$*" in *MainPID*) echo MainPID={self.pid};; *) echo ActiveEnterTimestamp=Fri;; esac')):
             (self.bin / name).write_text(f"#!/bin/sh\n{text}\n")
             (self.bin / name).chmod(0o755)
         r = subprocess.run(["sh", "-s"], input=script, capture_output=True, text=True,
@@ -50,7 +53,7 @@ def box(tmp_path):
 
 def test_script_puts_every_sign_in_aside_that_may_show_the_password(box):
     out = box.run()
-    assert out == {"dir": str(box.dir), "left": "", "since": "Fri", "pid": "0", "loaded": "", "done": "1"}
+    assert out == {"dir": str(box.dir), "dirs": f"{box.dir}:", "left": "", "since": "Fri", "pid": "0", "loaded": "", "done": "1"}
     assert [n for n in box.there() if n.endswith(".so")] == ["client_ed25519.so", "parsec.so", "server_audit.so"]
     assert (box.dir / "dialog.so.dboc-off").read_bytes() == CLIENT
     before = box.there()
@@ -91,17 +94,65 @@ def test_script_does_not_call_unreadable_memory_clean(box):
 
 
 def test_script_reports_what_it_could_not_move(box):
-    (box.bin / "dpkg-divert").write_text("#!/bin/sh\necho clash; exit 2\n")
-    (box.bin / "dpkg-divert").chmod(0o755)
+    for n, text in (("dpkg-divert", '[ "$1" = --truename ] && echo "$2" || echo clash; exit 2'), ("mv", "echo no >&2; exit 1")):
+        (box.bin / n).write_text(f"#!/bin/sh\n{text}\n")
+        (box.bin / n).chmod(0o755)
     out = box.run()
-    assert out["left"].split() == ["caching_sha2_password", "dialog", "gssapi_new", "mysql_clear_password", "sha256_password"] and out["note"] == "clash"
+    assert out["left"].split() == ["caching_sha2_password", "dialog", "gssapi_new", "mysql_clear_password", "sha256_password"] and out["note"] in ("clash", "no")
+    (box.bin / "mv").unlink()
+    out = box.run()
+    assert out["left"] == "" and out["loose"] and out["done"] == "1"        # a package update would bring them back
 
 
 def test_collector_sees_the_same_without_root(box):
-    seen = lambda: box.run(signins.COLLECT.replace(signins.PLUGIN_DIR, str(box.dir))).get(signins.LEFT)
+    seen = lambda: box.run(signins.COLLECT).get(signins.LEFT)
     assert "dialog" in seen().split() and "client_ed25519" not in seen().split()
     box.run()
     assert seen() == ""
+
+
+def test_script_and_collector_look_at_the_same_folders(box, tmp_path):
+    """plugin_dir is another one: both are done, and the collector finds nothing that the job has left."""
+    other = tmp_path / "other"
+    shutil.copytree(box.dir, other, symlinks=True)
+    box.std, box.tell, box.pid = tmp_path / "nothing", str(other), os.getpid()
+    out = box.run()
+    assert out["dir"].rstrip("/") == str(other) and out["left"] == "" and not (other / "dialog.so").exists() and (box.dir / "dialog.so").is_symlink()
+    box.std, box.conf = box.dir, str(other)
+    assert "dialog" in box.run(signins.COLLECT)[signins.LEFT].split()
+    out = box.run()
+    assert out["left"] == "" and box.run(signins.COLLECT)[signins.LEFT] == ""
+    (other / "dialog.so").write_bytes(CLIENT)
+    assert box.run(signins.COLLECT)[signins.LEFT].split() == ["dialog"]
+
+
+def test_script_does_not_guess_the_folder_of_a_running_server(box):
+    box.pid, box.tell = os.getpid(), "ERROR"
+    out = box.run()
+    assert "done" not in out and "묻지 못함" in out["error"] and (box.dir / "dialog.so").exists()
+
+
+@pytest.mark.parametrize("how", ["moved back by hand", "stopped before the file was moved"])
+def test_script_repairs_a_diversion_whose_file_has_its_old_name(box, how):
+    """dpkg-divert writes its list first and moves the file then; and it does nothing about a diversion that it knows."""
+    box.run()
+    (box.dir / "dialog.so.dboc-off").rename(box.dir / "dialog.so")
+    assert box.run()["left"] == "" and (box.dir / "dialog.so.dboc-off").read_bytes() == CLIENT and not (box.dir / "dialog.so").exists()
+
+
+def test_the_client_library_and_a_plugin_of_the_server_that_uses_it_are_no_sign_in(box):
+    both = b"\x7fELF _maria_plugin_declarations_ _mysql_client_plugin_declaration_ \xff"
+    (box.dir / "ha_other.so").write_bytes(both)
+    (box.real / "libmariadb.so.3").write_bytes(CLIENT)
+    maps = []
+    for p in (box.dir / "ha_other.so", box.real / "libmariadb.so.3"):
+        with open(p, "rb") as f:
+            maps.append(mmap.mmap(f.fileno(), 0, prot=mmap.PROT_READ))
+    box.pid = os.getpid()
+    out = box.run()
+    assert out["loaded"] == out["left"] == "" and (box.dir / "ha_other.so").exists()
+    for m in maps:
+        m.close()
 
 
 # ---- jobs (stand-in servers) ----------------------------------------------------------------------------
@@ -188,3 +239,28 @@ def test_over_http(lab):
     r = lab.api("POST", f"/api/clusters/{lab.cid}/repl-guard", {})
     assert r.status_code == 200 and lab.job(r.json()["id"])["status"] == "awaiting-approval"
     assert "dpkg-divert" in str(lab.job(r.json()["id"])["plan"])
+
+
+def test_a_server_that_is_down_is_not_called_protected(lab):
+    lab.cluster()
+    lab.n["db-03"].up = False
+    j = lab.go("repl-guard", cluster_id=lab.cid)
+    assert j["status"] == "failed" and "꺼져 있어" in j["log"] + str(j["result"]) and lab.n["db-02"].plugins == []
+
+
+def test_a_role_change_goes_on_when_the_finding_cannot_be_stored(lab, monkeypatch):
+    lab.cluster()
+
+    def full(*_):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(signins, "record", full)
+    j = lab.switchover("db-02")
+    assert j["status"] == "succeeded" and "저장하지 못했습니다" in j["log"], j
+
+
+def test_files_that_a_package_update_would_bring_back_are_not_called_protected(lab, monkeypatch):
+    lab.cluster()
+    put = fakes.Ssh._put_aside
+    monkeypatch.setattr(fakes.Ssh, "_put_aside", lambda self: put(self).replace("done=1", "loose=dialog\ndone=1"))
+    j = lab.go("repl-guard", cluster_id=lab.cid)
+    assert j["status"] == "failed" and "업데이트하면 돌아옵니다" in j["log"] + str(j["result"])

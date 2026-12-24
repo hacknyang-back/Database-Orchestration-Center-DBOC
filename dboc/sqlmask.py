@@ -53,129 +53,226 @@ def tokens(stmt: str) -> list[tuple[str, str]] | None:
 
 
 # ---- may a server that nobody vouches for see it? ----------------------------------------------------------------------
-# Another reading than the one above: it never gives up, and what MariaDB carries out of a comment (/*! */) counts. Each alternative ends for certain, so it is linear.
-_LEX_RE = re.compile(r"""(?P<space>[ \t\r\n\f\v]+ | /\*(?!M?!).*?(?:\*/|\Z) | (?:\#|--(?=[\x00-\x20]|\Z))[^\n]* | /\*M?!\d* | \*/)
-    | (?P<text>'(?:[^'\\]+|\\.|'')*(?:'|\\?\Z) | "(?:[^"\\]+|\\.|"")*(?:"|\\?\Z))
+# Another reading than the one above: it never gives up, and what MariaDB carries out of a comment (/*! */) counts. Each alternative ends for certain, so it
+# is linear. In doubt a statement is refused: that costs a person a look at the certificate, and the opposite costs a password.
+_LEX = r"""(?P<space>[ \t\r\n\f\v]+ | /\*(?!M?!).*?(?:\*/|\Z) | (?:\#|--(?=[\x00-\x20]|\Z))[^\n]* | /\*M?!\d* | \*/)
+    | (?P<text>%s)
     | (?P<word>`(?:[^`]+|``)*(?:`|\Z) | [\w$]+)
-    | (?P<mark>:=|<=>|<>|!=|.)""", re.S | re.X)
-_KEY_RE = re.compile(r"(?:.*_)?(?:PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|SST_AUTH|PWD)", re.S)         # password, monitor_password; not password_expired
-_HASH_RE = re.compile(r"\*[0-9A-F]{40}|\$\w{1,8}\$.{20,}", re.I | re.S)                # of MariaDB, of an application (bcrypt and the like)
-_ACCOUNT_HASH_RE = re.compile(r"\*[0-9A-F]{40}|[A-Za-z0-9+/]{43}|P\d.{20,}", re.I | re.S)       # after BY PASSWORD and USING: of ed25519 and parsec too
+    | (?P<mark>:=|<=>|<>|!=|<=|>=|.)"""
+_LEX_RE = re.compile(_LEX % r"""'(?:[^'\\]+|\\.|'')*(?:'|\\?\Z) | "(?:[^"\\]+|\\.|"")*(?:"|\\?\Z)""", re.S | re.X)
+_LEX_PLAIN_RE = re.compile(_LEX % r"""'(?:[^']+|'')*(?:'|\Z) | "(?:[^"]+|"")*(?:"|\Z)""", re.S | re.X)       # sql_mode NO_BACKSLASH_ESCAPES
+_KEY_RE = re.compile(r"passw|passphrase|passcode|(?:^|_)pass\d*(?:_|$)|pwd|(?:^|_)pw\d*(?:_|$)|credential|sst_auth|authentication_string|비밀번호|비번|암호", re.I)
+# what follows the word tells that it is a fact about the password
+_ABOUT_RE = re.compile(r"(?:_(?:expired?|expires|expiry|expiration|lifetime|required|resets?|changed|updated|created|modified|at|on|date|time|count|errors?|attempts?|policy|length|len|"
+                       r"min|max|validation|version|algorithm|algo|enabled|failures|token|days?|age))+$", re.I)
+_PLUGINS = frozenset("MYSQL_NATIVE_PASSWORD MYSQL_OLD_PASSWORD MYSQL_CLEAR_PASSWORD CACHING_SHA2_PASSWORD SHA256_PASSWORD".split())
+_HASH_RE = re.compile(r"\*[0-9A-F]{40}|\$\w{1,8}\$.{20,}|\$\w{1,3}\$(?:\d\d\$)?%", re.I | re.S)       # of MariaDB, of an application (bcrypt and the like), a pattern for these
+_NAME_RE = re.compile(r"[\w$%.\-]{1,80}")                                               # a text that can be the name of a setting, or a pattern for one
+_VALUE_RE = re.compile(r"(?:^|_)(?:value|val|priv)$", re.I)                             # the name of the setting stands elsewhere in the statement
 _HINT_RE = re.compile(r"pass|identified|credential|sst_auth|pwd", re.I)
-_TABLE_RE = re.compile(r"servers|global_priv|sql_users|\buser\b", re.I)                  # _SETTINGS: a row can stand there without the name of a column
-_EQUALS = frozenset(("=", ":=", ":", "<=>", "<>", "!="))
-_STOPS = frozenset("WHERE AND OR FROM LIMIT ORDER GROUP HAVING ON THEN ELSE END UNION".split())
-_SETTINGS = frozenset("SERVERS USER GLOBAL_PRIV MYSQL_USERS PGSQL_USERS".split())           # tables of the servers themselves, where a password can stand in a row
-_FOREIGN = frozenset("CONNECTION OPTION_LIST SPIDER FEDERATED CONNECT".split())             # tables that sign in somewhere else
+_MAY_RE = re.compile(r"pass|pwd|pw\d*(?![a-z])|identified|credential|sst_auth|authentication_string|://|비밀번호|비번|암호|servers|global_priv|sql_users", re.I)
+_SIGN_IN_RE = re.compile(r"identified\s+(?:by|via|with)\b|set\s+password|master_password", re.I)
+_COMPARES = frozenset(("=", ":=", "<=>", "<>", "!=", "<", ">", "<=", ">=", "LIKE"))
+_BEFORE_NAME = frozenset(("", ",", "(", "&", "|", "!", "SET", "WHERE", "AND", "OR", "XOR", "NOT", "ON", "HAVING", "WHEN", "BY", "SELECT", "UPDATE", "IF"))
+_AFTER_VALUE = frozenset(("", ",", ")", ";", "&", "|", "AND", "OR", "XOR", "WHERE", "THEN", "ORDER", "GROUP", "LIMIT", "HAVING", "UNION", "ON", "FOR", "RETURNING", "AS"))
+_NO_TEXT = frozenset("NULL DEFAULT ON OFF TRUE FALSE".split())
+_FOREIGN = frozenset("SPIDER FEDERATED CONNECT".split())                                    # tables that sign in somewhere else
+_COMMENT_KEY_RE = re.compile(r"(?:passw\w*|pwd)\s*[\"'=:]", re.I)
 
 
-def _login_in(url: str) -> bool:
-    """scheme://user:password@host, whatever the password consists of."""
-    start = url.find("://")
-    return start >= 0 and 0 <= url.find(":", start + 3) < url.rfind("@")
+def _is_key(name: str) -> bool:
+    """password, userPassword, monitor_password, user_pass; not password_expired."""
+    name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)
+    return bool(_KEY_RE.search(name)) and not _ABOUT_RE.search(name) and name.upper() not in _PLUGINS
+
+
+def _login_in(url: str, strict: bool) -> bool:
+    """scheme://user:password@host. strict: as an address has to be written; otherwise whatever the password consists of."""
+    if not strict:
+        start = url.find("://")
+        return start >= 0 and 0 <= url.find(":", start + 3) < url.rfind("@")
+    return any(0 <= (login := re.match(r"[^\s/'\"]*", rest)[0]).find(":") < login.rfind("@") for rest in url.split("://")[1:])
 
 
 def carries_password(stmt: str) -> bool:
-    """A password stands in it as it is, at a place where MariaDB, ProxySQL or a table of an application has one: an account, replication, a linked server,
-    a setting, a column that is called so. In doubt, yes. A hash is none. What it cannot know: a value in a column with another name, and prose."""
-    if not _HINT_RE.search(stmt) and "://" not in stmt and not _TABLE_RE.search(stmt):
+    """A password stands in it as it is: of an account, of replication, of a linked server, in a setting, in a column that is called so. A hash is none.
+    What it cannot know: a value in a column with another name, and prose. For the decision whether a server that nobody vouches for may see it."""
+    if not _MAY_RE.search(stmt):
         return False
-    parts = [(m.lastgroup, m.group()) for m in _LEX_RE.finditer(stmt) if m.lastgroup != "space"]
-    words = [t.strip("`").upper() if k == "word" else t if k == "mark" else "" for k, t in parts] + [""] * 4
-    seen = frozenset(w for (k, _), w in zip(parts, words) if k == "word")
+    if _carries([(m.lastgroup, m.group()) for m in _LEX_RE.finditer(stmt)]):
+        return True
+    if not re.search(r"\\['\"]", stmt):
+        return False
+    other = [(m.lastgroup, m.group()) for m in _LEX_PLAIN_RE.finditer(stmt)]          # sql_mode decides where a text ends; only one that ends can be meant
+    return all(len(t) > 1 and t[0] == t[-1] for k, t in other if k == "text") and _carries(other)
+
+
+def _carries(parts: list[tuple[str, str]]) -> bool:
+    parts = [p for p in parts if p[0] != "space"]
+    words = [t.strip("`").upper() if k == "word" else t if k == "mark" else "'" for k, t in parts] + [""] * 4       # [-1] is "" too
+    seen = frozenset(words)
     texts = [t[1:-1] for k, t in parts if k == "text"]
+    if any(_login_in(t, True) for t in texts):
+        return True
     if ("IMMEDIATE" in seen or "PREPARE" in seen) and any(map(_HINT_RE.search, texts)):       # a statement in a text, perhaps in pieces
         return True
-    if "TABLE" in seen and seen & _FOREIGN and any(_login_in(t) or _HINT_RE.search(t) for t in texts):
+    if "SET" in seen and any(map(_SIGN_IN_RE.search, texts)):                                 # the same, by way of a variable
         return True
-    writes = bool(seen & {"INSERT", "REPLACE", "UPDATE", "SET"})
-    if writes and "VARIABLE_VALUE" in seen and any(map(_HINT_RE.search, texts)):            # ProxySQL: the name of the setting is a text, the value stands elsewhere
+    if "TABLE" in seen and (seen & _FOREIGN or any(w in ("CONNECTION", "OPTION_LIST") and words[i + 1] in ("=", "'") for i, w in enumerate(words[:-4]))) and any(_login_in(t, False) or _HINT_RE.search(t) for t in texts):
         return True
 
-    def value(i: int) -> bool:
-        """parts[i] is a text or a number in hexadecimal that may be a password, or a %s that is filled in later."""
-        kind, text = parts[i]
-        if kind == "text":
-            if account:                             # a hash only where one belongs: IDENTIFIED BY '...' is a password, whatever it looks like
-                return len(text) > 2 and not (words[i - 1] in ("PASSWORD", "USING", "AS") and (_ACCOUNT_HASH_RE.fullmatch(text[1:-1])
-                                              or account in ("PAM", "GSSAPI", "UNIX_SOCKET", "NAMED_PIPE") and words[i - 1] != "PASSWORD"))      # the name of a service
-            return len(text) > 2 and not _HASH_RE.fullmatch(text[1:-1])
-        return kind == "word" and text[:2] in ("0x", "0X") and len(text) > 2 or words[i:i + 2] == ["%", "S"]
-
-    unnamed = not any(map(_HASH_RE.fullmatch, texts))       # a row for such a table without the names of its columns: is there a hash in it?
-    depth = 0
-    armed: tuple[int, frozenset] | None = None      # a value here is the one of a password, until this depth ends or one of these words comes
-    account = None                                  # IDENTIFIED: the way of signing in that was named last
-    setting = False                                 # SET PASSWORD FOR name =
-    columns: list[int] | None = None                # INSERT INTO t (a, password): which ones; None outside of such a statement
-    table, listed, at, rows = "", False, 0, 0       # its name; its columns are being read; which column stands here; the depth of the rows
-    state = ""                                      # "", "into", "columns", "rows"
-    for i, (kind, _) in enumerate(parts):
-        word = words[i]
-        if kind == "mark":
-            if word == "(":
-                depth += 1
-                if state == "into":
-                    state, columns, at, listed, rows = "columns", [], 0, True, depth
-                elif state == "rows" and depth == rows:
-                    at = 0
-            elif word == ")":
-                if armed and depth <= armed[0]:
-                    armed = None
-                if state == "columns" and depth == rows:
-                    state = "listed"
-                depth -= 1
-            elif word == ",":
-                if armed and depth <= armed[0]:
-                    armed = account = None
-                if state in ("columns", "rows") and depth == rows:
-                    at += 1
-            elif word == ";":
-                armed, account, setting, state, depth = None, None, False, "", 0
-            elif word == "=" and setting:
-                armed, setting = (depth, frozenset()), False
-            elif word == "%" and armed and value(i):
+    keys: set[int] = set()              # where a password is named
+    values: set[int] = set()            # texts that do not belong to something else for certain
+    free = _belonging_elsewhere(parts, words)
+    begins_set = words[0] == "SET"
+    for i, (kind, text) in enumerate(parts):
+        word, after = words[i], words[i + 1]
+        if kind == "word" and word == "IDENTIFIED" and after in ("BY", "VIA", "WITH") and text[0] != "`":
+            if _signs_in(parts, words, i + 1):
                 return True
-            continue
-        if kind == "text" or word[:2] == "0X":
-            if armed and value(i) or state == "rows" and (at in columns if listed else unnamed and table in _SETTINGS) and value(i):
-                return True
-            if kind == "text":
+        elif kind == "word" and text[:2] in ("0x", "0X") and len(text) > 2:
+            if i not in free:
+                values.add(i)
+        elif kind == "word":
+            if not (_is_key(text.strip("`")) or after == "(" and _called(words, i) and _KEY_RE.search(text) and word not in _PLUGINS):
                 continue
-        if armed and depth <= armed[0] and word in armed[1]:
-            armed = account = None
-        if word in ("INSERT", "REPLACE") and words[i + 1] != "(":
-            state, table, listed, columns = "into", "", False, None
-        elif state == "into" and word in ("VALUES", "VALUE", "SELECT", "SET"):
-            state, rows = ("rows" if word != "SET" else ""), depth + (word != "SELECT")
-            at = 0
-        elif state == "into":
-            table = word
-        elif state == "columns" and depth == rows and _KEY_RE.fullmatch(word):
-            columns.append(at)
-        elif state == "listed":
-            if word in ("VALUES", "VALUE"):
-                state, rows, at = "rows", depth + 1, 0
-            elif word == "SELECT":
-                state, rows, at = "rows", depth, 0
-        elif state == "rows" and (word in ("ON", "RETURNING") and depth < rows or word == "FROM" and depth == rows):
-            state = ""
-        if word == "IDENTIFIED" and words[i + 1] in ("BY", "VIA", "WITH"):
-            armed, account = (depth, frozenset(("REQUIRE",))), "BY" if words[i + 1] == "BY" else words[i + 2] or "?"
-        elif account and word == "OR":
-            account = words[i + 1]
-        elif _KEY_RE.fullmatch(word) and not armed:
-            after = words[i + 1]
-            if word == "PASSWORD" and words[i - 1] == "SET" and i and after == "FOR":
-                setting = True
-            elif after in _EQUALS or after == "IN":
-                armed = depth, _STOPS
-            elif after == "(" and state != "columns" and word in ("PASSWORD", "OLD_PASSWORD"):
-                armed = depth, _STOPS
-            else:                                   # OPTIONS (PASSWORD 'x'), also with the name of a character set before the text
-                j = i + 1 + (after[:1] == "_")
-                if j < len(parts) and parts[j][0] == "text" and value(j):
+            if word == "PASSWORD" and words[i - 1] == "BY":             # IDENTIFIED BY PASSWORD: seen to above
+                continue
+            keys.add(i)
+            if after in ("=", ":="):
+                kind2, text2 = parts[i + 2] if i + 2 < len(parts) else ("", "")
+                if words[i + 2:i + 4] == ["%", "S"] or kind2 == "word" and text2.isdigit() and len(text2) > 3:         # filled in later; a number
                     return True
+                if begins_set and kind2 == "word" and words[i + 2] not in _NO_TEXT and words[i + 3] != "(" and words[i + 3] != ".":       # a text without quotes
+                    return True
+        elif kind == "text":
+            body = text[1:-1]
+            if _NAME_RE.fullmatch(body) and _is_key(body.strip("%")):       # the name of a setting, or of a column (sql_mode ANSI_QUOTES)
+                keys.add(i)
+            if body and i not in free and not _HASH_RE.fullmatch(body):
+                values.add(i)
+        elif text == "%" and after == "S" and words[i - 1] == "=" and _VALUE_RE.search(words[i - 2]):         # SET variable_value=%s
+            values.add(i)
+    if keys and values and len(keys | values) > 1:
+        return True
+    return bool(values) and _row_of_accounts(words, texts)
+
+
+def _called(words: list[str], i: int) -> bool:
+    """CALL a.reset_password(...)"""
+    while words[i - 1] == "." and i >= 2:
+        i -= 2
+    return words[i - 1] == "CALL"
+
+
+def _signs_in(parts, words, i: int) -> bool:
+    """i: BY, VIA or WITH after IDENTIFIED. Only what is known to be no password is none."""
+    while True:
+        if words[i] == "BY":
+            if words[i + 1] == "PASSWORD":
+                i += 1
+                return i + 1 < len(parts) and not (parts[i + 1][0] == "text" and _HASH_RE.fullmatch(parts[i + 1][1][1:-1]))
+            return i + 1 < len(parts) and parts[i + 1][1] not in ("''", '""')
+        plugin = parts[i + 1][1].strip("`'\"").upper() if i + 1 < len(parts) else ""
+        i += 2
+        if words[i] == "BY":
+            continue
+        if words[i] in ("USING", "AS"):
+            if i + 1 >= len(parts):
+                return False
+            kind, text = parts[i + 1]
+            text = text[1:-1]
+            if kind != "text" or text not in ("", "invalid") and not (
+                    plugin in ("PAM", "GSSAPI", "UNIX_SOCKET", "NAMED_PIPE") or _HASH_RE.fullmatch(text)
+                    or plugin == "ED25519" and re.fullmatch(r"[A-Za-z0-9+/]{43}", text) or plugin == "PARSEC" and re.fullmatch(r"P\d.{20,}", text, re.S)):
+                return True
+            i += 2
+        if words[i] != "OR":
+            return False
+
+
+def _belonging_elsewhere(parts, words) -> set[int]:
+    """Texts that are for certain the value of something else than a password: name='kim', name IN ('a', 'b'), 'user'@'host', a comment, and in
+    INSERT INTO t (name, password) VALUES ('kim', ...) what stands in the other columns."""
+    free: set[int] = set()
+
+    def other(i: int) -> bool:          # words[i] ends the name of something else, which stands where a condition or an assignment begins
+        if i < 0 or parts[i][0] != "word" or words[i] in _BEFORE_NAME or _KEY_RE.search(words[i]) or _VALUE_RE.search(words[i]):
+            return False
+        while i >= 2 and words[i - 1] == "." and parts[i - 2][0] == "word":
+            i -= 2
+        return i == 0 or words[i - 1] in _BEFORE_NAME
+
+    for i, (kind, text) in enumerate(parts):
+        if kind not in ("text", "word"):
+            continue
+        if kind == "word":
+            if words[i] == "IN" and words[i + 1] == "(" and other(i - 1 - (words[i - 1] == "NOT")) or words[i] in ("ENUM", "SET") and words[i + 1] == "(" and "TABLE" in words[:6]:
+                j = i + 2
+                while j < len(parts) and parts[j][0] == "text" and words[j + 1] in (",", ")"):
+                    free.add(j)
+                    j += 2
+            if text[:2] not in ("0x", "0X"):
+                continue
+        before = words[i - 1] if i else ""
+        if "@" in (before, words[i + 1]) or before in ("USER", "FOR", "TO") or words[i + 1] == "IDENTIFIED":
+            free.add(i)
+        elif before == "COMMENT" or before == "=" and words[i - 2] == "COMMENT":
+            if not _COMMENT_KEY_RE.search(text):
+                free.add(i)
+        elif before in _COMPARES and words[i + 1] in _AFTER_VALUE and other(i - 2 - (words[i - 2] == "NOT")):
+            free.add(i)
+
+    if "TRIGGER" in words[:8] or "PROCEDURE" in words[:8]:
+        return free
+    for i, word in enumerate(words):
+        if word in ("INSERT", "REPLACE") and words[i + 1] != "(":
+            _other_columns(parts, words, i + 1, free)
+            break
+    return free
+
+
+def _other_columns(parts, words, i: int, free: set[int]) -> None:
+    while words[i] in ("LOW_PRIORITY", "DELAYED", "HIGH_PRIORITY", "IGNORE", "INTO"):
+        i += 1
+    i += 1
+    while words[i] == ".":
+        i += 2
+    if words[i] != "(":
+        return
+    named = []
+    while words[i] in ("(", ",") and i + 1 < len(parts) and parts[i + 1][0] == "word":
+        named.append(bool(_KEY_RE.search(words[i + 1]) or _VALUE_RE.search(words[i + 1])))
+        i += 2
+    if words[i] != ")" or words[i + 1] not in ("VALUES", "VALUE"):
+        return
+    depth = at = 0
+    for j in range(i + 2, len(parts)):
+        word = words[j]
+        if word == "(":
+            depth += 1
+            at = at if depth > 1 else 0
+        elif word == ")":
+            depth -= 1
+        elif depth == 0 and word != ",":
+            return
+        elif word == "," and depth == 1:
+            at += 1
+        elif depth == 1 and words[j - 1] in ("(", ",") and words[j + 1] in (",", ")") and at < len(named) and not named[at]:
+            free.add(j)
+
+
+def _row_of_accounts(words, texts) -> bool:
+    """INSERT INTO mysql.servers VALUES (...): a password can stand there although no word says so."""
+    if not any(w in ("INSERT", "REPLACE", "UPDATE") for w in words[:12]):
+        return False
+    for i, word in enumerate(words):
+        if word in ("MYSQL_USERS", "PGSQL_USERS", "GLOBAL_PRIV", "SERVERS") or word == "USER" and words[i - 1] == "." and words[i - 2] == "MYSQL":
+            whole = words[i + 1] in ("VALUES", "VALUE", "SELECT") or words[i + 1:i + 3] == ["(", "SELECT"]
+            if word == "SERVERS" and words[i - 1] == "." and words[i - 2] != "MYSQL" or word == "SERVERS" and words[i - 1] != "." and words.count(",") < 8:
+                continue                # a table of an application
+            if whole or word == "GLOBAL_PRIV" and "PRIV" in words:
+                return True
     return False
 
 

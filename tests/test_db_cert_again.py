@@ -1,6 +1,7 @@
 """More about the certificate check: connections with little time, which statements carry a password, and jobs on a server that is not verified.
 The stand-ins are those of test_db_cert.py."""
 import asyncio
+import sqlite3
 import threading
 import time
 from types import SimpleNamespace
@@ -47,12 +48,76 @@ def test_a_text_that_only_speaks_of_a_password_or_an_address_is_none(sql):
     assert not sqlwire.carries_password(sql)
 
 
+YES = r"""
+UPDATE users SET userPassword='pw'
+UPDATE users SET dbpassword='pw'
+UPDATE wp_users SET user_pass=MD5('pw')
+UPDATE users SET loginPwd='pw'
+UPDATE users SET password1='pw'
+UPDATE users SET password_plain='pw'
+UPDATE users SET pw='pw'
+UPDATE users SET 비밀번호='pw'
+UPDATE users SET password=12345678
+UPDATE users SET password='password'
+CALL app.reset_password('kim','pw')
+CALL password_reset('kim','pw')
+SELECT app.check_password('kim','pw')
+SET GLOBAL wsrep_sst_auth=`u:pw`
+SET GLOBAL wsrep_sst_auth=secretpw
+UPDATE users SET path='C:\', password='pw'
+INSERT INTO global_variables VALUES('mysql-monitor_password','pw')
+UPDATE settings SET value='pw' WHERE name='smtp_password'
+ALTER USER u IDENTIFIED BY pw
+ALTER USER u IDENTIFIED BY ‘pw’
+UPDATE u SET password=CASE id WHEN 1 THEN 'pw' END
+SELECT * FROM u WHERE password LIKE 'pw'
+SELECT * FROM u WHERE password COLLATE utf8mb4_bin = 'pw'
+SELECT * FROM u WHERE 'pw'=password
+SELECT * FROM u WHERE (name,password)=('u','pw')
+INSERT INTO t PARTITION (p0) (name,password) VALUES('u','pw')
+INSERT INTO t(name,password) WITH x AS (SELECT 1) SELECT 'v','pw' FROM x
+INSERT INTO t(name,password) SELECT name,password FROM old UNION SELECT 'v','pw'
+INSERT INTO mysql_users VALUES('a','*0123456789012345678901234567890123456789',1),('b','pw',1)
+SET @s="ALTER USER u IDENTIFIED BY 'pw'"
+UPDATE t SET "password"='pw'
+INSERT INTO conf(url) VALUES('mysql://u:pw@192.0.2.9/d')
+START SLAVE USER='u' PASSWORD='pw'
+""".strip().split("\n")
+NO = r"""
+INSERT INTO shop.user VALUES(1,'kim')
+INSERT INTO servers VALUES(1,'web-01')
+SELECT * FROM users WHERE password IN (SELECT password FROM leaked WHERE src='x')
+CREATE USER u IDENTIFIED VIA 'unix_socket'
+CREATE USER u IDENTIFIED VIA mysql_native_password USING 'invalid' OR unix_socket
+SELECT * FROM users WHERE password='' && name='kim'
+CREATE USER u IDENTIFIED WITH 'mysql_native_password' AS '*0123456789012345678901234567890123456789'
+CREATE USER u IDENTIFIED VIA caching_sha2_password USING '$A$005$abcdefghijklmnopqrstabcdefghijklmnopqrst'
+SELECT id, password FROM users WHERE name IN ('kim','lee') AND a.role='x'
+INSERT INTO users(name, password) VALUES('kim','$2y$10$abcdefghijklmnopqrstuuJ8Zb3b0n1q2w3e4r5t6y7u8i9o0p1a2')
+ALTER TABLE users ADD COLUMN password VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'bcrypt hash'
+SELECT * FROM t WHERE password_changed_at>'2026-01-01'
+SELECT * FROM t WHERE passenger='kim'
+CREATE TABLE t (connection VARCHAR(9) COMMENT 'needs a password')
+""".strip().split("\n")
+
+
+@pytest.mark.parametrize("sql", YES)
+def test_a_text_near_the_name_of_a_password_counts_unless_it_belongs_to_something_else(sql):
+    assert sqlwire.carries_password(sql)
+
+
+@pytest.mark.parametrize("sql", NO)
+def test_what_belongs_to_something_else_goes_through(sql):
+    assert not sqlwire.carries_password(sql)
+
+
 def test_many_colons_in_one_text_do_not_stop_the_controller():
     t0 = time.monotonic()
     for text in ("://" + ":" * 200_000, "password ://" + ":a" * 100_000, "://a:" * 50_000):
         sqlwire.carries_password(f"SELECT 'password', '{text}'")
         sqlwire.carries_password(f"CREATE TABLE t (a INT) CONNECTION='{text}'")
-    assert time.monotonic() - t0 < 5
+    sqlwire.carries_password("INSERT INTO t(" + "pwd," * 100_000 + "pwd) VALUES(" + "''," * 100_000 + "'')")
+    assert time.monotonic() - t0 < 12
 
 
 # ---- a question has its own time --------------------------------------------------------------------------------------------
@@ -114,6 +179,40 @@ def test_an_answer_from_before_the_change_does_not_count_against_the_server(serv
     srv.tls, ctl.ssh.answer = certs[1]
     sign_in(srv)
     assert ctl.ssh.asked == 3 and [(c["state"], c["fingerprint"]) for c in ctl.view()] == [("ok", certs[1][1])] and not [x for x in ctl.events() if x[0] == "bad"]
+
+
+@pytest.mark.parametrize("how", ["the database cannot be read", "cancelled"])
+def test_a_question_that_ends_in_an_unexpected_way_opens_no_door(server, certs, ctl, monkeypatch, how):  # noqa: F811
+    srv = server(certs[0][0])
+    ctl.ssh.answer = certs[0][1]
+    sign_in(srv)
+    srv.tls, ctl.ssh.answer = certs[1][0], SSHError("unreachable", "연결 불가")         # somebody else, and nobody to ask
+    srv.heard.clear()
+
+    def broken(*_):
+        raise sqlite3.OperationalError("disk I/O error") if how.startswith("the") else asyncio.CancelledError()
+    monkeypatch.setattr(ctl, "_proxy" if how.startswith("the") else "_read", broken)
+    monkeypatch.setattr(threading, "excepthook", lambda *_: None)
+    with pytest.raises(sqlexec.SQLError, match="확인하지 못했습니다") as e:
+        sign_in(srv)
+    assert e.value.code == sqlwire.UNTRUSTED and not [x for x in srv.heard if len(x) != 32 and x != b"\1"]
+
+
+def test_a_server_that_starts_twice_within_one_question_is_no_stranger(server, certs, ctl):  # noqa: F811
+    srv = server(certs[0][0])
+    ctl.ssh.answer = certs[0][1]
+    sign_in(srv)
+    srv.tls, ctl.ssh.answer = certs[1]
+    real, ran = ctl._store, []
+
+    def store(r, was, fp):
+        real(r, was, fp)
+        if not ran:                     # again, right after its certificate was read
+            ran.append(1)
+            srv.tls, ctl.ssh.answer = certs[0]
+    ctl._store = store
+    sign_in(srv)
+    assert ctl.view()[0]["fingerprint"] == certs[0][1] and not [x for x in ctl.events() if x[0] == "bad"]
 
 
 def test_a_server_whose_turn_does_not_come_is_not_refused_for_that(server, certs, ctl, monkeypatch):  # noqa: F811
