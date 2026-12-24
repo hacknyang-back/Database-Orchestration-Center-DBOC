@@ -260,13 +260,14 @@ SYSTEM_USERS = ("root", "mariadb.sys", "mysql", "dboc_admin", "dboc_monitor", "d
 REPL_USER = "dboc_repl"
 
 
-def change_master_sql(*, host: str, port: int, password: str, ssl: bool = True) -> str:
+def change_master_sql(*, host: str, port: int, password: str | None, ssl: bool = True) -> str:
     """CHANGE MASTER for GTID replication. Password travels on stdin/the SQL session only; logs are redacted.
-    (MariaDB itself stores it in master.info on the replica — a documented MariaDB property.)"""
+    (MariaDB itself stores it in master.info on the replica — a documented MariaDB property.)
+    password None: the account that the channel has already stays."""
     import ipaddress
     ipaddress.ip_address(host)
     return (f"CHANGE MASTER TO MASTER_HOST={sql_quote(host)}, MASTER_PORT={int(port)}, "
-            f"MASTER_USER={sql_quote(REPL_USER)}, MASTER_PASSWORD={sql_quote(password)}, "
+            + ("" if password is None else f"MASTER_USER={sql_quote(REPL_USER)}, MASTER_PASSWORD={sql_quote(password)}, ") +
             f"MASTER_USE_GTID=slave_pos, MASTER_CONNECT_RETRY=5"
             + (", MASTER_SSL=1" if ssl else ""))
 

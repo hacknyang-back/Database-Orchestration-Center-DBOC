@@ -1,0 +1,44 @@
+{
+ "date": "2026-12-25",
+ "target_commit": "d986c9a59b367df31295288d11d60204dcedadd0",
+ "environment": "격리 환경과 합성 데이터. 실제 DB 노드 없음",
+ "bandit": {
+  "version": "1.9.4",
+  "scope": "dboc, scripts",
+  "loc": 11919,
+  "results": 66,
+  "results_1.2.1": 66,
+  "new_since_1.2.1": "없음(종류와 파일별 개수가 같음)",
+  "note": "Semgrep을 다시 실행하지 않아 01 분야의 새 결과로 세지 않음"
+ },
+ "pip_audit": {
+  "version": "2.10.1",
+  "target": "requirements.txt (고정 패키지 9개)",
+  "vulnerable": 0
+ },
+ "gitleaks": {
+  "version": "8.30.1",
+  "target": "저장소 이력 전체와 커밋한 파일",
+  "results": 5,
+  "real_secrets": 0,
+  "triage": "1.2.1과 같은 5건: 공개 서명 키 지문과 합성 시험 문자열"
+ },
+ "integrity": {
+  "design_system_files": "일치",
+  "signing_keys_in_keyrings": "코드에 고정한 지문을 포함, 1.1.0에서 변경 없음"
+ },
+ "pytest": {
+  "version": "9.2.0",
+  "passed": 915,
+  "failed": 0,
+  "access_control_and_input_api_tests": 34
+ },
+ "not_run_again": [
+  "Semgrep",
+  "OWASP ZAP (DAST)",
+  "ClamAV",
+  "패킷 캡처와 strace (네트워크, 행위)",
+  "ShellCheck",
+  "설치 스크립트 격리 컨테이너 시험"
+ ]
+}

@@ -15,7 +15,8 @@ from pathlib import Path
 import pymysql
 import pytest
 
-from dboc import sqlexec, sqlmask
+from dboc import sqlexec, sqlmask, sqlwire
+from tests.fakes import _no_way_round
 from tests.test_security_api import W, _as, ctl  # noqa: F401 (fixture)
 
 LOST = pymysql.err.OperationalError(2013, "Lost connection to MySQL server during query (timed out)")
@@ -23,6 +24,8 @@ LOST = pymysql.err.OperationalError(2013, "Lost connection to MySQL server durin
 
 class Conn:
     """One connection. `on`: statement prefix -> rows (list of tuples) or an exception to raise."""
+    pin = "of a verified server"
+
     def __init__(self, log, on):
         self.log, self.on, self.warning_count, self.rowcount, self.description, self.rows = log, on, 0, 0, None, iter(())
 
@@ -71,7 +74,7 @@ class Conn:
 def console(ctl, monkeypatch):  # noqa: F811
     app, c, _ = ctl
     _as(c, app, "adm", "admin")
-    svc, log, on = app.state.svc, [], {"SELECT @@read_only": [(0,)]}
+    svc, log, on = app.state.svc, [], {"SELECT @@read_only": [(0,)], "SHOW GRANTS": [("GRANT ALL PRIVILEGES ON *.* TO `dboc_admin`@`192.0.2.10` WITH GRANT OPTION",)]}
     hid = svc.db.insert("INSERT INTO hosts(name, address, ssh_port, ssh_user, site, state, created_at) VALUES ('syn-1','192.0.2.21',22,'dboc','default','registered',0)")
     sid = svc.db.insert("INSERT INTO services(host_id, kind, port, mode, admin_user, admin_secret_ref, monitor_user, monitor_secret_ref, created_at) "
                         "VALUES (?,'mariadb',3306,'managed','dboc_admin','svc:1:admin','dboc_monitor','svc:1:monitor',0)", (hid,))
@@ -83,10 +86,15 @@ def console(ctl, monkeypatch):  # noqa: F811
             raise pymysql.err.OperationalError(2003, "Can't connect to MySQL server")
         log.append("connect")
         return Conn(log, on)
-    monkeypatch.setattr(sqlexec.pymysql, "connect", connect)
+    monkeypatch.setattr(sqlwire, "Wire", connect)
+    monkeypatch.setattr(pymysql, "connect", _no_way_round)
+
+    def post(sql, **more):
+        return c.post("/api/sql", headers=W, json={"service_id": sid, "sql": sql, **more})
 
     def run(sql, write=False):
-        return c.post("/api/sql", headers=W, json={"service_id": sid, "sql": sql, "write": write})
+        return post(sql, write=write)
+    run.post = post
     run.log, run.on, run.refuse = log, on, refuse
     run.audit = lambda: [(r["action"], json.loads(r["detail"])) for r in svc.db.all("SELECT action, detail FROM audit_log WHERE action LIKE 'sql.%' ORDER BY id")]
     return run
@@ -388,15 +396,16 @@ def test_two_statements_stay_refused(console, sql, write):
 def test_the_driver_never_offers_several_statements_per_call(monkeypatch):
     """The server is the second line: without this flag it refuses a second statement whatever the console let through."""
     seen = {}
-    monkeypatch.setattr(sqlexec.pymysql, "connect", lambda **k: seen.update(k))
+    monkeypatch.setattr(sqlwire, "Wire", lambda **k: seen.update(k))
     sqlexec._connect("192.0.2.21", 3306, "u", "p", None, 5)
     from pymysql.constants import CLIENT
     assert not (seen["client_flag"] | CLIENT.CAPABILITIES) & CLIENT.MULTI_STATEMENTS
 
 
-def who(send, host):
-    """The answer to: which client has this connection id?"""
-    for k, body in enumerate([*HEAD, b"\xfe\0\0\2\0", *([bytes([len(host)]) + host] if host else []), b"\xfe\0\0\2\0"]):
+def who(send, host, up=1000):
+    """The answer to: how long is this server up, and which client has this connection id? No host: nobody, or nobody this account may see."""
+    row = bytes([len(str(up))]) + str(up).encode() + (bytes([len(host)]) + host if host else b"\xfb")
+    for k, body in enumerate([b"\2", HEAD[1], HEAD[1], b"\xfe\0\0\2\0", row, b"\xfe\0\0\2\0"]):
         send(1 + k, body)
 
 
@@ -539,9 +548,9 @@ OK = b"\0\0\0\2\0\0\0"
 
 
 @contextlib.contextmanager
-def busy(flow, obeys=("QUERY", "CONNECTION"), answer=INTERRUPTED, killable=True, holder=b"10.1.1.1:5"):
+def busy(flow, obeys=("QUERY", "CONNECTION"), answer=INTERRUPTED, killable=True, holder=b"10.1.1.1:5", up=1000):
     """A server with a statement that goes on for ever. flow(send, n): sends its next piece, n is the number of the packet; returns the next number.
-    obeys: which KILLs end it; answer: its last word then; holder: who has the id of that connection when somebody asks later. Yields the address, the statements of the other connections, and an event: its client is gone."""
+    obeys: which KILLs end it; answer: its last word then; holder, up: who has the id of that connection and how long the server is up when somebody asks later. Yields the address, the statements of the other connections, and an event: its client is gone."""
     srv, heard, kill, gone, end = socket.create_server(("127.0.0.1", 0)), [], {k: threading.Event() for k in ("QUERY", "CONNECTION")}, threading.Event(), time.monotonic() + 12
     srv.settimeout(12)
 
@@ -563,7 +572,7 @@ def busy(flow, obeys=("QUERY", "CONNECTION"), answer=INTERRUPTED, killable=True,
             while (c := command())[:1] == b"\3":
                 heard.append(c[1:].decode())
                 if "PROCESSLIST" in heard[-1]:
-                    who(send, holder)
+                    who(send, holder, up)
                     continue
                 if "KILL" in heard[-1]:
                     kill["QUERY" if "QUERY" in heard[-1] else "CONNECTION"].set()
@@ -654,8 +663,10 @@ def test_a_write_that_does_not_end_is_cancelled_on_the_server(quiet, small, flow
         assert [h for h in heard if "KILL" in h] == ["KILL SOFT QUERY 7"]
 
 
-def test_a_procedure_that_swallows_the_cancel_loses_its_session(quiet, small):
+def test_a_procedure_that_swallows_the_cancel_loses_its_session(quiet, small, monkeypatch):
     """KILL QUERY is an error like others to a procedure with a handler for them (seen on MariaDB 11.8): it goes on."""
+    monkeypatch.setattr(sqlexec, "WRITE_ROWS", 10 ** 9)         # a fast machine reads 2,000 results, or 4 MiB, in a second
+    monkeypatch.setattr(sqlexec, "WRITE_BYTES", 2 ** 40)
     with busy(result_sets, obeys=("CONNECTION",)) as (at, heard, _):
         e, took = write(at, 1)
         assert isinstance(e, sqlexec.ResultUnknown) and "1초" in str(e) and took < 6, (e, took)
@@ -664,7 +675,9 @@ def test_a_procedure_that_swallows_the_cancel_loses_its_session(quiet, small):
 
 @pytest.mark.parametrize("flow", [silent, result_sets], ids=["says nothing", "results without end"])
 @pytest.mark.parametrize("killable", [True, False], ids=["deaf server", "no second connection"])
-def test_the_thread_comes_back_whatever_the_server_does(quiet, small, flow, killable):
+def test_the_thread_comes_back_whatever_the_server_does(quiet, small, monkeypatch, flow, killable):
+    monkeypatch.setattr(sqlexec, "WRITE_ROWS", 10 ** 9)
+    monkeypatch.setattr(sqlexec, "WRITE_BYTES", 2 ** 40)
     with busy(flow, obeys=(), killable=killable) as (at, _, gone):
         e, took = write(at, 1)
         assert isinstance(e, sqlexec.ResultUnknown) and "1초" in str(e) and took < 6, (e, took)
@@ -687,8 +700,8 @@ def test_one_row_without_end_does_not_fill_the_memory(quiet, small):
 
 
 def test_a_long_limit_does_not_mean_a_long_wait_for_the_connection(console, monkeypatch):
-    seen, real = [], sqlexec.pymysql.connect
-    monkeypatch.setattr(sqlexec.pymysql, "connect", lambda **k: seen.append((k["connect_timeout"], k["read_timeout"])) or real(**k))
+    seen, real = [], sqlwire.Wire
+    monkeypatch.setattr(sqlwire, "Wire", lambda **k: seen.append((k["connect_timeout"], k["read_timeout"])) or real(**k))
     console("UPDATE t SET a=1", write=True)
     assert seen == [(10, 30), (10, 30)]
 
@@ -700,13 +713,138 @@ def test_a_write_that_ends_well_after_a_cancel_is_not_called_a_success(quiet, sm
         assert isinstance(e, sqlexec.ResultUnknown) and "1초" in str(e) and "일부만" in str(e), e
 
 
-@pytest.mark.parametrize("holder", [b"10.1.1.1:6", b""], ids=["somebody else", "nobody"])
-def test_a_cancel_never_hits_the_connection_of_somebody_else(quiet, small, holder):
+@pytest.mark.parametrize("holder, up", [(b"10.1.1.1:6", 1000), (b"10.1.1.1:6", 0), (b"10.1.1.1:5", 0), (b"", 0), (b"", 9000), (b"", "?")],
+                         ids=["somebody else", "somebody else after a restart", "the same port after a restart", "nobody we may see after a restart", "nobody we may see on a server that is older", "an answer that makes no sense"])
+def test_a_cancel_never_hits_the_connection_of_somebody_else(quiet, small, holder, up):
     """A server that restarts counts its connections from the beginning: the id can belong to another client by then."""
-    with busy(silent, holder=holder) as (at, heard, gone):
+    with busy(silent, holder=holder, up=up) as (at, heard, gone):
         e, took = write(at, 1)
         assert isinstance(e, sqlexec.ResultUnknown) and took < 6 and gone.wait(5), (e, took)
         assert heard and not [h for h in heard if "KILL" in h], heard
+
+
+@pytest.mark.parametrize("holder", [b"%:5", b"app-%:5", b""], ids=["any host", "a pattern", "hidden from this account"])
+def test_a_procedure_of_another_definer_is_cancelled(quiet, small, holder):
+    """MariaDB 11.8: inside a procedure the server shows the user and host of its definer for the connection, and without PROCESS nothing at all."""
+    with busy(silent, holder=holder) as (at, heard, _):
+        e, _ = write(at, 1)
+        assert isinstance(e, sqlexec.Cancelled), e
+        assert [h for h in heard if "KILL" in h] == ["KILL SOFT QUERY 7"]
+
+
+def test_an_answer_that_takes_long_does_not_look_like_a_restart(monkeypatch):
+    """The cancel would be given up."""
+    clock = [100.0]
+    monkeypatch.setattr(sqlexec.time, "monotonic", lambda: clock[0])
+
+    class Slow:
+        def __init__(self, seconds):
+            self.seconds = seconds
+
+        def execute(self, sql):
+            self.up, clock[0] = clock[0] - 50, clock[0] + self.seconds     # the server started at 50
+
+        def fetchone(self):
+            return str(int(self.up)), None
+    before = sqlexec._identity(Slow(8), 7)
+    clock[0] += 60
+    assert sqlexec._same(before, sqlexec._identity(Slow(8), 7))
+    clock[0] += 60
+    assert not sqlexec._same(before, (170.0, 171.0, None))
+
+
+TIMED_OUT = b"\xff" + struct.pack("<H", 1969) + b"#70100Query execution was interrupted (max_statement_time exceeded)"
+
+
+def after(seconds, body):
+    t0 = time.monotonic()
+
+    def flow(send, n):
+        if time.monotonic() - t0 > seconds:
+            send(n, body)
+            time.sleep(1)
+        return n
+    return flow
+
+
+@pytest.mark.parametrize("timer", [True, False], ids=["", "the timer here came too late"])
+def test_the_clock_of_the_server_ends_what_the_console_cannot_cancel(quiet, small, monkeypatch, timer):
+    if not timer:
+        monkeypatch.setattr(threading.Timer, "run", lambda self: None)
+    with busy(after(1.3, TIMED_OUT), killable=False) as (at, _, _):
+        e, took = write(at, 1)
+        assert isinstance(e, sqlexec.Cancelled) and "1초" in str(e) and e.code == 1969 and took < 3, (e, took)
+
+
+def test_an_end_after_the_limit_is_no_success_even_when_the_timer_came_too_late(quiet, small, monkeypatch):
+    """A handler in a procedure turns the end of its time into a normal end, too."""
+    monkeypatch.setattr(threading.Timer, "run", lambda self: None)
+    with busy(after(1.3, OK), killable=False) as (at, _, _):
+        e, _ = write(at, 1)
+        assert isinstance(e, sqlexec.ResultUnknown) and "일부만" in str(e), e
+
+
+def test_a_shorter_limit_of_the_statement_itself_is_an_ordinary_error(quiet, small):
+    with busy(after(.2, TIMED_OUT)) as (at, _, _):
+        e, _ = write(at, 20)
+        assert isinstance(e, sqlexec.StatementError) and not isinstance(e, sqlexec.Cancelled) and e.code == 1969, e
+
+
+def test_the_server_is_told_the_limit_before_the_write(console):
+    console("UPDATE t SET a=1", write=True)
+    [limit] = [n for n, s in enumerate(console.log) if "max_statement_time" in s]
+    assert str(sqlexec.WRITE_S + sqlexec.GRACE_S) in console.log[limit] and "LEAST(@@max_statement_time" in console.log[limit], "a shorter limit of the server stays"
+    assert limit < console.log.index("UPDATE t SET a=1")
+
+
+def test_a_galera_node_is_not_given_a_limit_of_its_own(console):
+    """It would end an ALTER TABLE there while the other nodes carry it out: two tables that differ (seen on MariaDB 11.8)."""
+    console.on["SHOW GLOBAL VARIABLES LIKE 'wsrep_on'"] = [("wsrep_on", "ON")]
+    console("ALTER TABLE t ADD b INT", write=True)
+    assert "ALTER TABLE t ADD b INT" in console.log and not [s for s in console.log if "max_statement_time" in s]
+
+
+MAY = ["GRANT ALL PRIVILEGES ON *.* TO `a`@`h` IDENTIFIED BY PASSWORD '*0' WITH GRANT OPTION", "GRANT PROCESS, CONNECTION ADMIN, READ_ONLY ADMIN ON *.* TO `a`@`h`", "GRANT CONNECTION ADMIN ON *.* TO `r1`"]
+MAY_NOT = ["GRANT PROCESS, SUPER ON *.* TO `a`@`h`", "GRANT ALL PRIVILEGES ON `d`.* TO `a`@`h`", "GRANT USAGE ON *.* TO `CONNECTION ADMIN`@`h`", "GRANT `CONNECTION ADMIN` TO `a`@`h`",
+           "GRANT ALL PRIVILEGES ON `t`.* TO `x, CONNECTION ADMIN, ON *.* TO y`@`%`"]
+
+
+@pytest.mark.parametrize("grants, asks", [([g], False) for g in MAY] + [(MAY_NOT[1:] + MAY[2:], False), (MAY_NOT, True), ([], True)])
+def test_a_write_that_could_not_be_cancelled_is_not_run_before_the_person_knows(console, grants, asks):
+    console.on["SHOW GRANTS"] = [(g,) for g in grants]
+    r = console("CALL d.p()", write=True)
+    if not asks:
+        assert r.status_code == 200 and "no_cancel_ok" not in console.audit()[0][1]
+        return
+    d = r.json()["detail"]
+    assert r.status_code == 409 and d["no_cancel"] is True and "CONNECTION ADMIN" in d["message"] and "dboc_admin" in d["message"]
+    assert "CALL d.p()" not in console.log and console.audit() == [], "nothing was run"
+    r = console.post("CALL d.p()", write=True, no_cancel_ok=True)
+    assert r.status_code == 200 and console.log.count("CALL d.p()") == 1
+    [(action, d)] = console.audit()
+    assert action == "sql.write" and d["no_cancel_ok"] is True
+
+
+def test_the_screen_asks_before_it_runs_a_write_that_could_not_be_cancelled():
+    js = (Path(sqlexec.__file__).parent / "static" / "app.js").read_text()
+    ask = js[js.index("const ask = (e)"):js.index("send().catch(ask)")]
+    assert "!e.detail?.no_cancel" in ask and "confirm(" in ask and ask.index("throw e") < ask.index("no_cancel_ok: true")
+    assert "|| !v.isConnected || !confirm(" in ask, "a no throws, and nothing is sent"
+    assert js[js.index("const run = async"):].split("\n")[1].strip().startswith('if ($("#run", v).disabled) return;'), "Ctrl+Enter twice"
+    assert "#svc" not in ask[:ask.index("confirm(")] and "service_id" in js[js.index("const send = (more)"):js.index("const ask = (e)")]
+    assert "#svc" not in js[js.index("const send = (more)"):js.index("const ask = (e)")], "the list of servers can be changed while the question is open"
+    assert all(w in ask for w in ("아직 실행하지 않았습니다", "CONNECTION ADMIN", "e.message"))
+
+
+def test_a_replica_is_refused_whatever_was_answered_about_cancelling(console):
+    console.on["SELECT @@read_only"], console.on["SHOW GRANTS"] = [(1,)], []
+    assert console.post("UPDATE t SET a=1", write=True, no_cancel_ok=True).status_code == 409
+    assert "UPDATE t SET a=1" not in console.log and console.audit()[0][0] == "sql.write-refused"
+
+
+def test_a_read_is_not_asked_about(console):
+    console.on["SHOW GRANTS"] = []
+    assert console("SELECT a FROM t").status_code == 200
 
 
 @pytest.mark.parametrize("rows, over", [(2000, False), (2001, True)])

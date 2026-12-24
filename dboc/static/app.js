@@ -390,6 +390,7 @@ function attentionItems(hosts, o) {
     const [c, l] = stOf(HOST_STATE, h.state);
     if (["bad", "warn"].includes(c)) items.push({ lvl: c, title: `${h.name}: ${l}`, body: h.state_reason, href: `#/hosts/${h.id}` });
     if (!h.hostkey_fingerprint) items.push({ lvl: "info", title: `${h.name}: 호스트 키 확인 필요`, body: "지문을 조회해 다른 경로로 확인한 뒤 신뢰해야 SSH 작업을 시작할 수 있습니다.", href: `#/hosts/${h.id}` });
+    for (const c of h.db_certs || []) if (c.level !== "good") items.push({ lvl: c.level, title: `${h.name}:${c.port} ${DB_CERT[c.state][1]}`, body: c.text, href: `#/hosts/${h.id}` });
     for (const [k, x] of Object.entries(h.observations || {})) {
       if (x.error && h.services.length) items.push({ lvl: "warn", title: `${h.name}: ${k} 수집 실패`, body: x.error, href: `#/hosts/${h.id}` });
       else if (x.age_s > 120 && h.services.length) items.push({ lvl: "warn", title: `${h.name}: ${k} 관측값이 오래됨`, body: `${ago(x.ts)} 수집`, href: `#/hosts/${h.id}` });
@@ -572,6 +573,11 @@ function serviceSection(svc, o, h = {}) {
   </section>`;
 }
 
+const DB_CERT = { ok: ["good", "확인됨"], "no-tls": ["warn", "DB 접속에 TLS가 없음"], unread: ["warn", "DB 접속 인증서를 확인하지 못함"], refused: ["bad", "인증서가 달라 DB 접속을 막음"] };
+const certSection = (cs) => cs.length ? `<section class="panel section"><div class="section-head"><h2>DB 접속 인증서</h2><span class="muted small">서버에서 SSH로 읽어 고정한 지문</span></div>${cs.map((c) => `
+    <p><b class="mono">:${c.port}</b> ${status(DB_CERT, c.state)}</p><p class="small">${esc(c.text)}</p>
+    <dl class="kv small">${c.fingerprint ? `<dt>고정한 지문(SHA-256)</dt><dd class="mono">${esc(c.fingerprint)}</dd>` : ""}${c.previous ? `<dt>이전 지문</dt><dd class="mono">${esc(c.previous)}</dd><dt>바뀐 시각</dt><dd>${fmtTs(c.changed_at)}</dd>` : ""}
+      ${c.checked_at ? `<dt>SSH로 확인한 시각</dt><dd>${fmtTs(c.checked_at)}</dd>` : ""}</dl>`).join("")}</section>` : "";
 const obsRows = (o) => Object.entries(o).map(([k, x]) => `<tr><td>${esc(k)}</td><td class="small mono">${esc(x.source)}</td><td class="small">${ago(x.ts)}${x.age_s > 120 ? ' <span class="tag">오래됨</span>' : ""}</td>
       <td>${x.error ? `<span class="st bad"><i>✕</i>미측정</span> <span class="small">${esc(x.error)}</span>` : `<pre class="box">${esc(JSON.stringify(x.value, null, 1))}</pre>`}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">수집된 값이 없습니다 (Preflight 통과 후 수집을 시작합니다).</td></tr>';
 
@@ -601,6 +607,7 @@ async function viewHost(v, id) {
         <div class="actions"><button id="pf" ${h.hostkey_fingerprint ? "" : "disabled"}>Preflight 실행</button>${!svc && pf && pf.summary.deploy_allowed ? `<a class="btn primary" href="#/deploy">MariaDB 배포</a>` : ""}</div></li>
     </ol>
     ${svc ? serviceSection(svc, o, h) : ""}
+    ${certSection(h.db_certs || [])}
     ${(h.proxies || []).length ? `<section class="panel section"><div class="section-head"><h2>이 서버의 ProxySQL</h2></div><ul class="small plain">${h.proxies.map((x) => `<li><a href="#/proxy/${x.layer_id}">${esc(x.layer_name)}</a> — :${x.port} (관리 ${x.admin_port}) ${esc(x.version || "")} ${status({ good: ["good", "정상"], warn: ["warn", "주의"], bad: ["bad", "장애"], none: ["none", "미측정"] }, x.observed?.level || "none")} <span class="muted">${esc(x.observed?.text || "")}</span></li>`).join("")}</ul></section>` : ""}
     <div class="tabs" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-tab="${k}" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}">${l}<span class="n">${n}</span></button>`).join("")}</div>
     <div data-pane="preflight" class="${tab === "preflight" ? "" : "hidden"}">${pf ? `<section class="panel flush"><div class="tablewrap"><table><thead><tr><th class="hide-sm">분류</th><th>항목</th><th>판정</th><th>근거</th></tr></thead><tbody>${pf.checks.map((c) => `<tr><td class="sub hide-sm">${esc(c.category)}</td><td>${esc(c.title)}</td><td>${status(CHECK, c.status)}</td><td class="small">${esc(c.detail)}</td></tr>`).join("")}</tbody></table></div></section>` : `<section class="panel">${empty("Preflight 결과가 없습니다", "<p>위에서 Preflight를 실행하세요.</p>")}</section>`}</div>
@@ -730,7 +737,7 @@ function topologyHTML({ clusters, rules, hosts, byId, repl, gal }) {
         <div class="row"><span class="tag">${esc(c.topology)}</span><span class="tag">${c.origin === "deployed" ? "DBOC 배포" : "가져옴"}</span><span class="tag">${c.mode === "managed" ? "관리" : "관찰 전용"}</span><span class="tag">${esc(c.support_tier)}</span><span class="tag">자동화 ${esc(c.automation_level)}</span></div></div>
       <div class="topo-canvas" data-live="tiles-${c.id}">${c.services.map((s) => nodeTile(s, byId[s.host_id], null)).join("")}</div>
       ${c.topology === "replication" ? replPanel(c, repl[c.id], hosts) : c.topology === "galera" ? galeraPanel(c, gal[c.id]) : `<p class="small muted">복제 없음 (Standalone).${c.mode === "managed" ? ` 첫 Replica는 아직 화면에서 추가할 수 없습니다. API로 계획을 만들고(<span class="mono">POST /api/clusters/${c.id}/replicas</span>, 절차는 docs/QUICKSTART.md 4절) <a href="#/jobs">작업</a> 화면에서 승인합니다. 두 번째 Replica부터는 이 화면에 'Replica 추가'가 나옵니다.` : ""}</p>`}
-      <div data-live="errors-${c.id}">${c.services.map((s) => s.observed.sql_error ? `<div class="callout bad small">${esc(s.host_name)} SQL: ${esc(s.observed.sql_error)}</div>` : "").join("")}</div>
+      <div data-live="errors-${c.id}">${c.services.map((s) => s.observed.sql_error ? `<div class="callout bad small">${esc(s.host_name)} SQL: ${esc(s.observed.sql_error)}</div>` : "").join("")}${c.services.map((s) => s.db_cert && s.db_cert.level !== "good" && !s.observed.sql_error ? `<div class="callout ${s.db_cert.level === "bad" ? "bad" : ""} small">${esc(s.host_name)} ${esc(DB_CERT[s.db_cert.state][1])}: ${esc(s.db_cert.text)}</div>` : "").join("")}</div>
       ${c.observed && c.observed.evidence ? `<h3 class="mt">가져오기 근거</h3><ul class="small">${c.observed.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>${(c.observed.warnings || []).map((w) => `<div class="callout small">${esc(w)}</div>`).join("")}` : ""}
       ${ME.role === "admin" ? `<hr class="sep"><div class="row"><button class="danger" data-forget="${c.id}">DBOC에서 등록 해제</button><span class="small muted">영향 범위를 먼저 보여 줍니다. DBOC 메타데이터와 저장된 DB 자격 증명만 지우고 원격 MariaDB는 그대로입니다.</span></div><div data-unreg-slot="${c.id}"></div>` : ""}
     </section>`).join("") || `<section class="panel section">${empty("클러스터가 없습니다", `<p><a href="#/deploy">구축</a> 또는 <a href="#/import">가져오기</a>로 시작하세요.</p>`)}</section>`}`;
@@ -1271,11 +1278,15 @@ async function viewSQL(v) {
   $("#mode-w", v).addEventListener("click", () => setMode(true));
   $("#svc", v).addEventListener("change", () => setMode(false));
   const run = async () => {
-    const write = $("#write", v).checked, sql = $("#sql", v).value, name = $("#svc", v).selectedOptions[0].textContent, head = sql.trim();
+    if ($("#run", v).disabled) return;      /* Ctrl+Enter while one is on its way */
+    const write = $("#write", v).checked, sql = $("#sql", v).value, service_id = +$("#svc", v).value, name = $("#svc", v).selectedOptions[0].textContent, head = sql.trim();
     if (write && !confirm(`${name}\n\n${head.slice(0, 80)}${head.length > 80 ? "…" : ""}\n\n쓰기 모드로 실행합니다. 데이터나 스키마가 바뀔 수 있습니다. 계속할까요?`)) return;
     $("#run", v).disabled = true; $("#res", v).innerHTML = '<p class="muted">실행 중…</p>';
     const gone = (what) => { if (write && !v.isConnected) toast(`${name}의 쓰기: ${what}`, true); };      /* the console was left meanwhile */
-    try { const r = await api("/sql", { method: "POST", body: { service_id: +$("#svc", v).value, sql, write } });
+    const send = (more) => api("/sql", { method: "POST", body: { service_id, sql, write, ...more } });
+    /* the Controller asks before it runs a write that it may not be able to stop; without a yes nothing has been run */
+    const ask = (e) => { if (!write || !e.detail?.no_cancel || !v.isConnected || !confirm(`${name}\n\n아직 실행하지 않았습니다.\n\n${e.message}.\n\n그런 문장이면 여기서 그만두고, 노드에서 직접 실행하거나 이 계정에 CONNECTION ADMIN 권한을 준 뒤 다시 실행하세요.\n\n취소하지 못할 수 있어도 실행할까요?`)) throw e; return send({ no_cancel_ok: true }); };
+    try { const r = await send().catch(ask);
       gone("끝났습니다");
       $("#res", v).innerHTML = `<section class="panel flush"><div class="resmeta"><span>${esc(r.host)}</span><span>실행 계정 <span class="mono">${esc(r.executed_as)}</span></span><span class="num">${r.duration_ms}ms</span><span>${r.columns.length ? `${r.rows.length}행${r.truncated ? " (뒤에 더 있음)" : ""}` : `영향 받은 행 ${r.rowcount}`}</span></div>
         ${r.columns.length ? `<div class="resgrid"><table><thead><tr>${r.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${r.rows.map((row) => `<tr>${row.map((x) => x === null ? '<td class="null">NULL</td>' : `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : ""}</section>`;
@@ -1286,8 +1297,9 @@ async function viewSQL(v) {
       $("#res", v).innerHTML = cancelled ? `<div class="callout bad"><b>한도를 넘어 취소했습니다</b><p>${esc(e.message)}. InnoDB 테이블에서 INSERT, UPDATE, DELETE가 바꾼 행은 되돌려졌습니다.</p><p>Aria와 MyISAM 테이블은 취소 전까지 바꾼 행이 남고, CALL은 취소 전에 끝난 문장의 변경이 남습니다. CREATE OR REPLACE TABLE은 원래 테이블이 없어졌을 수 있습니다. 그런 경우에는 ${esc(name)}의 데이터와 Replica의 복제 상태를 확인한 뒤 다시 실행하세요. 오래 걸리는 문장은 노드에서 직접 실행하고, 많은 행을 조회하려면 읽기 모드를 쓰세요.</p></div>`
         : sent ? `<div class="callout bad"><b>오류로 끝났습니다</b><p>대상이 여럿인 문장(예: DROP TABLE a, b), CALL, 트랜잭션이 없는 테이블의 문장은 오류가 나기 전까지 바꾼 것이 남아 있을 수 있습니다. ${esc(name)}에서 확인한 뒤 다시 실행하세요.</p><pre>${esc(e.message)}</pre></div>`
         : !write ? `<div class="callout bad"><b>결과를 받지 못했습니다</b><pre>${esc(e.message)}</pre></div>`
+        : e.detail?.no_cancel ? `<div class="callout"><b>실행하지 않았습니다</b><p>${esc(name)}에서 취소하지 못할 수 있는 문장이라 보내지 않았습니다. 데이터는 그대로입니다.</p></div>`
         : refused ? `<div class="callout bad"><b>실행하지 않았습니다</b><pre>${esc(e.message)}</pre></div>`
-        : `<div class="callout bad"><b>결과를 모릅니다. 적용됐을 수 있습니다</b><p>${esc(name)}에서 데이터를 확인한 뒤 다시 실행하세요. 감사 로그(관리자)에 이 문장이 오류 없이 남아 있으면 적용된 것입니다. 기록이 없거나 '모름'이면 데이터로만 알 수 있습니다.</p><pre>${esc(e.message)}</pre></div>`; }
+        : `<div class="callout bad"><b>결과를 모릅니다. 적용됐을 수 있습니다</b><p>문장이 서버에서 아직 실행 중일 수도 있습니다. 먼저 노드에서 <span class="mono">SHOW PROCESSLIST</span>로 끝났는지 보고, ${esc(name)}에서 데이터를 확인한 뒤 다시 실행하세요. 감사 로그(관리자)에 이 문장이 오류 없이 남아 있으면 적용된 것입니다. 기록이 없거나 '모름'이면 데이터로만 알 수 있습니다.</p><pre>${esc(e.message)}</pre></div>`; }
     finally { $("#run", v).disabled = false; }
   };
   $("#run", v).addEventListener("click", run);
@@ -1313,7 +1325,7 @@ async function viewPassword(v) {
 async function viewAudit(v) {
   if (ME.role !== "admin") { v.innerHTML = `${page("감사 로그", "")}<div class="callout">관리자만 볼 수 있습니다.</div>`; return; }
   const rows = await api("/audit");
-  v.innerHTML = `${page("감사 로그", "추가만 가능하며 수정과 삭제는 DB 트리거로 막혀 있습니다. SQL 콘솔의 문장은 모양과 대상만 남고 값은 가립니다. 1.2.0까지의 기록에는 값이 남아 있을 수 있습니다(설치 문서 4절).", `<input id="q" type="search" placeholder="사용자, 동작, 대상, 내용 검색" aria-label="감사 로그 검색">`)}
+  v.innerHTML = `${page("감사 로그", "추가만 가능하며 수정과 삭제는 DB 트리거로 막혀 있습니다. SQL 콘솔의 문장은 모양과 대상만 남고 값은 가립니다. 로그인 실패는 계정이 있는 이름만 남깁니다. 옛 버전의 기록에는 값이 남아 있을 수 있습니다(설치 문서 4절).", `<input id="q" type="search" placeholder="사용자, 동작, 대상, 내용 검색" aria-label="감사 로그 검색">`)}
     <section class="panel flush"><div class="tablewrap"><table><thead><tr><th>시각</th><th>사용자</th><th>동작</th><th>대상</th><th>내용</th></tr></thead><tbody id="arows"></tbody></table></div></section>`;
   const draw = (q) => {
     const f = rows.filter((r) => !q || [r.actor, r.action, r.target, r.detail].join(" ").toLowerCase().includes(q));

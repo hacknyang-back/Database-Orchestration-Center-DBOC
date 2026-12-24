@@ -14,6 +14,7 @@ from .db import Database
 ROLES = ("admin", "operator", "instructor", "student")
 # Roles allowed to create/approve change jobs. Instructors get lab powers in later phases.
 CHANGE_ROLES = {"admin", "operator"}
+NO_ACCOUNT = "(없는 계정)"       # in the audit log in place of a name that belongs to nobody; no account can be called this (see NewUser)
 
 _SCRYPT = dict(n=2**15, r=8, p=1, maxmem=64 * 1024 * 1024, dklen=32)
 
@@ -143,6 +144,10 @@ class AuthService:
                 raise PermissionError("setup already completed")
             return db.insert("INSERT INTO users(username, pw_hash, role, created_at) VALUES (?,?,?,?)",
                              (username, hash_password(password), "admin", time.time()))
+
+    def is_account(self, username: str) -> bool:
+        """Has this name ever been given to an account, a disabled one included? Accounts are never deleted."""
+        return self.db.one("SELECT 1 AS x FROM users WHERE username=?", (username,)) is not None
 
     def login(self, username: str, password: str) -> str | None:
         user = self.db.one("SELECT * FROM users WHERE username=? AND disabled=0", (username,))

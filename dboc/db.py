@@ -85,6 +85,19 @@ CREATE TABLE IF NOT EXISTS host_events (
   reason TEXT
 );
 
+-- The certificate each SQL port shows, as its server says over SSH (dbcert.py).
+CREATE TABLE IF NOT EXISTS server_certs (
+  host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  port INTEGER NOT NULL,
+  fingerprint TEXT,                -- SHA-256; '' = the server has no TLS; NULL = never read
+  previous TEXT,
+  checked_at REAL,                 -- last time SSH confirmed it
+  changed_at REAL,
+  error TEXT,                      -- why it is refused, or could not be read
+  error_at REAL,
+  PRIMARY KEY (host_id, port)
+);
+
 CREATE TABLE IF NOT EXISTS clusters (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,

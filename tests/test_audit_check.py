@@ -6,6 +6,7 @@ import shutil
 import pytest
 
 from dboc import audit_check
+from dboc.auth import NO_ACCOUNT, AuthService
 from dboc.db import Database
 from dboc.sqlmask import redact_sql
 
@@ -87,6 +88,62 @@ def test_a_copy_with_rows_only_in_its_wal_file_is_read_and_keeps_its_content(dat
     before = {f: f.read_bytes() for f in b.iterdir()}
     assert audit_check.main(["--db", str(b / "dboc.sqlite3")]) == 0
     assert FOUND in capsys.readouterr().out and {f: f.read_bytes() for f in before} == before
+
+
+def _sign_ins(tmp_path):
+    """As 1.0 to 1.2.1 stored them, and as this version does."""
+    db = Database(tmp_path / "dboc.sqlite3")
+    auth = AuthService(db, 12)
+    auth.create_user("kim", "correct horse battery", "operator")
+    auth.create_user("gone", "correct horse battery", "operator")
+    db.execute("UPDATE users SET disabled=1 WHERE username='gone'")
+    for actor, action in ((PW, "auth.login-failed"), (PW, "auth.login-throttled"), ("kim", "auth.login-failed"), ("gone", "auth.login-failed"), (NO_ACCOUNT, "auth.login-failed"),
+                          ("kim", "auth.login"), ("\x1b[2Jx\x9b", "auth.login-failed")):
+        db.audit(actor, action, None, {"ip": "192.0.2.7"})
+    return db
+
+
+def test_it_names_the_failed_sign_ins_that_hold_something_else_than_an_account(tmp_path, capsys):
+    _sign_ins(tmp_path)
+    assert audit_check.main(["--data-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert [x.split()[0] for x in out.splitlines() if x.startswith("#")] == ["#1", "#2", "#7"] and "192.0.2.7" in out
+    first, last = [x for x in out.splitlines() if x.startswith(("#1 ", "#7 "))]
+    assert "같은 IP의 첫 로그인: kim 20" in first and last.endswith("없음"), "whose password it probably is; the screen shows only the last 200 rows"
+    assert PW not in out and "\x1b" not in out and "로그인 실패 기록 6건 중 3건" in out and "비밀번호를 바꾸" in out
+
+
+def test_broken_rows_do_not_hide_the_others(tmp_path, capsys):
+    db = _sign_ins(tmp_path)
+    db.insert("INSERT INTO audit_log(ts, actor, action, detail) VALUES ('x', 'a', 'auth.login-failed', NULL), (1e30, CAST(x'ff41' AS TEXT), 'auth.login-failed', '{\"ip\": \"\x9b31m\"}'), (1, 'adm', 'sql.write', '[1]')")
+    db.audit("adm", "sql.write", "\x1b[2J", {"sql": f"UPDATE t SET a='{PW}'"})
+    assert audit_check.main(["--data-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert [x.split()[0] for x in out.splitlines() if x.startswith("#")] == ["#10", "#11", "#1", "#2", "#7", "#8", "#9"] and not set(out) & {"\x1b", "\x9b"}
+    assert audit_check.main(["--data-dir", str(tmp_path), "--show", "9"]) == 0
+
+
+def test_a_failed_sign_in_without_an_address_points_at_nobody(tmp_path, capsys):
+    db = _sign_ins(tmp_path)
+    db.execute("INSERT INTO audit_log(ts, actor, action, detail) VALUES (1, 'typo', 'auth.login-failed', '{\"ip\": null}'), (2, 'kim', 'auth.login', '{\"ip\": null}')")
+    assert audit_check.main(["--data-dir", str(tmp_path)]) == 0
+    assert [x for x in capsys.readouterr().out.splitlines() if x.startswith("#8 ")][0].endswith("없음")
+
+
+def test_a_damaged_copy_without_the_accounts_is_still_checked(tmp_path, capsys):
+    db = _sign_ins(tmp_path)
+    db.execute("PRAGMA foreign_keys=OFF")
+    db.execute("DROP TABLE users")
+    assert audit_check.main(["--data-dir", str(tmp_path)]) == 0
+    assert "로그인 실패 기록 6건 중 5건" in capsys.readouterr().out
+
+
+def test_the_name_of_a_failed_sign_in_can_be_shown_and_cannot_steer_the_terminal(tmp_path, capsys):
+    _sign_ins(tmp_path)
+    assert audit_check.main(["--data-dir", str(tmp_path), "--show", "1"]) == 0 and PW in capsys.readouterr().out
+    assert audit_check.main(["--data-dir", str(tmp_path), "--show", "7"]) == 0
+    assert not set(capsys.readouterr().out) & {"\x1b", "\x9b"}
+    assert audit_check.main(["--data-dir", str(tmp_path), "--show", "6"]) == 1, "a sign-in that worked holds the name of an account"
 
 
 def test_nothing_found_is_said(tmp_path, capsys):

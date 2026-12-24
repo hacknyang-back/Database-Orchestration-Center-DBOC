@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from dboc import collector
+from dboc import collector, dbcert, sqlwire
 from dboc.jobs import PlanBlocked, Step
 from dboc.mariadb import replication
 
@@ -666,7 +666,17 @@ def test_a_failed_primary_that_comes_back_before_the_promotion_stays_the_primary
     assert j["status"] == "failed" and "다시 응답합니다" in j["error"]
     lab.collect()
     assert lab.w.writers() == ["db-01"] == [lab.primary()] == lab.n["px-01"].writers() and lab.w.max_writers == 1
-    assert "read_only = ON" not in old.files[CNF] and "attention" not in j["result"]
+    assert "read_only = ON" not in old.files[CNF]
+    if fence_reached:
+        assert "attention" not in j["result"]
+        return
+    # it started with a new certificate and SSH cannot confirm that: DBOC does not go in, says so, and is content when SSH is back
+    assert "인증서" in j["result"]["attention"]["why"] and replication.open_action(lab.svc.db, lab.cid)
+    old.ssh_up = True
+    lab.w.clock.offset += dbcert.REFUSED_S + 1
+    lab.collect()
+    lab.collect()
+    assert lab.alerts() == [] and not replication.open_action(lab.svc.db, lab.cid) and lab.w.writers() == ["db-01"] and lab.w.max_writers == 1
 
 
 @pytest.mark.parametrize("advice,first", [(replication._unknown_switch, "db-01를 다른 방법으로 열지 마세요"), (replication._unknown_failover, "구 Primary db-01를 켜지 마세요")])
@@ -1269,13 +1279,13 @@ def test_the_plan_says_that_a_candidate_without_a_channel_misses_later_writes(la
 def full(lab, monkeypatch, name):
     """The server runs and answers every new connection of the Controller with "too many connections"."""
     import pymysql
-    real = pymysql.connect
+    real = sqlwire.Wire
 
     def connect(*a, **k):
         if k.get("host") == lab.n[name].addr and lab.n[name].up:
             raise pymysql.err.OperationalError(1040, "Too many connections")
         return real(*a, **k)
-    monkeypatch.setattr(pymysql, "connect", connect)
+    monkeypatch.setattr(sqlwire, "Wire", connect)
 
 
 @pytest.mark.parametrize("when", ["planning", "running"])

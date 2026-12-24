@@ -20,13 +20,14 @@ except ImportError:
     pass
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field
 
-from . import sqlexec
-from .auth import CHANGE_ROLES, AuthService, validate_new_password
+from . import dbcert, sqlexec, sqlwire
+from .auth import CHANGE_ROLES, NO_ACCOUNT, AuthService, validate_new_password
 from . import unregister as unreg
 from .unregister import Blocked
 from .collector import Collector
@@ -65,18 +66,20 @@ class Services:
     jobs: JobEngine
     collector: Collector
     scheduler: Scheduler
+    trust: dbcert.Trust
 
 
 def build_services(s: Settings) -> Services:
     db = Database(s.db_path)
     secrets = SecretStore(db, s.master_key_path)
     auth = AuthService(db, s.session_hours)
+    trust = sqlwire.trust = dbcert.Trust(db, secrets, s.ssh_connect_timeout)        # every SQL connection asks it who is there
     ssh = SSHManager(db, secrets, s.ssh_max_concurrency, s.ssh_connect_timeout)
     jobs = JobEngine(db, secrets, ssh)
     for d in (PREFLIGHT, DEPLOY_STANDALONE, SERVICE_CONTROL, IMPORT_OBSERVE, HOST_IDENTITY, ADD_REPLICA, REPL_CHECK, REPL_APPLY, SWITCHOVER, FAILOVER, REJOIN, BACKUP, BACKUP_VERIFY, RESTORE, *GALERA_JOBS, *PROXY_JOBS):
         jobs.register(d)
     collector = Collector(db, secrets, ssh, s.collect_sql_interval, s.collect_os_interval, s.metrics_retention_hours)
-    return Services(s, db, secrets, auth, ssh, jobs, collector, Scheduler(db, jobs))
+    return Services(s, db, secrets, auth, ssh, jobs, collector, Scheduler(db, jobs), trust)
 
 
 def create_app(s: Settings | None = None, start_background: bool = True) -> FastAPI:
@@ -122,6 +125,11 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         else:
             resp.headers["Cache-Control"] = "no-cache"
         return resp
+
+    @app.exception_handler(RequestValidationError)
+    async def not_valid(request: Request, e: RequestValidationError):
+        # the framework's own answer repeats what was typed; when that cannot be encoded, it goes to the server's log instead, a password too
+        return JSONResponse({"detail": [{k: x[k] for k in ("type", "loc", "msg")} for x in e.errors()]}, status_code=422)
 
     def user(request: Request) -> dict:
         u = svc.auth.session_user(request.cookies.get(COOKIE))
@@ -206,9 +214,11 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             raise HTTPException(429, f"로그인 실패가 많아 잠시 막았습니다. {wait}초 뒤에 다시 시도하세요.", headers={"Retry-After": str(wait)})
         token = svc.auth.login(c.username, c.password)
         if not token:
-            svc.db.audit(c.username, "auth.login-failed", None, {"ip": ip})
+            # what was typed is kept only when it is the name of an account: anything else can be a password in the wrong field
+            who = c.username if svc.auth.is_account(c.username) else NO_ACCOUNT
+            svc.db.audit(who, "auth.login-failed", None, {"ip": ip})
             if svc.auth.throttle.retry_after(client, c.username):
-                svc.db.audit(c.username, "auth.login-throttled", None, {"ip": ip})
+                svc.db.audit(who, "auth.login-throttled", None, {"ip": ip})
             time.sleep(0.5)
             raise HTTPException(401, "사용자 이름 또는 비밀번호가 올바르지 않습니다")
         svc.auth.throttle.succeeded(client, c.username)
@@ -321,6 +331,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             ph = public_host(h)
             ph["services"] = svc.db.all("SELECT id, kind, port, version, mode, cluster_id FROM services WHERE host_id=?", (h["id"],))
             ph["observations"] = _observations(h["id"])
+            ph["db_certs"] = dbcert.view(svc.db, h["id"])
             out.append(ph)
         return out
 
@@ -366,6 +377,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         ph["events"] = svc.db.all("SELECT * FROM host_events WHERE host_id=? ORDER BY id DESC LIMIT 50", (host_id,))
         ph["observations"] = _observations(host_id)
         ph["services"] = [_service_public(x) for x in svc.db.all("SELECT * FROM services WHERE host_id=?", (host_id,))]
+        ph["db_certs"] = dbcert.view(svc.db, host_id)
         ph["jobs"] = svc.db.all("SELECT id, type, title, status, created_at, finished_at FROM jobs WHERE host_id=? ORDER BY id DESC LIMIT 20",
                                 (host_id,))
         ph["proxies"] = []
@@ -598,7 +610,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
                                 "JOIN hosts h ON h.id=s.host_id WHERE cluster_id=?", (c["id"],)):
                 sp = _service_public(x)
                 sp.update(host_name=x["host_name"], address=x["address"], host_state=x["host_state"],
-                          host_state_label=STATE_LABELS.get(x["host_state"]))
+                          host_state_label=STATE_LABELS.get(x["host_state"]),
+                          db_cert=next((v for v in dbcert.view(svc.db, x["host_id"]) if v["port"] == x["port"]), None))
                 c["services"].append(sp)
             c["links"] = svc.db.all("SELECT * FROM replication_links WHERE cluster_id=?", (c["id"],))
             out.append(c)
@@ -833,6 +846,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         service_id: int
         sql: str = Field(max_length=20000)
         write: bool = False
+        no_cancel_ok: bool = False          # said on the screen, after CannotCancel: run it although it may not be possible to stop it
 
     running = collections.Counter()         # user -> statements that have not ended: one user must not take every thread of the console
 
@@ -884,13 +898,15 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         try:
             if b.write:
                 r = await sqlexec.guarded_write(x["address"], x["port"], user_, pw, stmt, model_role=model_role,
-                                                is_model_primary=is_primary)
+                                                is_model_primary=is_primary, no_cancel_ok=b.no_cancel_ok)
             else:
                 r = await _read_only_query(x["address"], x["port"], user_, pw, stmt)
             err = unknown = result = None
         except sqlexec.WriteRefused as e:
             svc.db.audit(u["username"], "sql.write-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt, False)[:2000], "reason": str(e)})
             raise HTTPException(409, str(e))
+        except sqlexec.CannotCancel as e:       # a question to the person, nothing was run
+            raise HTTPException(409, {"message": str(e), "no_cancel": True})
         except sqlexec.SQLError as e:
             r, err, unknown = None, str(e), b.write and isinstance(e, sqlexec.ResultUnknown)
             code, sent, cancelled = e.code, b.write and isinstance(e, sqlexec.StatementError), isinstance(e, sqlexec.Cancelled)
@@ -902,7 +918,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         finally:
             running[u["username"]] -= 1
         svc.db.audit(u["username"], "sql.write" if b.write else "sql.read", f"{x['host_name']}:{x['port']}",
-                     {"sql": redact_sql(stmt, not err)[:2000], "as": user_, "error": err and f"SQL 오류 {code if isinstance(code, int) else '번호 없음'}", "ms": round((time.time() - t0) * 1000), **({"result": result} if result and b.write else {})})
+                     {"sql": redact_sql(stmt, not err)[:2000], "as": user_, "error": err and f"SQL 오류 {code if isinstance(code, int) else '번호 없음'}", "ms": round((time.time() - t0) * 1000), **({"result": result} if result and b.write else {}), **({"no_cancel_ok": True} if b.write and b.no_cancel_ok else {})})
         if unknown:
             raise HTTPException(504, {"message": err, "unknown": True})
         if err:

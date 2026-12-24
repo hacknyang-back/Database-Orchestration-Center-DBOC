@@ -11,7 +11,7 @@ import logging
 import time
 
 from ..db import jdumps, jloads
-from ..sqlexec import SQLError, session
+from ..sqlexec import LOOK_S, SQLError, session
 from . import adapter as A
 
 log = logging.getLogger("dboc.collector.proxy")
@@ -39,7 +39,7 @@ async def _instance(col, layer: dict, inst: dict, pw: str) -> dict:
             "SELECT hostname, name, checksum, epoch, diff_check FROM stats_proxysql_servers_checksums "
             "WHERE name IN ('mysql_query_rules','mysql_servers_v2','mysql_users','proxysql_servers','mysql_variables')",
             "SELECT variable_value FROM runtime_global_variables WHERE variable_name='admin-version'",
-        ], timeout=4)
+        ], timeout=4, until=time.monotonic() + LOOK_S)
     except SQLError as e:
         svc = None
         try:

@@ -18,7 +18,7 @@ import time
 from .db import Database, jdumps, jloads
 from .inventory import set_host_state
 from .secrets import SecretStore
-from .sqlexec import SQLError, query, query_kv
+from .sqlexec import LOOK_S, SQLError, query, query_kv
 from .ssh import SSHError, SSHManager
 from .mariadb import adapter
 
@@ -30,6 +30,7 @@ HB_SQL = ("INSERT INTO dboc_meta.heartbeat (source_server_id, source_host, ts, s
           "ON DUPLICATE KEY UPDATE source_host=VALUES(source_host), ts=VALUES(ts), seq=seq+1")
 LAG_ALERT_S = 30
 SSH_SLOTS = 4          # of the shared SSH connections (Settings.ssh_max_concurrency): dead servers hold a slot until they time out, and jobs must still get one
+HB_S = 6                # all of one heartbeat: the others wait for it
 PROXY_INTERVAL = 5.0   # ProxySQL admin is cheap to read; routing changes within seconds during failovers
 
 OS_SCRIPT = r"""
@@ -158,7 +159,7 @@ class Collector:
     async def write_heartbeats(self):
         async def one(s):
             try:
-                await query(s["address"], s["port"], "dboc_admin", self.secrets.get(s["admin_secret_ref"]), HB_SQL, timeout=3)
+                await query(s["address"], s["port"], "dboc_admin", self.secrets.get(s["admin_secret_ref"]), HB_SQL, timeout=3, until=time.monotonic() + HB_S)
                 self.hb_errors.pop(s["id"], None)
             except Exception as e:  # recorded, shown in the replication view; never retried aggressively
                 self.hb_errors[s["id"]] = f"{time.strftime('%H:%M:%S')} {e}"
@@ -222,13 +223,13 @@ class Collector:
     # ---- SQL -----------------------------------------------------------
     async def collect_sql(self, svc: dict):
         hid = svc["host_id"]
-        now = time.time()
+        now, until = time.time(), time.monotonic() + LOOK_S
         try:
             pw = self.secrets.get(svc["monitor_secret_ref"])
-            v = await query_kv(svc["address"], svc["port"], svc["monitor_user"], pw, adapter.variables_sql(), timeout=4)
-            st = await query_kv(svc["address"], svc["port"], svc["monitor_user"], pw, adapter.status_sql(), timeout=4)
+            v = await query_kv(svc["address"], svc["port"], svc["monitor_user"], pw, adapter.variables_sql(), timeout=4, until=until)
+            st = await query_kv(svc["address"], svc["port"], svc["monitor_user"], pw, adapter.status_sql(), timeout=4, until=until)
             try:
-                rr = await query(svc["address"], svc["port"], svc["monitor_user"], pw, "SHOW ALL REPLICAS STATUS", timeout=4)
+                rr = await query(svc["address"], svc["port"], svc["monitor_user"], pw, "SHOW ALL REPLICAS STATUS", timeout=4, until=until)
                 channels = [dict(zip(rr.columns, row)) for row in rr.rows]
                 ch_err = None
             except SQLError as e:
@@ -236,13 +237,13 @@ class Collector:
             ws, ws_err = None, None
             if str(v.get("wsrep_on")).upper() in ("ON", "1"):     # Galera judgment only with wsrep_on=ON
                 try:
-                    ws = await query_kv(svc["address"], svc["port"], svc["monitor_user"], pw, "SHOW GLOBAL STATUS LIKE 'wsrep%'", timeout=4)
+                    ws = await query_kv(svc["address"], svc["port"], svc["monitor_user"], pw, "SHOW GLOBAL STATUS LIKE 'wsrep%'", timeout=4, until=until)
                 except SQLError as e:
                     ws_err = str(e)
             self._wsrep[svc["id"]] = {"status": ws, "error": ws_err, "ts": time.time()}
             try:
                 hb = await query(svc["address"], svc["port"], svc["monitor_user"], pw,
-                                 "SELECT source_server_id, ts, seq, UTC_TIMESTAMP(6) FROM dboc_meta.heartbeat", timeout=4)
+                                 "SELECT source_server_id, ts, seq, UTC_TIMESTAMP(6) FROM dboc_meta.heartbeat", timeout=4, until=until)
                 self._hb[svc["id"]] = {"rows": {int(r[0]): {"ts": _epoch(r[1]), "seq": int(r[2])} for r in hb.rows},
                                        "now": _epoch(hb.rows[0][3]) if hb.rows else None, "read_at": time.time(), "error": None}
             except SQLError as e:
