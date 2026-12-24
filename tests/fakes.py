@@ -34,7 +34,7 @@ from dboc import dbcert, sqlwire
 from dboc.config import Settings
 from dboc.db import jdumps, jloads
 from dboc.jobs import FINAL
-from dboc.mariadb import adapter, backup, deploy, galera, replication, service
+from dboc.mariadb import adapter, backup, deploy, galera, replication, service, signins
 from dboc.proxysql import jobs as proxy_jobs
 from dboc.ssh import CommandResult, SSHConnection, SSHError
 
@@ -105,6 +105,7 @@ class Node:
         self.files = {CNF: f"[mariadb]\nserver_id = {sid}\n"}
         self.data = {"dboc_meta": {}, "shop": {"orders": []}}
         self.pid = 1000 + sid
+        self.plugins, self.loaded = list(signins.SHOWING), []        # sign-ins that show the password: in its plugin folder / in the memory of the running server
         self.waiting: dict[int, tuple] = {}              # connection id -> statement the client gave up on, still pending here
 
     @property
@@ -168,7 +169,7 @@ class Node:
 
     def restart(self):
         """mariadbd starts again: runtime variables come from the config file."""
-        self.up, self.pid, self.waiting = True, self.pid + 1, {}
+        self.up, self.pid, self.waiting, self.loaded = True, self.pid + 1, {}, []
         self.read_only = int(bool(re.search(r"^read[_-]only *= *[\"']?ON", self.files[CNF], re.M)))
         self.w.changed(self, "restart")
 
@@ -543,6 +544,8 @@ class Ssh:
             out = self._op(f"write {path}", lambda: self._write(path, input))
         elif command == "mariadb --batch --skip-column-names --protocol=socket --skip-ssl" and isinstance(self.n, Node):        # root over the socket
             out = self._op("sql " + input, lambda: self._sql(input))
+        elif command == "sh -s" and input == signins.SCRIPT:
+            out = self._op("put sign-ins aside", self._put_aside)
         else:
             out = self._op(command, lambda: self._run(command))
         return out if isinstance(out, CommandResult) else CommandResult(command, 0, out or "", "", 0.0)
@@ -553,6 +556,13 @@ class Ssh:
         for sql in text.strip().split(";\n"):
             m = re.match(r"(SET GLOBAL gtid_slave_pos=)'(.*)'$", sql)
             mariadb(self.w, self.n, m[1] + "%s" if m else sql.rstrip(";"), (m[2],) if m else None, sql, 0)
+
+    def _put_aside(self):
+        n = self.n
+        if not n.disk_ro:
+            n.plugins = []
+        return (("note=dpkg-divert: error: Read-only file system\n" if n.disk_ro else "") + f"dir={signins.PLUGIN_DIR}\nleft={' '.join(n.plugins)}\nsince=t{n.pid}\n"
+                f"pid={n.pid if n.up else 0}\nloaded={' '.join(n.loaded) if n.up else ''}\ndone=1\n")
 
     def _write(self, path, content):
         if self.n.disk_ro:

@@ -525,7 +525,7 @@ def test_the_text_says_what_is_wrong_and_not_always_ssh(server, certs, ctl):
     ctl.db.insert("INSERT INTO clusters(id, name, topology, origin, mode, automation_level, created_at) VALUES (1, 'c', 'replication', 'deployed', 'managed', 'L1', 1)")
     ctl.db.insert("INSERT INTO proxy_layers(id, cluster_id, name, desired_json, created_at) VALUES (1, 1, 'p', '{}', 1)")
     ctl.db.insert("INSERT INTO proxy_instances(layer_id, host_id, port, admin_port, created_at) VALUES (1, 1, ?, 1, 1)", (srv.at[1],))
-    assert "ProxySQL 점검" in ctl.view()[0]["text"]
+    assert "라우팅 점검" in ctl.view()[0]["text"]
     ctl.db.execute("UPDATE server_certs SET fingerprint='', error=NULL")
     assert "mysql-have_ssl" in ctl.view()[0]["text"] and "skip_ssl" not in ctl.view()[0]["text"]
 

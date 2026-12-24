@@ -32,7 +32,7 @@ from ..secrets import generate_password
 from ..sqlexec import PasswordKept, SQLError, query, session
 from ..ssh import SSHError, q
 from ..topology import next_server_id
-from . import adapter
+from . import adapter, signins
 from .deploy import MARKER, _steps as deploy_steps, read_marker, unfinished
 
 WAIT_GTID_S = 60
@@ -111,8 +111,15 @@ async def admin(ctx: JobContext, m: dict, statements, *, log: bool = True, timeo
     return res
 
 
+_READS_RE = re.compile(r"\s*(SELECT|SHOW|CHECKSUM|EXPLAIN|DESC|WITH)\b", re.I)
+
+
 async def _admin_over_ssh(ctx: JobContext, m: dict, sts: list) -> list:
-    """Statements with a password for a server whose certificate is not verified (it has no TLS, for example): by way of its own socket. They give no result."""
+    """Statements with a password for a server whose certificate is not verified (it has no TLS, for example): by way of its own socket. They give no result,
+    so whoever asked for one is told, instead of getting an empty answer."""
+    if any(_READS_RE.match(s[0] if isinstance(s, tuple) else s) for s in sts):
+        raise StepFailed(f"{m['host_name']}: 인증서를 확인하지 못한 서버라 비밀번호가 든 문장을 보내지 않았고, 결과를 읽는 문장은 SSH로 대신 실행하지 않습니다",
+                         "서버 화면의 'DB 접속 인증서'에 나온 할 일을 먼저 하세요")
     ctx.log("warn", f"{m['host_name']}: DB 접속의 인증서를 확인하지 못해, 비밀번호가 든 문장은 TCP 대신 SSH(호스트 키 고정)로 실행합니다")
     text = "".join((s[0] % tuple(adapter.sql_quote(v) for v in s[1]) if isinstance(s, tuple) else s) + ";\n" for s in sts)
     async with await ctx.engine.ssh.connect(host_row(ctx.db, m["host_id"])) as c:
@@ -273,9 +280,10 @@ async def open_after_start(ctx: JobContext, cid: int, sid: int) -> str:
         raise StepFailed(*_line_left(prim["host_name"], e)) from e
 
 
-async def point_to(ctx: JobContext, m: dict, source: dict, *, slave_pos: str | None) -> dict:
+async def point_to(ctx: JobContext, m: dict, source: dict, *, slave_pos: str | None, strict: bool = False) -> dict:
     """(Re)point a node at `source` with GTID. slave_pos: set gtid_slave_pos first (seeded / demoted node);
-    None keeps the node's own gtid_slave_pos (a replica that just changes source)."""
+    None keeps the node's own gtid_slave_pos (a replica that just changes source). strict: see signins.guard."""
+    await signins.guard(ctx, m, strict)
     pw = ctx.secrets.get(repl_ref(source["cluster_id"]))
     ctx.redact(pw)
     sts = ["SET SESSION sql_log_bin=0", "STOP ALL SLAVES", "SET GLOBAL read_only=ON"]
@@ -285,7 +293,7 @@ async def point_to(ctx: JobContext, m: dict, source: dict, *, slave_pos: str | N
     try:
         await admin(ctx, m, sts)
     except SSHError as e:           # its certificate is not verified, and there is no other way in for the password
-        if slave_pos is not None:
+        if slave_pos is not None or not (await node_status(ctx, m))["channels"]:        # without a channel there is no account to keep
             raise StepFailed(f"{m['host_name']}: 복제 계정의 비밀번호를 안전하게 보낼 길이 없습니다(인증서를 확인하지 못했고 SSH도 되지 않음: {e})", "SSH 연결을 고친 뒤 다시 실행하세요") from e
         ctx.log("warn", f"{m['host_name']}: SSH도 되지 않아({e}), 이 서버가 이미 가진 복제 계정으로 원천만 바꿉니다")
         sts[-2] = adapter.change_master_sql(host=source["address"], port=source["port"], password=None)
@@ -468,7 +476,7 @@ async def _add_plan(ctx: JobContext) -> dict:
             {"kind": "seed", "detail": f"Primary에서 mariadb-dump --single-transaction --gtid --master-data=2 (DB: {', '.join(dbl) or '없음'}) "
                                        "→ Controller 경유 스트림 → 새 노드에 적재 (sql_log_bin=0). 애플리케이션 계정은 SHOW CREATE USER로 복사"},
             {"kind": "replication", "detail": f"SET GLOBAL gtid_slave_pos=<덤프 GTID>; CHANGE MASTER TO {prim['address']}:{prim['port']} "
-                                              "MASTER_USE_GTID=slave_pos, MASTER_SSL=1; START SLAVE"},
+                                              "MASTER_USE_GTID=slave_pos, MASTER_SSL=1; START SLAVE. 그 전에 새 노드에서 비밀번호를 그대로 보내는 로그인 플러그인을 치움(dpkg-divert)"},
             {"kind": "verify", "detail": "IO/SQL 스레드, MASTER_GTID_WAIT로 GTID 도달, errant GTID 없음, 전체 테이블 CHECKSUM 비교"},
         ],
         "primary_impact": "Primary 데이터·설정 변경 없음. 덤프 시작 시 FLUSH TABLES WITH READ LOCK이 짧게 걸리고(GTID 고정), 덤프 동안 읽기 부하. "
@@ -596,8 +604,8 @@ def _add_steps(ctx: JobContext) -> list[Step]:
         if st["channels"] and st["io"] == "Yes" and st["sql"] == "Yes" and st["master_host"] == source["address"]:
             return f"이미 복제 중 (변경 없음): {_brief(target['host_name'], st)}"
         pos = ctx.data.get("seed_pos")
-        st = await point_to(ctx, target, source, slave_pos=pos)
-        return f"{target['host_name']} → {source['host_name']} IO=Yes SQL=Yes (SSL={st['ssl']}, 인증서 검증={st['ssl_verify']})"
+        st = await point_to(ctx, target, source, slave_pos=pos, strict=True)
+        return f"{target['host_name']} → {source['host_name']} IO=Yes SQL=Yes (SSL={st['ssl']})"
 
     async def verify(ctx: JobContext):
         target, source = me(), prim()
@@ -807,6 +815,48 @@ REPL_APPLY = JobDefinition(
     type="repl-apply", plan=_apply_plan, steps=_apply_steps,
     title=lambda ctx: f"복제 적용 {'일시 중지' if ctx.params.get('action') == 'pause' else '재개'}: {ctx.params.get('node')}",
     risk="medium", requires_approval=True, changes_remote=True,
+)
+
+
+# repl-guard: servers that replicate since before DBOC did this by itself, or where the files came back
+async def _guard_plan(ctx: JobContext) -> dict:
+    cl = cluster_row(ctx.db, int(ctx.params.get("cluster_id") or 0))
+    if cl["topology"] != "replication" or cl["mode"] != "managed":
+        raise PlanBlocked("DBOC가 관리하는 복제 클러스터에서만 합니다 (가져온 클러스터는 관찰 전용).")
+    ctx.params["cluster_name"] = cl["name"]
+    ms = members(ctx.db, cl["id"])
+    return {"summary": f"{cl['name']}: Primary인 척하는 서버에 복제 계정의 비밀번호를 그대로 보내지 않게 함",
+            "changes": [{"kind": "file", "path": f"{signins.PLUGIN_DIR}/<이름>.so", "detail": f"{m['host_name']}: 비밀번호를 그대로 보내는 로그인 플러그인({', '.join(signins.SHOWING)})을 "
+                                                                                          "dpkg-divert로 <이름>.so.dboc-off로 옮김. 패키지를 업데이트해도 유지됨"} for m in ms],
+            "data_impact": "없음", "downtime": "없음 (MariaDB를 다시 시작하지 않고 복제도 멈추지 않음)",
+            "notes": ["dboc_repl은 이 방식을 쓰지 않으므로 복제에는 영향이 없습니다. 서버의 mariadb, mariadb-dump 명령은 다른 폴더를 씁니다.",
+                      "이 MariaDB가 FEDERATED나 Spider 테이블로 PAM 계정에 접속한다면 그 접속은 되지 않게 됩니다.",
+                      "되돌리려면 서버에서 dpkg-divert --local --rename --remove <파일>을 실행하세요."]}
+
+
+def _guard_steps(ctx: JobContext) -> list[Step]:
+    async def apply(ctx: JobContext):
+        done, ctx.data["open"] = [], []
+        for m in members(ctx.db, int(ctx.params["cluster_id"])):        # one that is away does not keep the others waiting
+            try:
+                done.append(await signins.put_aside(ctx, m))
+            except StepFailed as e:
+                ctx.data["open"].append((str(e), e.hint))
+            except SSHError as e:
+                ctx.data["open"].append((f"{m['host_name']}: SSH 연결 실패({e})", "SSH 연결을 고친 뒤 다시 실행하세요"))
+        return "; ".join(done) or "막은 서버 없음"
+
+    async def verify(ctx: JobContext):
+        if ctx.data["open"]:
+            raise StepFailed("; ".join(w for w, _ in ctx.data["open"]), "\n".join(dict.fromkeys(d for _, d in ctx.data["open"] if d)))
+        return "모든 구성원에서 확인"
+
+    return [Step("apply", "비밀번호를 그대로 보내는 로그인 플러그인 치우기", apply), Step("verify", "남은 서버가 없는지 확인", verify, verify=True)]
+
+
+REPL_GUARD = JobDefinition(
+    type="repl-guard", plan=_guard_plan, steps=_guard_steps, title=lambda ctx: f"복제 비밀번호 보호: {ctx.params.get('cluster_name')}",
+    risk="low", requires_approval=True, changes_remote=True,
 )
 
 
@@ -2072,9 +2122,10 @@ def _rejoin_steps(ctx: JobContext) -> list[Step]:
         ms, prim, node = ms_()
         nst = await node_status(ctx, node)
         if nst["io"] == "Yes" and nst["master_host"] == prim["address"]:
+            await signins.guard(ctx, node, strict=False)
             return "이미 연결됨"
         # a demoted primary continues from its own binlog position (contained in the new primary's history)
-        await point_to(ctx, node, prim, slave_pos=ctx.data.get("node_pos") or nst["gtid_current_pos"])
+        await point_to(ctx, node, prim, slave_pos=ctx.data.get("node_pos") or nst["gtid_current_pos"], strict=True)
         return f"{node['host_name']} → {prim['host_name']} 복제 시작"
 
     async def model(ctx: JobContext):

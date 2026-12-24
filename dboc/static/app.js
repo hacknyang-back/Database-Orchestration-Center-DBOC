@@ -128,7 +128,7 @@ const CHECK = { pass: ["good", "통과"], warn: ["warn", "경고"], block: ["bad
 const RISK = { low: "낮음", medium: "중간", high: "높음" };
 const JOB_TYPE = { preflight: "Preflight", "deploy-standalone": "배포", "service-control": "서비스 제어", "import-observe": "가져오기", "host-identity": "식별자 정리",
   "add-replica": "Replica 추가", "repl-check": "복제 점검", switchover: "Switchover", failover: "Failover", rejoin: "재합류",
-  backup: "백업", "backup-verify": "백업 복원 검증", restore: "백업 복원", "repl-apply": "복제 적용 중지/재개",
+  backup: "백업", "backup-verify": "백업 복원 검증", restore: "백업 복원", "repl-apply": "복제 적용 중지/재개", "repl-guard": "복제 비밀번호 보호",
   "galera-create": "Galera 전환", "galera-recover": "Galera 복구", "galera-resync": "Galera 재동기화", "galera-check": "Galera 점검", "galera-revert": "Galera 되돌리기",
   "proxy-deploy": "ProxySQL 구축", "proxy-configure": "접속 계층 재구성", "proxy-backend": "백엔드 드레인/복귀", "proxy-user": "앱 사용자",
   "proxy-service": "ProxySQL 서비스", "proxy-check": "라우팅 점검", "proxy-traffic": "트래픽 시험" };
@@ -811,7 +811,7 @@ function replPanel(c, rep, hosts) {
       <td class="num">${esc(r.io || "-")} / ${esc(r.sql || "-")}</td><td class="num">${secs(r.hb_lag_s)}</td><td class="num">${r.sbm == null ? "NULL" : fmtNum(r.sbm) + "초"}</td>
       <td class="num">${r.gtid_behind == null ? "미측정" : r.gtid_behind}</td><td class="mono small">${esc(r.gtid_slave_pos || "-")}</td>
       <td>${r.errant && r.errant.length ? `<span class="st bad"><i aria-hidden="true">✕</i>${esc(r.errant.join(", "))}</span>` : '<span class="st good"><i aria-hidden="true">✓</i>없음</span>'}</td>
-      <td class="small">${r.ssl === "Yes" ? `TLS${r.ssl_verify === "Yes" ? " · 인증서 검증" : ""}` : "평문"}</td></tr>`
+      <td class="small">${r.ssl === "Yes" ? "TLS" : "평문"}</td></tr>`
       + (r.io_error || r.sql_error_text || r.sql_error ? `<tr class="sub"><td></td><td colspan="8" class="small bad-text">${esc(r.sql_error || r.io_error || r.sql_error_text)}</td></tr>` : ""); }).join("");
   const lc = rep && rep.last_check, cons = lc && lc.consistency;
   const nT = cons && cons.tables ? Object.keys(cons.tables).length : 0;
@@ -846,6 +846,8 @@ function replPanel(c, rep, hosts) {
       <div class="ract"><b>복제 적용 일시 중지·재개</b><p class="small muted">Replica의 SQL 스레드만 멈춥니다(수신은 계속, 데이터 손실 없음). 유지보수 준비나 지연 대응 시험에 씁니다. 멈춘 동안 그 노드는 점점 오래된 데이터를 보여 주고, 접속 계층이 있으면 지연 기준에 따라 읽기에서 빠집니다.</p>
         <div class="row"><select data-apnode aria-label="대상 Replica">${replicas.map((s) => `<option value="${s.id}">${esc(s.host_name)}${s.desired?.apply_paused ? " (중지됨)" : ""}</option>`).join("")}</select>
           <button data-ap="pause" data-cl="${c.id}" ${replicas.length ? "" : "disabled"}>중지 계획</button><button data-ap="resume" data-cl="${c.id}" ${replicas.length ? "" : "disabled"}>재개 계획</button></div></div>
+      <div class="ract"><b>복제 비밀번호 보호</b><p class="small muted">Primary인 척하는 서버가 요구해도 Replica가 복제 계정의 비밀번호를 그대로 보내지 않게 합니다. MariaDB를 다시 시작하지 않고, 복제도 멈추지 않습니다. 새로 추가하거나 재합류한 서버에는 저절로 적용됩니다.</p>
+        <div class="row"><button data-rg="${c.id}">계획 만들기</button></div></div>
       <div class="ract"><b>Replica 추가</b><p class="small muted">Preflight를 통과했고 MariaDB가 없는 서버에 설치 → Primary 스냅샷 시딩 → GTID 복제 시작.</p>
         <div class="row">${free.length ? `<select data-addh aria-label="추가할 서버">${free.map((h) => `<option value="${h.id}">${esc(h.name)} (${esc(h.address)})</option>`).join("")}</select><button data-add="${c.id}">계획 만들기</button>` : '<span class="small muted">추가할 수 있는 서버가 없습니다 (Preflight 통과 + MariaDB 미설치 서버).</span>'}</div></div>
     </div>` : ""}
@@ -859,6 +861,7 @@ function bindRepl(v) {
   $$("[data-sw]", v).forEach((b) => b.addEventListener("click", () => go(`/clusters/${b.dataset.sw}/switchover`, { candidate_service_id: +b.closest(".ract").querySelector("[data-swcand]").value })));
   $$("[data-rj]", v).forEach((b) => b.addEventListener("click", () => go(`/clusters/${b.dataset.rj}/rejoin`, { service_id: +b.closest(".ract").querySelector("[data-rjnode]").value })));
   $$("[data-ap]", v).forEach((b) => b.addEventListener("click", () => go(`/clusters/${b.dataset.cl}/repl-apply`, { service_id: +b.closest(".ract").querySelector("[data-apnode]").value, action: b.dataset.ap })));
+  $$("[data-rg]", v).forEach((b) => b.addEventListener("click", () => go(`/clusters/${b.dataset.rg}/repl-guard`, {})));
   $$("[data-add]", v).forEach((b) => b.addEventListener("click", () => go(`/clusters/${b.dataset.add}/replicas`, { host_id: +b.closest(".ract").querySelector("[data-addh]").value, port: 3306 })));
   $$("[data-fo]", v).forEach((b) => b.addEventListener("click", async () => {
     const out = b.closest(".ract").querySelector("[data-fo-out]");
