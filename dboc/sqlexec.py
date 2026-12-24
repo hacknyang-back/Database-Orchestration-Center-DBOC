@@ -81,7 +81,7 @@ def _failed(e: Exception, kind=SQLError) -> SQLError:
 
 
 # from the driver, when a value of a row makes no sense to it (in the rest of an answer Wire sees to that)
-_NONSENSE = (ValueError, IndexError, TypeError, OverflowError)
+_NONSENSE = sqlwire.NONSENSE
 
 
 def _limit_on_the_server(cur, seconds: float):

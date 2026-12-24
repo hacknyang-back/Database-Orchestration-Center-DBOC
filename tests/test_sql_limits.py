@@ -2,6 +2,7 @@
 a limit on silence sees neither. Every wait here ends by itself after a few seconds, so that a missing limit fails and does not hang."""
 import contextlib
 import datetime
+import re
 import socket
 import ssl
 import struct
@@ -193,10 +194,10 @@ def test_a_server_that_thinks_for_long_and_then_answers_is_waited_for(server):
 
 
 # ---- without end ----
-def flood(piece, before=b""):
+def flood(piece, *before):
     def go(v, s):
-        v.send(s, before)
-        n = before.count(COLUMN) + 3 if before else 1
+        v.send(s, packets(before))
+        n = 1 + len(before)
         while True:
             v.send(s, packets([piece] * 64, n))
             n += 64
@@ -214,7 +215,7 @@ def one_packet(kind):
     return go
 
 
-COLUMNS = flood(COLUMN, packets([b"\xfe" + (2 ** 40).to_bytes(8, "little")]))
+COLUMNS = flood(COLUMN, b"\xfe" + (2 ** 40).to_bytes(8, "little"))
 
 
 @pytest.mark.parametrize("answers, most", [({"hello": one_packet(b"\x0a")}, 40), ({"SELECT c": COLUMNS}, 8), ({"SELECT c": one_packet(b"\xff")}, 100), ({"SELECT c": one_packet(b"\1")}, 100)],
@@ -224,11 +225,12 @@ def test_an_answer_without_end_does_not_fill_the_memory(server, path, answers, m
     srv = server(answers)
     r, took = path(srv) if path is read else path(srv, 5)
     assert isinstance(r, sqlexec.SQLError) and srv.sent < most * MIB and took < 5, (r, srv.sent / MIB, took)
+    assert re.search("너무 [커큽]|열이 20,000개보다", str(r)), "the reason is told"
 
 
 def test_rows_without_end_do_not_fill_the_memory_of_the_collector(server):
     """The driver holds a whole result, and a short value costs many times more there than on the wire."""
-    srv = server({"SELECT c": flood(b"\2xy", ROWS)})
+    srv = server({"SELECT c": flood(b"\2xy", b"\1", COLUMN, END)})
     r, _ = ask(srv, 5)
     assert isinstance(r, sqlexec.SQLError) and r.code == 2013 and srv.sent < 8 * MIB, (r, srv.sent / MIB)
 
@@ -295,7 +297,7 @@ def test_nonsense_before_a_write_does_not_call_it_unknown(server, at):
     assert isinstance(r, sqlexec.SQLError) and not isinstance(r, sqlexec.ResultUnknown) and not [h for h in srv.heard if h.startswith("CALL")], repr(r)
 
 
-@pytest.mark.parametrize("warnings", [flood(b"\2xy", ROWS), COLUMNS, slow_rows], ids=["rows", "columns", "slowly"])
+@pytest.mark.parametrize("warnings", [flood(b"\2xy", b"\1", COLUMN, END), COLUMNS, slow_rows], ids=["rows", "columns", "slowly"])
 def test_the_warnings_of_a_write_do_not_keep_it(server, short, warnings):
     """The write is done, and stays a success."""
     srv = server({**MAY, "CALL": packets([b"\0\1\0\2\0\1\0"]), "SHOW WARNINGS": warnings})

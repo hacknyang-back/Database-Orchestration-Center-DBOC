@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import socket
+import struct
 import threading
 import time
 import weakref
@@ -21,6 +22,7 @@ SIGN_IN_BYTES = 2 ** 20
 ANSWER_BYTES = 32 * 2 ** 20
 MOST_COLUMNS = 20_000           # MariaDB 11.8 answers a SELECT of 9,900 columns, about as many as fit in a statement of the console
 MALFORMED = 2027                # the driver's code for it; like all of 2xxx it says nothing about the statement
+NONSENSE = (ValueError, LookupError, TypeError, ArithmeticError, AttributeError, AssertionError, RuntimeError, struct.error)     # what the driver raises then
 FOREVER = float("inf")
 
 
@@ -129,9 +131,7 @@ def _understood():
     """What the driver raises when an answer makes no sense to it becomes one of its own errors."""
     try:
         yield
-    except pymysql.err.MySQLError:
-        raise
-    except Exception as e:
+    except NONSENSE as e:
         raise pymysql.err.OperationalError(MALFORMED, f"서버의 답을 해석하지 못했습니다({type(e).__name__})") from e
 
 
