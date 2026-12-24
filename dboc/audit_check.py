@@ -1,9 +1,10 @@
-"""Which rows of the audit log still hold a value of an SQL statement (local terminal, read only).
+"""Which rows of the audit log still hold something that was typed and can be a password (local terminal, read only).
 
     python -m dboc.audit_check [--data-dir DIR | --db FILE] [--show ID]
 
-Up to 1.2.0 the log kept the values of many statements, a password among them if somebody typed one. The log cannot be changed, and this does not try to:
-it opens the file read-only and says which rows to look at. --show prints one of them as it is stored."""
+Up to 1.2.0 the log kept the values of many SQL statements, and up to 1.2.1 whatever was typed as the user name of a sign-in that failed: a password among
+them if somebody typed one there. The log cannot be changed, and this does not try to: it opens the file read-only and says which rows to look at. --show
+prints one of them as it is stored."""
 from __future__ import annotations
 
 import argparse
@@ -14,6 +15,7 @@ import sys
 import time
 from pathlib import Path
 
+from .auth import NO_ACCOUNT
 from .sqlmask import redact_sql, values_left
 
 
@@ -33,8 +35,24 @@ def _left(action: str, d: dict) -> list[str]:
     return found + (["오류 문구"] if re.search(r"['\"]", err) else [])
 
 
+def _names(c: sqlite3.Connection) -> tuple[int, int]:
+    """Failed sign-ins: their number, and how many hold a name that no account has. The name itself is not printed."""
+    known = {r[0] for r in c.execute("SELECT username FROM users")} | {NO_ACCOUNT}
+    seen = found = 0
+    for id_, ts, actor, detail in c.execute("SELECT id, ts, actor, detail FROM audit_log WHERE action IN ('auth.login-failed', 'auth.login-throttled') ORDER BY id"):
+        seen += 1
+        if actor not in known:
+            found += 1
+            print(f"#{id_} {_when(ts)} 로그인 실패: 계정에 없는 이름 | {detail or ''}")
+    return seen, found
+
+
+def _when(ts: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m dboc.audit_check", description="감사 로그에 SQL 문장의 값이 남아 있는지 확인합니다(읽기 전용)")
+    ap = argparse.ArgumentParser(prog="python -m dboc.audit_check", description="감사 로그에 SQL 문장의 값이나, 로그인 이름 칸에 잘못 넣은 값이 남아 있는지 확인합니다(읽기 전용)")
     ap.add_argument("--data-dir", help="Controller 데이터 폴더(기본: DBOC_DATA_DIR 또는 소스의 var/)")
     ap.add_argument("--db", help="확인할 SQLite 파일(백업 사본 등)")
     ap.add_argument("--show", type=int, metavar="ID", help="이 번호의 기록을 저장된 그대로 출력합니다. 비밀번호가 화면에 보일 수 있습니다")
@@ -52,9 +70,13 @@ def main(argv: list[str] | None = None) -> int:
     c = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro{alone}", uri=True, timeout=30)
     try:
         if a.show is not None:
-            row = c.execute("SELECT detail FROM audit_log WHERE id=? AND action LIKE 'sql.%'", (a.show,)).fetchone()
-            print(row[0] if row else f"#{a.show}: SQL 콘솔의 기록이 아닙니다", file=sys.stdout if row else sys.stderr)
-            return 0 if row else 1
+            row = c.execute("SELECT action, actor, detail FROM audit_log WHERE id=? AND (action LIKE 'sql.%' OR action IN ('auth.login-failed', 'auth.login-throttled'))",
+                            (a.show,)).fetchone()
+            if not row:
+                print(f"#{a.show}: SQL 콘솔이나 로그인 실패의 기록이 아닙니다", file=sys.stderr)
+                return 1
+            print(row[2] if row[0].startswith("sql.") else f"입력한 이름: {row[1]!r}")      # anybody could type it: control characters stay harmless
+            return 0
         seen = found = 0
         for id_, ts, actor, action, target, detail in c.execute("SELECT id, ts, actor, action, target, detail FROM audit_log WHERE action LIKE 'sql.%' ORDER BY id"):
             seen += 1
@@ -64,16 +86,19 @@ def main(argv: list[str] | None = None) -> int:
                 d = {"sql": detail}
             if left := _left(action, d):
                 found += 1
-                print(f"#{id_} {time.strftime('%Y-%m-%d %H:%M', time.localtime(ts))} {actor} {target}: {', '.join(left)} | {redact_sql(str(d.get('sql') or ''), False)}")
+                print(f"#{id_} {_when(ts)} {actor} {target}: {', '.join(left)} | {redact_sql(str(d.get('sql') or ''), False)}")
+        logins, names = _names(c)
     except sqlite3.Error as e:
         print(f"오류: 읽지 못했습니다({type(e).__name__}: {e})", file=sys.stderr)
         return 1
     finally:
         c.close()
-    if not found:
-        print(f"SQL 콘솔 기록 {seen}건 중 값이 남은 기록이 없습니다.")
+    if found or names:
+        print()
+    print(f"SQL 콘솔 기록 {seen}건 중 " + (f"{found}건에 값이 남아 있습니다. 대부분은 비밀번호가 아닌 값입니다." if found else "값이 남은 기록이 없습니다."))
+    print(f"로그인 실패 기록 {logins}건 중 " + (f"{names}건에 계정에 없는 이름이 남아 있습니다. 대부분은 오타지만, 이름 칸에 잘못 넣은 비밀번호일 수 있습니다." if names else "계정에 없는 이름이 남은 기록이 없습니다."))
+    if not found and not names:
         return 0
-    print(f"\nSQL 콘솔 기록 {seen}건 중 {found}건에 값이 남아 있습니다. 대부분은 비밀번호가 아닌 값입니다.")
     print("--show <번호>로 내용을 확인하고, 비밀번호가 보이면 그 비밀번호를 바꾸세요. 기록은 지우거나 고치지 않습니다.")
     print("같은 기록이 Controller 백업과 recovery/pre-reset-*, pre-restore-* 사본에도 있습니다(--db <파일>로 확인).")
     return 0

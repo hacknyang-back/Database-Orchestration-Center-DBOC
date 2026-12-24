@@ -202,6 +202,39 @@ def test_unknown_and_known_usernames_cost_the_same_hashing(ctl, monkeypatch):
     assert known == len(calls) == 1
 
 
+@pytest.mark.parametrize("typed", ["Tr0ub4dor-and-3", "비밀번호 1234!", "KNOWN", "known ", "x" * 64])
+def test_a_password_typed_as_the_user_name_is_kept_nowhere(ctl, typed):
+    """The audit log cannot be changed afterwards. Only the name of an account may stay in it."""
+    app, c, s = ctl
+    db = app.state.svc.db
+    app.state.svc.auth.create_user("known", "correct horse battery", "admin")
+    codes = [c.post("/api/login", headers=W, json={"username": typed, "password": "x"}).status_code for _ in range(6)]
+    assert codes == [401] * 5 + [429]
+    rows = db.all("SELECT * FROM audit_log")
+    assert [r["action"] for r in rows] == ["auth.login-failed"] * 5 + ["auth.login-throttled"]
+    assert {r["actor"] for r in rows} == {auth_mod.NO_ACCOUNT} and all("testclient" in r["detail"] for r in rows), "when and from where is still known"
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert not [f.name for f in s.data_dir.rglob("*") if f.is_file() and typed.encode() in f.read_bytes()]
+
+
+def test_a_failed_sign_in_names_the_account_it_was_aimed_at(ctl):
+    app, c, _ = ctl
+    db = app.state.svc.db
+    for name in ("known", "switched-off"):
+        app.state.svc.auth.create_user(name, "correct horse battery", "operator")
+    db.execute("UPDATE users SET disabled=1 WHERE username='switched-off'")
+    for name in ("known", "switched-off"):
+        assert c.post("/api/login", headers=W, json={"username": name, "password": "x"}).status_code == 401
+    assert [(r["actor"], r["action"]) for r in db.all("SELECT actor, action FROM audit_log")] == [("known", "auth.login-failed"), ("switched-off", "auth.login-failed")]
+
+
+def test_no_account_can_have_the_name_that_stands_for_none(ctl):
+    app, c, _ = ctl
+    assert c.post("/api/setup", headers=W, json={"username": auth_mod.NO_ACCOUNT, "password": "correct horse battery"}).status_code == 400
+    _as(c, app, "adm9", "admin")
+    assert c.post("/api/users", headers=W, json={"username": auth_mod.NO_ACCOUNT, "password": "correct horse battery", "role": "student"}).status_code == 422
+
+
 # ---- input validation at the boundary ----
 def test_user_creation_validates_name_role_and_lengths(ctl):
     app, c, _ = ctl

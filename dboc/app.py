@@ -26,7 +26,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field
 
 from . import sqlexec
-from .auth import CHANGE_ROLES, AuthService, validate_new_password
+from .auth import CHANGE_ROLES, NO_ACCOUNT, AuthService, validate_new_password
 from . import unregister as unreg
 from .unregister import Blocked
 from .collector import Collector
@@ -206,9 +206,11 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             raise HTTPException(429, f"로그인 실패가 많아 잠시 막았습니다. {wait}초 뒤에 다시 시도하세요.", headers={"Retry-After": str(wait)})
         token = svc.auth.login(c.username, c.password)
         if not token:
-            svc.db.audit(c.username, "auth.login-failed", None, {"ip": ip})
+            # what was typed is kept only when it is the name of an account: anything else can be a password in the wrong field
+            who = c.username if svc.auth.is_account(c.username) else NO_ACCOUNT
+            svc.db.audit(who, "auth.login-failed", None, {"ip": ip})
             if svc.auth.throttle.retry_after(client, c.username):
-                svc.db.audit(c.username, "auth.login-throttled", None, {"ip": ip})
+                svc.db.audit(who, "auth.login-throttled", None, {"ip": ip})
             time.sleep(0.5)
             raise HTTPException(401, "사용자 이름 또는 비밀번호가 올바르지 않습니다")
         svc.auth.throttle.succeeded(client, c.username)
