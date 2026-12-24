@@ -154,7 +154,7 @@ def build(d):
            f"| 공통 검사 실제 실행 | 10개 중 {ran}개 |",
            f"| 공통 검사 상태 | {tally(d['checks'])} |",
            f"| DBOC 특화 검증 상태 | {tally(d['product_checks'])} |",
-           f"| 미해결 중대(Critical/High) 발견 사항 | {open_high or '없음'}{'건' if open_high else ''} |",
+           f"| 이 목록에 적은 중대(Critical/High) 발견 가운데 미해결 | {open_high or '없음'}{'건' if open_high else ''} |",
            f"| 기록 유효 기간 | 기록일로부터 {d['valid_days']}일 (지나면 화면에 경고) |", "",
            rec["note"], "",
            "## 검증 범위", "", d["scope"], "",

@@ -88,7 +88,7 @@ export function renderTrust(d, esc, { publicPage = false } = {}) {
         <div><dt>기록 기준 커밋</dt><dd class="mono" title="${esc(d.record.basis_commit)}">${esc(short)}</dd></div>
         <div><dt>기록일</dt><dd><span class="num">${esc(d.record.date)}</span> <span class="muted">(${age ? `${age}일 전` : "오늘"})</span></dd></div>
         <div><dt>DBOC 특화 검증</dt><dd>${Object.entries(pc).map(([s, k]) => `${esc(s)} ${k}`).join(" · ")}</dd></div>
-        <div><dt>발견·수정 이력</dt><dd>${d.findings.length}건 <span class="muted">(미해결 중대 위험 ${openHigh ? `${openHigh}건` : "없음"})</span></dd></div>
+        <div><dt>발견·수정 이력</dt><dd>${d.findings.length}건 <span class="muted">(이 목록에 적은 것 가운데 미해결 중대 위험 ${openHigh ? `${openHigh}건` : "없음"})</span></dd></div>
       </dl>
     </section>
 
