@@ -1,6 +1,6 @@
 """Stand-in MariaDB, ProxySQL and SSH for tests that drive the REAL app, job engine and SQLite.
 
-Real: dboc.app.create_app, plans, steps, failure handling, the SQLite model, the collector's SQL pass.
+Real: dboc.app.create_app, plans, steps, failure handling, the SQLite model, the collector's SQL pass, the pinning of certificates (dbcert.Trust).
 Stand-in: sqlwire.Wire (the one seam every SQL path uses) and SSHManager.connect.
 A result obtained here proves the Controller's decisions only, never how MariaDB, Galera or ProxySQL behave.
 
@@ -30,7 +30,7 @@ import pytest
 
 from dboc import app as app_mod
 from dboc import db as db_mod
-from dboc import sqlwire
+from dboc import dbcert, sqlwire
 from dboc.config import Settings
 from dboc.db import jdumps, jloads
 from dboc.jobs import FINAL
@@ -95,6 +95,7 @@ class Node:
     def __init__(self, world, name, addr, sid):
         self.w, self.name, self.addr, self.sid = world, name, addr, sid
         self.up = self.reach = self.ssh_up = True        # mariadbd runs / Controller reaches SQL / Controller reaches SSH
+        self.tls = True
         self.disk_ro = False                             # its file system is read-only (or full): nothing can be written
         self.read_only = 0
         self.log: list[tuple] = []                       # binlog: (domain, server_id, seq)
@@ -105,6 +106,11 @@ class Node:
         self.data = {"dboc_meta": {}, "shop": {"orders": []}}
         self.pid = 1000 + sid
         self.waiting: dict[int, tuple] = {}              # connection id -> statement the client gave up on, still pending here
+
+    @property
+    def cert(self):
+        """A new one at every start, as MariaDB 11.8 makes them; None: no TLS."""
+        return sqlwire.fingerprint(f"{self.name} {self.pid}".encode()) if self.tls else None
 
     @property
     def writable(self):
@@ -173,6 +179,7 @@ class Proxy:
     def __init__(self, world, name, addr):
         self.w, self.name, self.addr = world, name, addr
         self.up = self.reach = self.ssh_up = True
+        self.cert = sqlwire.fingerprint(name.encode())   # kept in a file
         self.memory: list[dict] = []                     # mysql_servers: {hg, host, port, status}
         self.loaded: list[dict] = []
         self.users: dict = {}
@@ -206,6 +213,7 @@ class World:
         self.trace: list[tuple] = []                     # (target name, text, step of the running job) of every remote operation
         self.step = lambda: None
         self.unscripted: list[tuple] = []
+        self.cert_reads: list[str] = []                  # not in `trace`: they happen in between, not as a step of a job
         self.faults: list[dict] = []
         self.history: list[str] = []
         self.max_writers = 0
@@ -370,8 +378,9 @@ class Cursor:
 
 
 class Connection:
-    def __init__(self, world, target):
+    def __init__(self, world, target, pin=None):
         world._conn += 1
+        self.pin, self.seen = pin, target.cert
         self.w, self.target, self.id, self.pid = world, target, world._conn, getattr(target, "pid", None)
 
     def cursor(self, *_):
@@ -532,11 +541,18 @@ class Ssh:
         if command.startswith("sh -c 'set -e; umask 077; t="):          # what write_file sends
             path = shlex.split(command)[4]
             out = self._op(f"write {path}", lambda: self._write(path, input))
+        elif command == "mariadb --batch --skip-column-names --protocol=socket --skip-ssl" and isinstance(self.n, Node):        # root over the socket
+            out = self._op("sql " + input, lambda: self._sql(input))
         else:
             out = self._op(command, lambda: self._run(command))
         return out if isinstance(out, CommandResult) else CommandResult(command, 0, out or "", "", 0.0)
 
     write_file = SSHConnection.write_file       # the real one
+
+    def _sql(self, text):
+        for sql in text.strip().split(";\n"):
+            m = re.match(r"(SET GLOBAL gtid_slave_pos=)'(.*)'$", sql)
+            mariadb(self.w, self.n, m[1] + "%s" if m else sql.rstrip(";"), (m[2],) if m else None, sql, 0)
 
     def _write(self, path, content):
         if self.n.disk_ro:
@@ -635,6 +651,24 @@ def _no_sync(connect):
     return fast
 
 
+class CertSsh:
+    """The connection that asks a server for its certificate (dbcert.SCRIPT)."""
+    def __init__(self, world, target):
+        self.w, self.n = world, target
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        pass
+
+    async def run(self, command, **_):
+        assert command == dbcert.SCRIPT.replace("PORT", "3306" if isinstance(self.n, Node) else "6032"), command
+        self.w.cert_reads.append(self.n.name)
+        out = "unread connect:errno=111" if not self.n.up else f"sha256 Fingerprint={self.n.cert}" if self.n.cert else "no-tls"
+        return CommandResult(command, 0, out + "\n", "", 0.0)
+
+
 class Lab:
     """A throwaway Controller (real app) wired to a World. Everything runs on one event loop owned by the test."""
 
@@ -649,6 +683,9 @@ class Lab:
             mp.setattr(m, "time", fake_time)
             mp.setattr(m, "asyncio", fake_aio)
         mp.setattr(sqlwire, "Wire", self._sql_connect)
+        mp.setattr(sqlwire, "trust", None)               # boot() sets it; gone with the test
+        mp.setattr(sqlwire, "listens", lambda host, port: (t := self.w.nodes[host]).up and t.reach)
+        mp.setattr(dbcert, "time", _Shim(time, time=clk.time))
         mp.setattr(pymysql, "connect", _no_way_round)
         mp.setattr(db_mod.sqlite3, "connect", _no_sync(sqlite3.connect))
         self.settings = Settings(data_dir=tmp / "data", master_key_path=tmp / "master.key", listen_host="127.0.0.1", listen_port=1, controller_ip="192.0.2.10")
@@ -662,6 +699,7 @@ class Lab:
             self.app = app_mod.create_app(self.settings, start_background=False)
             self.svc = self.app.state.svc
         self.svc.ssh.connect = self._ssh_connect
+        self.svc.trust.ssh_connect = self._cert_ssh
         self.w.dead, self.w.on_death = False, self.svc.db._conn.close      # a dead process writes nothing more
         self.w.step = lambda: (self.svc.db.one("SELECT key FROM job_steps WHERE status='running' ORDER BY id DESC LIMIT 1") or {}).get("key")
         self._http = None
@@ -682,7 +720,7 @@ class Lab:
     def run(self, coro):
         return self.loop.run_until_complete(coro)
 
-    def _sql_connect(self, host=None, port=None, connect_timeout=None, **_):
+    def _sql_connect(self, host=None, port=None, connect_timeout=None, pin=None, met=None, **_):
         w = self.w
         t = w.proxies.get(host) if port == 6032 else w.nodes.get(host)
         if w.dead:
@@ -692,7 +730,14 @@ class Lab:
         if not (t.up and t.reach):
             w.clock.offset += (connect_timeout or 0) if not t.reach else 0
             raise pymysql.err.OperationalError(2003, f"Can't connect to MySQL server on '{host}'")
-        return Connection(w, t)
+        if pin and pin != t.cert:
+            raise sqlwire.OtherCertificate(t.cert)
+        if pin and met:
+            met()
+        return Connection(w, t, pin)
+
+    async def _cert_ssh(self, host):
+        return CertSsh(self.w, (await self._ssh_connect(host)).n)
 
     async def _ssh_connect(self, host, log=None):
         t = self.w.nodes.get(host["address"]) or self.w.proxies.get(host["address"])

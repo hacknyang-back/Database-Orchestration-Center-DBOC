@@ -23,12 +23,13 @@ import time
 import uuid
 from pathlib import Path
 
+from .. import sqlwire
 from ..db import jdumps, jloads
 from ..inventory import set_host_state
 from ..jobs import JobContext, JobDefinition, PlanBlocked, Step, StepFailed
 from ..preflight import controller_identity, evaluate, gather_facts
 from ..secrets import generate_password
-from ..sqlexec import SQLError, query, session
+from ..sqlexec import PasswordKept, SQLError, query, session
 from ..ssh import SSHError, q
 from ..topology import next_server_id
 from . import adapter
@@ -99,6 +100,8 @@ async def admin(ctx: JobContext, m: dict, statements, *, log: bool = True, timeo
         ctx.log("cmd", f"SQL (TCP dboc_admin@{m['host_name']}):\n{shown}")
     try:
         res = await session(m["address"], m["port"], "dboc_admin", _admin_pw(ctx, m), sts, timeout=timeout)
+    except PasswordKept:
+        return await _admin_over_ssh(ctx, m, sts)
     except SQLError as e:
         raise StepFailed(f"{m['host_name']} SQL 실패: {e}")
     if log:
@@ -106,6 +109,18 @@ async def admin(ctx: JobContext, m: dict, statements, *, log: bool = True, timeo
             if r.rows:
                 ctx.log("out", "\n".join("\t".join("NULL" if v is None else str(v) for v in row) for row in r.rows[:50]))
     return res
+
+
+async def _admin_over_ssh(ctx: JobContext, m: dict, sts: list) -> list:
+    """Statements with a password for a server whose certificate is not verified (it has no TLS, for example): by way of its own socket. They give no result."""
+    ctx.log("warn", f"{m['host_name']}: DB 접속의 인증서를 확인하지 못해, 비밀번호가 든 문장은 TCP 대신 SSH(호스트 키 고정)로 실행합니다")
+    text = "".join((s[0] % tuple(adapter.sql_quote(v) for v in s[1]) if isinstance(s, tuple) else s) + ";\n" for s in sts)
+    async with await ctx.engine.ssh.connect(host_row(ctx.db, m["host_id"])) as c:
+        # the socket and nothing else, whatever its option files say; the client of 11.4 and later refuses a server without TLS even there, unless told
+        r = await c.run("mariadb --batch --skip-column-names --protocol=socket --skip-ssl", sudo=True, input=text, log=False, timeout=60)
+    if not r.ok:
+        raise StepFailed(f"{m['host_name']} SQL 실패(SSH): {ctx._clean(r.stderr.strip()[-400:])}")
+    return []
 
 
 async def node_status(ctx: JobContext, m: dict) -> dict:
@@ -267,7 +282,14 @@ async def point_to(ctx: JobContext, m: dict, source: dict, *, slave_pos: str | N
     if slave_pos is not None:
         sts.append((f"SET GLOBAL gtid_slave_pos=%s", (slave_pos,)))
     sts += [adapter.change_master_sql(host=source["address"], port=source["port"], password=pw), "START SLAVE"]
-    await admin(ctx, m, sts)
+    try:
+        await admin(ctx, m, sts)
+    except SSHError as e:           # its certificate is not verified, and there is no other way in for the password
+        if slave_pos is not None:
+            raise StepFailed(f"{m['host_name']}: 복제 계정의 비밀번호를 안전하게 보낼 길이 없습니다(인증서를 확인하지 못했고 SSH도 되지 않음: {e})", "SSH 연결을 고친 뒤 다시 실행하세요") from e
+        ctx.log("warn", f"{m['host_name']}: SSH도 되지 않아({e}), 이 서버가 이미 가진 복제 계정으로 원천만 바꿉니다")
+        sts[-2] = adapter.change_master_sql(host=source["address"], port=source["port"], password=None)
+        await admin(ctx, m, sts)
     st = await wait_threads(ctx, m, 30)
     if st["io"] != "Yes" or st["sql"] != "Yes":
         raise StepFailed(f"{m['host_name']}: 복제 스레드가 시작되지 않았습니다 (IO={st['io']}, SQL={st['sql']})",
@@ -1465,12 +1487,17 @@ def _heard(others: list[dict], source: str | None, io: str | None, errno) -> boo
     return source not in {m["address"] for m in others} and (io == "Yes" or (io == "Connecting" and _from_server(errno)))
 
 
+async def _rejects(m: dict, e: SQLError) -> bool:
+    """It runs, but does not let DBOC in; or DBOC does not go in, because the server shows an unknown certificate (it started again and SSH is away)."""
+    return _from_server(e.code) or e.code == sqlwire.UNTRUSTED and await asyncio.to_thread(sqlwire.listens, m["address"], m["port"])
+
+
 async def _answers(ctx: JobContext, m: dict) -> tuple[bool, str]:
     try:
         await query(m["address"], m["port"], "dboc_admin", _admin_pw(ctx, m), "SELECT 1", timeout=3)
         return True, "ok"
     except SQLError as e:
-        return _from_server(e.code), f"실패: {e}"
+        return await _rejects(m, e), f"실패: {e}"
 
 
 async def _open_now(ctx: JobContext, m: dict, loose: int | None = None) -> str | None:
@@ -1479,7 +1506,7 @@ async def _open_now(ctx: JobContext, m: dict, loose: int | None = None) -> str |
     try:
         ro = (await query(m["address"], m["port"], "dboc_admin", _admin_pw(ctx, m), "SELECT @@read_only", timeout=3)).rows[0][0]
     except SQLError as e:
-        return f"실행 중이지만 접속을 거절해 쓰기 가능한지 알 수 없습니다({e})" if _from_server(e.code) and (m["desired"].get("role") == "fenced" or m["id"] == loose) else None
+        return f"실행 중이지만 접속을 거절해 쓰기 가능한지 알 수 없습니다({e})" if (m["desired"].get("role") == "fenced" or m["id"] == loose) and await _rejects(m, e) else None
     return "쓰기 가능(read_only=OFF) 상태입니다" if str(ro) in ("0", "OFF") else None
 
 

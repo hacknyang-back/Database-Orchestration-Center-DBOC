@@ -123,6 +123,8 @@ def forget_layer(db, layer_id: int, confirm: str, actor: str) -> dict:
         for r in refs:
             tx.execute("DELETE FROM secrets WHERE ref=?", (r,))
         tx.execute("UPDATE events SET scope=? WHERE scope=?", (f"retired:proxy:{layer_id}", f"proxy:{layer_id}"))
+        tx.execute("DELETE FROM server_certs WHERE EXISTS (SELECT 1 FROM proxy_instances i WHERE i.layer_id=? AND i.host_id=server_certs.host_id "
+                   "AND server_certs.port IN (i.port, i.admin_port))", (layer_id,))
         tx.execute("DELETE FROM proxy_layers WHERE id=?", (layer_id,))          # proxy_instances go with it (ON DELETE CASCADE)
         tx.audit(actor, "proxy.forget", imp["name"], "메타데이터·저장된 ProxySQL 비밀 삭제. 원격 ProxySQL·DB는 변경하지 않음")
     return {"ok": True, "secrets_removed": len(refs)}
@@ -148,6 +150,7 @@ def cluster_impact(db, cluster_id: int) -> dict:
     return {
         "kind": "cluster", "id": cluster_id, "name": c["name"], "blockers": blockers,
         "removes": _items(("클러스터 등록 정보", 1), ("MariaDB 서비스 등록(서버 " + ", ".join(s["host_name"] for s in svcs) + ")", len(svcs)),
+                          ("고정한 DB 인증서 지문", sum(_n(db, "SELECT count(*) n FROM server_certs WHERE host_id=? AND port=?", (s["host_id"], s["port"])) for s in svcs)),
                           ("복제 링크 기록", _n(db, "SELECT count(*) n FROM replication_links WHERE cluster_id=?", (cluster_id,))),
                           ("예약 백업 정책(이 정책이 만든 백업은 정책에서 분리되어 자동 정리 대상이 아님)", _n(db, "SELECT count(*) n FROM backup_policies WHERE cluster_id=?", (cluster_id,))),
                           ("저장된 DB 관리·모니터·복제 계정 비밀(암호화)", len(refs))),
@@ -191,6 +194,7 @@ def forget_cluster(db, cluster_id: int, confirm: str, actor: str) -> dict:
             tx.execute("DELETE FROM secrets WHERE ref=?", (r,))
         for s in svcs:
             tx.execute("DELETE FROM observations WHERE host_id=?", (s["host_id"],))
+            tx.execute("DELETE FROM server_certs WHERE host_id=? AND port=?", (s["host_id"], s["port"]))
         tx.execute("UPDATE jobs SET cluster_id=NULL WHERE cluster_id=?", (cluster_id,))
         # policy_id is a plain number: a policy created later may get the same id and must not adopt (and prune) these files
         tx.execute("UPDATE backups SET service_id=NULL, policy_id=NULL WHERE cluster_id=?", (cluster_id,))

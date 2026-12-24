@@ -24,6 +24,8 @@ LOST = pymysql.err.OperationalError(2013, "Lost connection to MySQL server durin
 
 class Conn:
     """One connection. `on`: statement prefix -> rows (list of tuples) or an exception to raise."""
+    pin = "of a verified server"
+
     def __init__(self, log, on):
         self.log, self.on, self.warning_count, self.rowcount, self.description, self.rows = log, on, 0, 0, None, iter(())
 

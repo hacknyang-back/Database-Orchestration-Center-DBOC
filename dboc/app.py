@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field
 
-from . import sqlexec
+from . import dbcert, sqlexec, sqlwire
 from .auth import CHANGE_ROLES, NO_ACCOUNT, AuthService, validate_new_password
 from . import unregister as unreg
 from .unregister import Blocked
@@ -66,18 +66,20 @@ class Services:
     jobs: JobEngine
     collector: Collector
     scheduler: Scheduler
+    trust: dbcert.Trust
 
 
 def build_services(s: Settings) -> Services:
     db = Database(s.db_path)
     secrets = SecretStore(db, s.master_key_path)
     auth = AuthService(db, s.session_hours)
+    trust = sqlwire.trust = dbcert.Trust(db, secrets, s.ssh_connect_timeout)        # every SQL connection asks it who is there
     ssh = SSHManager(db, secrets, s.ssh_max_concurrency, s.ssh_connect_timeout)
     jobs = JobEngine(db, secrets, ssh)
     for d in (PREFLIGHT, DEPLOY_STANDALONE, SERVICE_CONTROL, IMPORT_OBSERVE, HOST_IDENTITY, ADD_REPLICA, REPL_CHECK, REPL_APPLY, SWITCHOVER, FAILOVER, REJOIN, BACKUP, BACKUP_VERIFY, RESTORE, *GALERA_JOBS, *PROXY_JOBS):
         jobs.register(d)
     collector = Collector(db, secrets, ssh, s.collect_sql_interval, s.collect_os_interval, s.metrics_retention_hours)
-    return Services(s, db, secrets, auth, ssh, jobs, collector, Scheduler(db, jobs))
+    return Services(s, db, secrets, auth, ssh, jobs, collector, Scheduler(db, jobs), trust)
 
 
 def create_app(s: Settings | None = None, start_background: bool = True) -> FastAPI:
@@ -329,6 +331,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             ph = public_host(h)
             ph["services"] = svc.db.all("SELECT id, kind, port, version, mode, cluster_id FROM services WHERE host_id=?", (h["id"],))
             ph["observations"] = _observations(h["id"])
+            ph["db_certs"] = dbcert.view(svc.db, h["id"])
             out.append(ph)
         return out
 
@@ -374,6 +377,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         ph["events"] = svc.db.all("SELECT * FROM host_events WHERE host_id=? ORDER BY id DESC LIMIT 50", (host_id,))
         ph["observations"] = _observations(host_id)
         ph["services"] = [_service_public(x) for x in svc.db.all("SELECT * FROM services WHERE host_id=?", (host_id,))]
+        ph["db_certs"] = dbcert.view(svc.db, host_id)
         ph["jobs"] = svc.db.all("SELECT id, type, title, status, created_at, finished_at FROM jobs WHERE host_id=? ORDER BY id DESC LIMIT 20",
                                 (host_id,))
         ph["proxies"] = []
@@ -606,7 +610,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
                                 "JOIN hosts h ON h.id=s.host_id WHERE cluster_id=?", (c["id"],)):
                 sp = _service_public(x)
                 sp.update(host_name=x["host_name"], address=x["address"], host_state=x["host_state"],
-                          host_state_label=STATE_LABELS.get(x["host_state"]))
+                          host_state_label=STATE_LABELS.get(x["host_state"]),
+                          db_cert=next((v for v in dbcert.view(svc.db, x["host_id"]) if v["port"] == x["port"]), None))
                 c["services"].append(sp)
             c["links"] = svc.db.all("SELECT * FROM replication_links WHERE cluster_id=?", (c["id"],))
             out.append(c)

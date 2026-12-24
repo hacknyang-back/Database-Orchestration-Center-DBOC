@@ -31,8 +31,8 @@ from ..jobs import JobContext, JobDefinition, PlanBlocked, Step, StepFailed
 from ..mariadb import adapter as madapter
 from ..mariadb.replication import admin, cluster_row, host_row, members, node_status, primary_of, wait_gtid
 from ..secrets import generate_password
-from ..sqlexec import SQLError, session
-from ..ssh import q
+from ..sqlexec import PasswordKept, SQLError, session
+from ..ssh import SSHError, q
 from . import adapter as A
 
 PROBE_TABLE = "dboc_meta.proxy_probe"
@@ -125,8 +125,29 @@ async def px(ctx: JobContext, inst: dict, statements, *, log: bool = True, timeo
                        + "\n".join(s[0] if isinstance(s, tuple) else s for s in sts))
     try:
         return await session(inst["address"], inst["admin_port"], A.ADMIN_USER, pw, sts, timeout=timeout)
+    except PasswordKept:
+        ctx.log("warn", f"{inst['host_name']}: 관리 접속의 인증서를 확인하지 못해, 비밀번호가 든 문장은 TCP 대신 SSH(호스트 키 고정)로 실행합니다")
+        sql = "".join((s[0] % tuple(A.sq(v) for v in s[1]) if isinstance(s, tuple) else s) + ";\n" for s in sts)
+        try:
+            async with await ctx.engine.ssh.connect(host_row(ctx.db, inst["host_id"])) as c:
+                r = await _local_admin(ctx, c, _secret(ctx, ref(inst["layer_id"], "admin_local")), sql, log=False)
+        except SSHError as e:
+            raise StepFailed(f"{inst['host_name']}: 비밀번호를 안전하게 보낼 길이 없습니다(인증서를 확인하지 못했고 SSH도 되지 않음: {e})", "SSH 연결을 고친 뒤 다시 실행하세요") from e
+        if not r.ok:
+            raise StepFailed(f"{inst['host_name']} ProxySQL 관리 SQL 실패(SSH): {ctx._clean(r.stderr.strip()[-400:])}")
+        return []
     except SQLError as e:
         raise StepFailed(f"{inst['host_name']} ProxySQL 관리 SQL 실패: {ctx._clean(str(e))}")
+
+
+async def _local_admin(ctx: JobContext, c, password: str, sql: str, log: bool = True):
+    """Admin SQL on the server itself, as its local-only admin user. The password travels in a root-only option file, never on a command line."""
+    tmp = f"/run/dboc-proxysql-{ctx.job_id}.cnf"
+    await c.write_file(tmp, f"[client]\npassword={password}\n", mode="0600", secret=True)
+    try:
+        return await c.run(f"mariadb --defaults-extra-file={tmp} --skip-ssl -h127.0.0.1 -P{A.ADMIN_PORT} -uadmin -N -B", sudo=True, input=sql, log=log)
+    finally:
+        await c.run(f"rm -f {tmp}", sudo=True, log=False)
 
 
 async def try_px(ctx: JobContext, inst: dict, statements, timeout: float = 5.0):
@@ -325,7 +346,7 @@ async def cluster_checksums(ctx: JobContext, inst: dict) -> list[dict]:
 # ---------------------------------------------------------------------------------------------------------
 
 def _conn(host: str, port: int, user: str, pw: str, timeout: float = 3.0):
-    return sqlwire.Wire(host=host, port=port, user=user, password=pw, connect_timeout=timeout, read_timeout=timeout * 4, autocommit=True, charset="utf8mb4")
+    return sqlwire.dial(host=host, port=port, user=user, password=pw, connect_timeout=timeout, read_timeout=timeout * 4, autocommit=True, charset="utf8mb4")
 
 
 def _probe(host: str, port: int, pw: str, via: str, reads: int = 12, raw_n: int = 10) -> dict:
@@ -652,13 +673,8 @@ def _deploy_steps(ctx: JobContext) -> list[Step]:
                 # 1) the bootstrap value from DBOC's own cnf (valid only until DBOC replaces it; that user is local-only)
                 r = await c.run(f"env MYSQL_PWD=admin {client}", input=sql, log=True)
                 if not r.ok:
-                    # 2) DBOC's own local password (a previous run changed it): passed through a root-only option file
-                    tmp = f"/run/dboc-proxysql-{ctx.job_id}.cnf"
-                    await c.write_file(tmp, f"[client]\npassword={loc}\n", mode="0600", secret=True)
-                    try:
-                        r = await c.run(f"mariadb --defaults-extra-file={tmp} --skip-ssl -h127.0.0.1 -P{A.ADMIN_PORT} -uadmin -N -B", sudo=True, input=sql, log=True)
-                    finally:
-                        await c.run(f"rm -f {tmp}", sudo=True, log=False)
+                    # 2) DBOC's own local password (a previous run changed it)
+                    r = await _local_admin(ctx, c, loc, sql)
                     if not r.ok:
                         raise StepFailed(f"{i['host_name']}: 로컬 관리 세션 실패 — 기본값도 DBOC 비밀번호도 맞지 않습니다 (알 수 없는 상태, 변경하지 않음)",
                                          ctx._clean(r.stderr[-400:]))

@@ -30,6 +30,7 @@ HB_SQL = ("INSERT INTO dboc_meta.heartbeat (source_server_id, source_host, ts, s
           "ON DUPLICATE KEY UPDATE source_host=VALUES(source_host), ts=VALUES(ts), seq=seq+1")
 LAG_ALERT_S = 30
 SSH_SLOTS = 4          # of the shared SSH connections (Settings.ssh_max_concurrency): dead servers hold a slot until they time out, and jobs must still get one
+HB_S = 6                # all of one heartbeat: the others wait for it
 PROXY_INTERVAL = 5.0   # ProxySQL admin is cheap to read; routing changes within seconds during failovers
 
 OS_SCRIPT = r"""
@@ -158,7 +159,7 @@ class Collector:
     async def write_heartbeats(self):
         async def one(s):
             try:
-                await query(s["address"], s["port"], "dboc_admin", self.secrets.get(s["admin_secret_ref"]), HB_SQL, timeout=3)
+                await query(s["address"], s["port"], "dboc_admin", self.secrets.get(s["admin_secret_ref"]), HB_SQL, timeout=3, until=time.monotonic() + HB_S)
                 self.hb_errors.pop(s["id"], None)
             except Exception as e:  # recorded, shown in the replication view; never retried aggressively
                 self.hb_errors[s["id"]] = f"{time.strftime('%H:%M:%S')} {e}"

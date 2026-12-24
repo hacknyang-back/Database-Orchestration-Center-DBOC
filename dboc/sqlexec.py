@@ -29,6 +29,10 @@ class StatementError(SQLError):
     """The server answered the statement with an error. What it had done before that can stay (DROP TABLE a, b; CALL)."""
 
 
+class PasswordKept(SQLError):
+    """Nothing was sent: a statement carries a password and the certificate of the server is not verified."""
+
+
 class Cancelled(StatementError):
     """It went past a limit of the console, the console had it cancelled, and the server says that it stopped."""
 
@@ -62,7 +66,7 @@ class SQLResult:
 def _connect(host: str, port: int, user: str, password: str, database: str | None, timeout: float, until: float | None = None):
     """until: see sqlwire.Wire."""
     try:
-        return sqlwire.Wire(host=host, port=port, user=user, password=password, database=database,
+        return sqlwire.dial(host=host, port=port, user=user, password=password, database=database,
                             connect_timeout=min(timeout, 10), read_timeout=timeout * 3, until=until,
                             charset="utf8mb4", autocommit=True, cursorclass=pymysql.cursors.Cursor,
                             client_flag=0)  # no CLIENT.MULTI_STATEMENTS: one statement per call
@@ -92,6 +96,12 @@ def _limit_on_the_server(cur, seconds: float):
         cur.execute(f"SET SESSION max_statement_time=IF(@@max_statement_time > 0, LEAST(@@max_statement_time, {seconds:g}), {seconds:g})")
 
 
+def _keep_passwords(conn, *statements) -> None:
+    """Said before anything is sent, so that nobody has to wonder whether a part of it was run."""
+    if not conn.pin and any(map(sqlwire.carries_password, statements)):
+        raise PasswordKept(sqlwire.KEPT, sqlwire.UNTRUSTED)
+
+
 def _query(host, port, user, password, sql, params, database, timeout, max_rows, hold=True, until=None) -> SQLResult:
     """hold=False, a write of the console: rows past max_rows and further results are read, so that the statement ends, but not kept; after `timeout`
     seconds, WRITE_ROWS or WRITE_BYTES it is cancelled. until: the last moment to send it; for hold, the last moment for all of it."""
@@ -105,6 +115,7 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows,
             over.append(_TOO_LONG.format(timeout))
         return over
     try:
+        _keep_passwords(conn, sql)
         if not hold:
             with conn.cursor() as cur:
                 _limit_on_the_server(cur, timeout + GRACE_S)
@@ -312,6 +323,7 @@ def _session(host, port, user, password, statements, timeout, until=None) -> lis
     conn.together = True
     out = []
     try:
+        _keep_passwords(conn, *(st[0] if isinstance(st, tuple) else st for st in statements))       # before the first of them
         with conn.cursor() as cur:
             for st in statements:
                 sql, params = (st if isinstance(st, tuple) else (st, None))

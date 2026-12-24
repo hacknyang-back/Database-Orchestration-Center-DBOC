@@ -390,6 +390,7 @@ function attentionItems(hosts, o) {
     const [c, l] = stOf(HOST_STATE, h.state);
     if (["bad", "warn"].includes(c)) items.push({ lvl: c, title: `${h.name}: ${l}`, body: h.state_reason, href: `#/hosts/${h.id}` });
     if (!h.hostkey_fingerprint) items.push({ lvl: "info", title: `${h.name}: 호스트 키 확인 필요`, body: "지문을 조회해 다른 경로로 확인한 뒤 신뢰해야 SSH 작업을 시작할 수 있습니다.", href: `#/hosts/${h.id}` });
+    for (const c of h.db_certs || []) if (c.level !== "good") items.push({ lvl: c.level, title: `${h.name}:${c.port} ${DB_CERT[c.state][1]}`, body: c.text, href: `#/hosts/${h.id}` });
     for (const [k, x] of Object.entries(h.observations || {})) {
       if (x.error && h.services.length) items.push({ lvl: "warn", title: `${h.name}: ${k} 수집 실패`, body: x.error, href: `#/hosts/${h.id}` });
       else if (x.age_s > 120 && h.services.length) items.push({ lvl: "warn", title: `${h.name}: ${k} 관측값이 오래됨`, body: `${ago(x.ts)} 수집`, href: `#/hosts/${h.id}` });
@@ -572,6 +573,11 @@ function serviceSection(svc, o, h = {}) {
   </section>`;
 }
 
+const DB_CERT = { ok: ["good", "확인됨"], "no-tls": ["warn", "DB 접속에 TLS가 없음"], unread: ["warn", "DB 접속 인증서를 확인하지 못함"], refused: ["bad", "인증서가 달라 DB 접속을 막음"] };
+const certSection = (cs) => cs.length ? `<section class="panel section"><div class="section-head"><h2>DB 접속 인증서</h2><span class="muted small">서버에서 SSH로 읽어 고정한 지문</span></div>${cs.map((c) => `
+    <p><b class="mono">:${c.port}</b> ${status(DB_CERT, c.state)}</p><p class="small">${esc(c.text)}</p>
+    <dl class="kv small">${c.fingerprint ? `<dt>고정한 지문(SHA-256)</dt><dd class="mono">${esc(c.fingerprint)}</dd>` : ""}${c.previous ? `<dt>이전 지문</dt><dd class="mono">${esc(c.previous)}</dd><dt>바뀐 시각</dt><dd>${fmtTs(c.changed_at)}</dd>` : ""}
+      ${c.checked_at ? `<dt>SSH로 확인한 시각</dt><dd>${fmtTs(c.checked_at)}</dd>` : ""}</dl>`).join("")}</section>` : "";
 const obsRows = (o) => Object.entries(o).map(([k, x]) => `<tr><td>${esc(k)}</td><td class="small mono">${esc(x.source)}</td><td class="small">${ago(x.ts)}${x.age_s > 120 ? ' <span class="tag">오래됨</span>' : ""}</td>
       <td>${x.error ? `<span class="st bad"><i>✕</i>미측정</span> <span class="small">${esc(x.error)}</span>` : `<pre class="box">${esc(JSON.stringify(x.value, null, 1))}</pre>`}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">수집된 값이 없습니다 (Preflight 통과 후 수집을 시작합니다).</td></tr>';
 
@@ -601,6 +607,7 @@ async function viewHost(v, id) {
         <div class="actions"><button id="pf" ${h.hostkey_fingerprint ? "" : "disabled"}>Preflight 실행</button>${!svc && pf && pf.summary.deploy_allowed ? `<a class="btn primary" href="#/deploy">MariaDB 배포</a>` : ""}</div></li>
     </ol>
     ${svc ? serviceSection(svc, o, h) : ""}
+    ${certSection(h.db_certs || [])}
     ${(h.proxies || []).length ? `<section class="panel section"><div class="section-head"><h2>이 서버의 ProxySQL</h2></div><ul class="small plain">${h.proxies.map((x) => `<li><a href="#/proxy/${x.layer_id}">${esc(x.layer_name)}</a> — :${x.port} (관리 ${x.admin_port}) ${esc(x.version || "")} ${status({ good: ["good", "정상"], warn: ["warn", "주의"], bad: ["bad", "장애"], none: ["none", "미측정"] }, x.observed?.level || "none")} <span class="muted">${esc(x.observed?.text || "")}</span></li>`).join("")}</ul></section>` : ""}
     <div class="tabs" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-tab="${k}" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}">${l}<span class="n">${n}</span></button>`).join("")}</div>
     <div data-pane="preflight" class="${tab === "preflight" ? "" : "hidden"}">${pf ? `<section class="panel flush"><div class="tablewrap"><table><thead><tr><th class="hide-sm">분류</th><th>항목</th><th>판정</th><th>근거</th></tr></thead><tbody>${pf.checks.map((c) => `<tr><td class="sub hide-sm">${esc(c.category)}</td><td>${esc(c.title)}</td><td>${status(CHECK, c.status)}</td><td class="small">${esc(c.detail)}</td></tr>`).join("")}</tbody></table></div></section>` : `<section class="panel">${empty("Preflight 결과가 없습니다", "<p>위에서 Preflight를 실행하세요.</p>")}</section>`}</div>
@@ -730,7 +737,7 @@ function topologyHTML({ clusters, rules, hosts, byId, repl, gal }) {
         <div class="row"><span class="tag">${esc(c.topology)}</span><span class="tag">${c.origin === "deployed" ? "DBOC 배포" : "가져옴"}</span><span class="tag">${c.mode === "managed" ? "관리" : "관찰 전용"}</span><span class="tag">${esc(c.support_tier)}</span><span class="tag">자동화 ${esc(c.automation_level)}</span></div></div>
       <div class="topo-canvas" data-live="tiles-${c.id}">${c.services.map((s) => nodeTile(s, byId[s.host_id], null)).join("")}</div>
       ${c.topology === "replication" ? replPanel(c, repl[c.id], hosts) : c.topology === "galera" ? galeraPanel(c, gal[c.id]) : `<p class="small muted">복제 없음 (Standalone).${c.mode === "managed" ? ` 첫 Replica는 아직 화면에서 추가할 수 없습니다. API로 계획을 만들고(<span class="mono">POST /api/clusters/${c.id}/replicas</span>, 절차는 docs/QUICKSTART.md 4절) <a href="#/jobs">작업</a> 화면에서 승인합니다. 두 번째 Replica부터는 이 화면에 'Replica 추가'가 나옵니다.` : ""}</p>`}
-      <div data-live="errors-${c.id}">${c.services.map((s) => s.observed.sql_error ? `<div class="callout bad small">${esc(s.host_name)} SQL: ${esc(s.observed.sql_error)}</div>` : "").join("")}</div>
+      <div data-live="errors-${c.id}">${c.services.map((s) => s.observed.sql_error ? `<div class="callout bad small">${esc(s.host_name)} SQL: ${esc(s.observed.sql_error)}</div>` : "").join("")}${c.services.map((s) => s.db_cert && s.db_cert.level !== "good" && !s.observed.sql_error ? `<div class="callout ${s.db_cert.level === "bad" ? "bad" : ""} small">${esc(s.host_name)} ${esc(DB_CERT[s.db_cert.state][1])}: ${esc(s.db_cert.text)}</div>` : "").join("")}</div>
       ${c.observed && c.observed.evidence ? `<h3 class="mt">가져오기 근거</h3><ul class="small">${c.observed.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>${(c.observed.warnings || []).map((w) => `<div class="callout small">${esc(w)}</div>`).join("")}` : ""}
       ${ME.role === "admin" ? `<hr class="sep"><div class="row"><button class="danger" data-forget="${c.id}">DBOC에서 등록 해제</button><span class="small muted">영향 범위를 먼저 보여 줍니다. DBOC 메타데이터와 저장된 DB 자격 증명만 지우고 원격 MariaDB는 그대로입니다.</span></div><div data-unreg-slot="${c.id}"></div>` : ""}
     </section>`).join("") || `<section class="panel section">${empty("클러스터가 없습니다", `<p><a href="#/deploy">구축</a> 또는 <a href="#/import">가져오기</a>로 시작하세요.</p>`)}</section>`}`;
