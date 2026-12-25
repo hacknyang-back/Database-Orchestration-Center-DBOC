@@ -76,6 +76,7 @@ h1, h2, h3, .pagehead p, .hero p, .lead, .signin-claim, .login-note, .callout, .
 .hn-mascot.m-win { position: relative; display: block; overflow: hidden; background: var(--dboc-navy); }
 .hn-shell .hn-brand .m-win img { position: absolute; max-width: none; width: 664.4%; height: auto; left: -72%; top: -15%; border-radius: 0; box-shadow: none; }
 .hn-topbar .hn-target b { font-family: inherit; }
+@media (max-width: 860px) { .hn-topbar .hn-target[data-state] { flex: none; } }      /* trouble is never cut short: the page's name gives way */
 .hn-side .hn-server-card { display: none; }      /* the same fleet state stands in the top bar, in every design; the menu needs the room */
 @media (min-width: 861px) {      /* every page of the menu is in sight on a 900 px high window, as it was before */
   [data-design="classic"]:not([data-skin]) .hn-nav a { height: 30px; }

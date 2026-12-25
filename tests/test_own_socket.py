@@ -216,6 +216,22 @@ def test_without_an_answer_nothing_runs_and_the_program_s_own_words_arrive(clien
     assert code == 1 and not log and not client.said("run") and "확인하지 못해" in why and "ERROR 1045 (28000): Access denied" in action
 
 
+def test_the_question_of_the_dump_locks_nothing(client):
+    """With master-data in root's [mysqldump], a dump without --single-transaction takes a lock on every table and waits for the longest write; the writes that come
+    after it wait as well."""
+    for file in ("backup.py", "replication.py"):
+        client(_in_code(file, "cmd"), "3307")
+        assert all("--single-transaction" in x.split() for x in client.said("ask") + client.said("run"))
+
+
+def test_both_answers_arrive_when_neither_way_goes(client):
+    """On a server without TLS the second try only says that TLS is missing. That the password is wrong was said by the first."""
+    client("true", "")
+    command = _in_code("backup.py", "load")
+    code, err, _ = client(command, "")
+    assert code == 1 and err.count("ERROR 1045") == 2, err
+
+
 def test_the_question_takes_the_way_of_the_input():
     """execute= or one-database in root's [mysql] makes the client pass over what it is given; asked in the same way, it gives no answer, and the job stops
     instead of reporting a restore that did not happen."""

@@ -177,7 +177,7 @@ AS_MYSQL = "runuser -u mysql --"
 ONLY_SQL = "--binary-mode --local-infile=0 --skip-force"
 _ASK = {"mariadb": ("dboc-port=", "printf \"USE information_schema;\\nSELECT CONCAT('dboc-port=',@@port,'.');\\n\" | "
                                   f"mariadb --batch --skip-column-names {OWN_SOCKET} $t {ONLY_SQL}"),
-        "mariadb-dump": ("('PORT','", f"mariadb-dump {OWN_SOCKET} $t --skip-lock-tables --no-create-info --databases information_schema --tables GLOBAL_VARIABLES")}
+        "mariadb-dump": ("('PORT','", f"mariadb-dump {OWN_SOCKET} $t --single-transaction --skip-lock-tables --no-create-info --databases information_schema --tables GLOBAL_VARIABLES")}
 
 
 def own_server(port: int, program: str = "mariadb", *, loading: bool = False) -> str:
@@ -190,7 +190,7 @@ def own_server(port: int, program: str = "mariadb", *, loading: bool = False) ->
     return (f"ask() {{ {ask}; }}; m=\"{mark}\"; for t in --skip-ssl ''; do p=$(ask 2>/dev/null </dev/null); "
             "case \"$p\" in *\"$m\"[0-9]*) p=\"${p##*\"$m\"}\"; p=\"${p%%[!0-9]*}\"; break;; *) p=;; esac; done; "
             f"[ \"$p\" = {int(port)} ] || {{ {'cat >/dev/null; ' if loading else ''}echo \"dboc-socket: ${{p:-none}}\" >&2; "
-            "[ -n \"$p\" ] || ask 2>&1 >/dev/null </dev/null | tail -n 3 >&2; exit 1; }; ")
+            "[ -n \"$p\" ] || for t in --skip-ssl ''; do ask 2>&1 >/dev/null </dev/null | tail -n 2 >&2; done; exit 1; }; ")
 
 
 def socket_reason(stderr: str, port: int) -> tuple[str, str] | None:

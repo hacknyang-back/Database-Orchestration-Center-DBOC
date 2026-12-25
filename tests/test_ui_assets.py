@@ -458,3 +458,33 @@ def test_a_release_carries_every_file_of_the_screen():
     spec.loader.exec_module(rel)
     missing = [p for p in (f.relative_to(ROOT).as_posix() for f in STATIC.rglob("*") if f.is_file()) if not rel.match(p, rel.INCLUDE)]
     assert not missing
+
+
+def _body(js: str, name: str) -> str:
+    start = js.index(f"function {name}(")
+    return js[start:js.index("\n}", start)]
+
+
+def test_every_way_to_another_page_closes_the_phone_menu():
+    """The page behind an open drawer is inert: after sign-out and sign-in it was still covered."""
+    js = (STATIC / "app.js").read_text()
+    assert "SHELL.setImmersive(false)" in js
+    for name in ("route", "showLogin"):
+        assert "closeFrame();" in _body(js, name), name
+
+
+def test_trouble_with_a_server_is_said_where_a_phone_and_a_screen_reader_find_it():
+    js = (STATIC / "app.js").read_text()
+    assert "fleetTarget(trouble || " in js, "the name of the chip is all that a phone shows"
+    assert '<span class="hn-sr">서버 ${total}대, ${trouble || calm}</span>' in js and 'pulseBar.setAttribute("aria-live", "polite")' in js
+
+
+def test_the_path_is_completed_after_the_frame_has_drawn_it():
+    js = (STATIC / "app.js").read_text()
+    assert js.count('addEventListener("hn:design", paintPlace)') == 1
+    assert js.index("HN.createShell(") < js.index('addEventListener("hn:design", paintPlace)') < js.index("async function logout")
+
+
+def test_a_missing_frame_file_is_told_on_the_page():
+    js = _body((STATIC / "app.js").read_text(), "showShell")
+    assert js.index("if (!window.HN)") < js.index("HN.setLabels") and "화면의 틀을 받지 못했습니다" in js

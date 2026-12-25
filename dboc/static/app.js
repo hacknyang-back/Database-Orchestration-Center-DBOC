@@ -197,19 +197,32 @@ const navIcon = (k) => () => { const s = document.createElementNS("http://www.w3
 const shellConfig = () => ({
   brand: { family: "HackNyang DBOC", name: "Maestro", href: "#/overview", mascot: { src: MAESTRO_IMG, alt: "" } },
   nav: NAV.map(([label, ic, items], i) => ({ id: `g${i}`, label, icon: navIcon(ic), items: items.map(([id, l]) => ({ id, label: l, href: `#/${id}`, icon: navIcon(id) })) })),
-  storagePrefix: "dboc", main: $("#page"), status: [pulseBar], user: { name: `${ME.username} (${ME.role})`, onLogout: logout },
+  storagePrefix: "dboc", main: $("#page"), status: [pulseBar], actions: [passwordLink()], user: { name: `${ME.username} (${ME.role})`, onLogout: logout },
 });
+/* one step away on every page, a phone too */
+function passwordLink() {
+  const a = Object.assign(document.createElement("a"), { className: "hn-btn ghost icon", href: "#/password", title: "비밀번호 변경" });
+  a.setAttribute("aria-label", "비밀번호 변경"); a.append(navIcon("password")()); return a;
+}
 const pulseBar = Object.assign(document.createElement("div"), { id: "pulse", className: "pulse" });
 pulseBar.setAttribute("aria-live", "polite");
 function showShell() {
   $("#auth").classList.add("hidden"); $("#shell").classList.remove("hidden");
   if (SHELL) { SHELL.setUser(shellConfig().user); return; }
-  HN.setLabels({ ember: "엠버" });
+  if (!window.HN) {      /* that one file did not arrive: say so on the page, there is nothing else to show */
+    $("#shell").innerHTML = `<div class="callout bad"><b>화면의 틀을 받지 못했습니다.</b> 새로고침하세요. 계속 나오면 Controller의 연결을 확인하세요. (hn-foundation.js)</div>`;
+    throw new Error("화면의 틀을 받지 못했습니다. 새로고침하세요");
+  }
+  HN.setLabels({ ember: "엠버", target: "서버 상태: {n}" });
   SHELL = HN.createShell($("#shell"), shellConfig());
   /* the mascot stays the delivered card, seen through a window on the cat (.m-ava): the frame's own box becomes that window */
   const img = $(".hn-mascot", SHELL.el), box = document.createElement("span");
   box.className = "hn-mascot m-win"; img.replaceWith(box); img.removeAttribute("class"); box.append(img);
+  const at = $(".hn-crumb", SHELL.el); at.setAttribute("role", "navigation"); at.setAttribute("aria-label", "현재 위치");
+  window.addEventListener("hn:design", paintPlace);      /* after the frame's own listener, which draws the path again without our part */
 }
+/* The menu drawer of a phone and the design picker close on every way to another page (Back, the brand, a link) and at the sign-in screen: the page behind is inert. */
+function closeFrame() { if (SHELL) SHELL.setImmersive(false); }
 async function logout() { await api("/logout", { method: "POST" }).catch(() => {}); showLogin(); }
 
 /* The status bar and the overview page both need /overview at the same moment: share one request. */
@@ -239,8 +252,10 @@ async function refreshPulse() {
   const age = (t) => (t ? Math.round(o.now - t) : null);
   const sqlAge = age(o.collector.sql), osAge = age(o.collector.os);
   const fresh = (sqlAge ?? osAge) != null && (sqlAge ?? 0) < 40 && (osAge ?? 0) < 90, when = (a) => (a == null ? "미측정" : a < 120 ? `${a}초 전` : ago(Date.now() / 1000 - a));
-  fleetTarget(`서버 ${total}대`, [bad ? `장애 ${bad}` : "", warn ? `주의 ${warn}` : ""].filter(Boolean).join(" · ") || (total ? "이상 없음" : "등록 전"), bad ? "crit" : warn ? "warn" : undefined);
-  pulseBar.innerHTML = `
+  /* a phone shows the name only, and it is what a screen reader reads: trouble goes there */
+  const trouble = [bad ? `장애 ${bad}` : "", warn ? `주의 ${warn}` : ""].filter(Boolean).join(" · "), calm = total ? "이상 없음" : "등록 전";
+  fleetTarget(trouble || `서버 ${total}대`, trouble ? `서버 ${total}대` : calm, bad ? "crit" : warn ? "warn" : undefined);
+  pulseBar.innerHTML = `<span class="hn-sr">서버 ${total}대, ${trouble || calm}</span>
     ${waiting.length ? `<a href="#/jobs/${waiting[0].id}"><span class="dot warn"></span>승인 대기 <b>${waiting.length}</b></a>` : ""}
     <a href="#/jobs"><span class="dot ${running.length ? "info" : ""}"></span>실행 중 작업 <b class="num">${running.length}</b></a>
     <span class="item" title="마지막으로 값을 수집해 저장한 때"><span class="dot ${fresh ? "good" : total ? "warn" : ""}"></span>${fresh || (sqlAge ?? osAge) == null ? "" : "관측 오래됨 · "}수집 SQL ${when(sqlAge)} / OS ${when(osAge)}</span>`;
@@ -325,7 +340,7 @@ function showSetup() {
 }
 
 function showLogin() {
-  clearTimers(); clearInterval(boot._p); ME = null;
+  clearTimers(); clearInterval(boot._p); ME = null; closeFrame();
   $("#shell").classList.add("hidden");
   const a = $("#auth"); a.classList.remove("hidden");
   a.innerHTML = authLayout(`<form id="f" class="signin-form">${BRAND}<h1>로그인</h1><p class="lead">Controller <code>${esc(location.host)}</code></p>
@@ -366,6 +381,7 @@ function explorer(fn) {
 }
 function route() {
   clearTimers();
+  closeFrame();
   const [name, arg] = (location.hash.replace(/^#\//, "") || "overview").split("/");
   if (name === "roadmap") { location.replace("#/about"); return; }  /* old link: the roadmap moved to README, the page is gone */
   markPlace(name, arg);
@@ -390,7 +406,6 @@ function paintPlace() {
   const at = SHELL && $(".hn-crumb", SHELL.el); if (!at || !PLACE || $(".item", at)) return;
   at.append(Object.assign(document.createElement("span"), { className: "sec item", textContent: `/ ${PLACE}` }));
 }
-window.addEventListener("hn:design", paintPlace);      /* the frame draws its path again when the design changes */
 const page = (title, desc, actions = "") => `<div class="pagehead"><div><div class="title"><h1>${title}</h1></div>${desc ? `<p>${desc}</p>` : ""}</div>${actions ? `<div class="row">${actions}</div>` : ""}</div>`;
 const empty = (title, body) => `<div class="empty"><b>${title}</b>${body || ""}</div>`;
 function bindRows(v) { $$("tr[data-href]", v).forEach((tr) => tr.addEventListener("click", (e) => { if (e.target.closest("a,button")) return; location.hash = tr.dataset.href; })); }
