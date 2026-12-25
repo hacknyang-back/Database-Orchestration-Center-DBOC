@@ -18,7 +18,7 @@ git clone https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC.g
 cd dboc-maestro
 ```
 
-`git switch --detach v1.2.2-maestro`로 이 릴리스를 고정할 수 있습니다. 이전 릴리스 `v1.2.1-maestro`, `v1.2.0-maestro`, `v1.1.0-maestro`, `v1.0.1-maestro` 태그도 그대로 있습니다.
+`git switch --detach v1.2.3-maestro`로 이 릴리스를 고정할 수 있습니다. 이전 릴리스 `v1.2.2-maestro`, `v1.2.1-maestro`, `v1.2.0-maestro`, `v1.1.0-maestro`, `v1.0.1-maestro` 태그도 그대로 있습니다.
 
 ## 2. Controller 실행
 
@@ -146,6 +146,7 @@ sudo systemctl start dboc.service
 | APT 또는 pip 실패 | Ubuntu 패키지 저장소와 PyPI에 대한 DNS·HTTPS, 시스템 시간, 디스크 확인 |
 | 서비스가 시작되지 않음 | `journalctl -u dboc.service -n 100 --no-pager`, 포트 충돌, 키 권한, TLS 파일 쌍 확인 |
 | DB 접속을 막음: 인증서를 확인하지 못함 | 서버 화면의 'DB 접속 인증서'에 나온 이유 확인. 대부분은 MariaDB가 다시 시작해 인증서가 바뀌었는데 SSH가 안 되는 경우이고, SSH를 고치면 DBOC가 다음 접속 때 스스로 확인함. 다시 시작한 적이 없다면 서버에서 누가 바꿨는지 확인 |
+| SQL 콘솔: 확인되지 않은 서버라 보내지 않음 | 서버 화면의 'DB 접속 인증서'에 나온 할 일을 함. TLS가 없으면 MariaDB에서 켜고, SSH로 읽지 못했으면 SSH를 고침. '확인됨'이 되면 콘솔을 그대로 쓸 수 있음. 급하면 그 서버에 SSH로 들어가 실행 |
 | 브라우저 연결 실패 | Controller에서 HTTPS 응답 확인, SSH 포워딩의 로컬 포트 충돌 및 인증서 SAN 확인 |
 | 초기 설정이 이미 끝남 | 기존 계정으로 로그인. 데이터나 마스터 키를 삭제하면 기존 SSH·DB 자격 증명을 잃을 수 있음 |
 
