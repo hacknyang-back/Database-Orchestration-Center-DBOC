@@ -1,0 +1,9 @@
+HackNyang Shared Foundation
+Copyright 2026 HackNyang
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+Derived from HackNyang LAC v1.2.1 (Apache-2.0, Copyright 2026 HackNyang); files and changes are listed in PROVENANCE.md.
+
+Bundled third-party components keep their own licenses:
+- Pretendard font (SIL OFL 1.1)        fonts/LICENSE.Pretendard.txt (also for the unchanged files in fonts/pretendard-subset/, from npm pretendard 1.3.9)
+- JetBrains Mono font (SIL OFL 1.1)    fonts/LICENSE.JetBrainsMono.txt

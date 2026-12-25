@@ -5,7 +5,7 @@
 
 export const TRUST_URL = "/static/trust/security-trust.json";
 
-const ST = {                       // state = colour + glyph + word (HADS rule); brand colour is never a state
+const ST = {                       // state = colour + glyph + word (shared rule); brand colour is never a state
   PASS: ["good", "✓"], FAIL: ["bad", "✕"], "NOT TESTED": ["none", ""], "N/A": ["none", "–"], BLOCKED: ["warn", "!"],
   "RETEST REQUIRED": ["warn", "↻"], DEFERRED: ["info", "…"], MITIGATED: ["info", "◐"], "ACCEPTED RISK": ["warn", "!"],
 };

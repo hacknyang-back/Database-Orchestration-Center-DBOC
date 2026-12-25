@@ -1202,7 +1202,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
 
     # ---- static UI ---------------------------------------------------------------------
     mimetypes.add_type("image/webp", ".webp")  # not in every distro mime table; nosniff needs the right type
-    mimetypes.add_type("font/woff2", ".woff2")  # HADS fonts (Pretendard, JetBrains Mono)
+    mimetypes.add_type("font/woff2", ".woff2")  # fonts of the shared foundation (Pretendard, JetBrains Mono)
     app.mount("/static", _StaticGzip(StaticFiles(directory=STATIC)), name="static")
 
     @app.get("/")
@@ -1300,15 +1300,18 @@ _INDEX_CACHE: dict = {}
 
 def _versioned_index(page: str = "index.html") -> str:
     import hashlib
-    names = ("app.css", "app.js", "theme.js", "mark.svg", "hn/js/hn-theme.js", "hn/css/hn-fonts.css", "hn/css/hn-tokens.css",
-             "hn/css/brands/dboc.css", "hn/css/hn-components.css", "trust-public.js")
-    key = tuple((STATIC / n).stat().st_mtime_ns for n in names + (page,))
+    names = ("app.css", "app.js", "dboc.brand.css", "mark.svg", "hn/dist/hn-boot.js", "hn/dist/hn-foundation.js", "hn/dist/hn-fonts.css",
+             "hn/dist/hn-foundation.css", "trust-public.js")
+    looks = tuple(sorted((STATIC / "skins").glob("*.css")))          # DBOC's rules for a chosen design: {} in the page is its name
+    key = tuple((STATIC / n).stat().st_mtime_ns for n in names + (page,)) + tuple(p.stat().st_mtime_ns for p in looks)
     cached = _INDEX_CACHE.get(page)
     if not cached or cached[0] != key:
         html = (STATIC / page).read_text()
         for n in names:
             v = hashlib.sha256((STATIC / n).read_bytes()).hexdigest()[:12]
             html = html.replace(f'"/static/{n}"', f'"/static/{n}?v={v}"')
+        v = hashlib.sha256(b"".join(p.read_bytes() for p in looks)).hexdigest()[:12]
+        html = html.replace('/static/skins/{}.css"', f'/static/skins/{{}}.css?v={v}"')
         cached = _INDEX_CACHE[page] = (key, html)
     return cached[1]
 

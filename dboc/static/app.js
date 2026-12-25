@@ -47,8 +47,8 @@ async function api(path, opts = {}) {
   return data;
 }
 
-/* ---- theme: light/dark via the HADS switch (hn/js/hn-theme.js, initialised pre-paint by theme.js).
-   HNTheme handles clicks on [data-hn-theme-toggle] and fires 'hn:theme'; here we only paint icon + word. ---- */
+/* ---- design and brightness: the shared foundation (hn/dist) keeps both. hn-boot.js applies the stored choice before the first paint,
+   HN fires 'hn:theme' and 'hn:design' on window. Inside the frame its own buttons switch; the sign-in page has the one painted here. ---- */
 const THEME_ICON = {
   dark: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
   light: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -63,10 +63,6 @@ function paintThemeButtons() {
   });
 }
 window.addEventListener("hn:theme", () => { paintThemeButtons(); window.dispatchEvent(new Event("dboc-theme")); });
-if (!window.HNTheme) /* the HADS script failed to load: keep the switch working */
-  document.addEventListener("click", (e) => { if (!e.target.closest("[data-theme-toggle]")) return;
-    document.documentElement.dataset.theme = curTheme() === "light" ? "dark" : "light"; paintThemeButtons(); });
-
 function toast(msg, bad = false) {
   const t = $("#toast"); t.textContent = msg; t.className = "toast" + (bad ? " bad" : "");
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), bad ? 9000 : 4000);
@@ -180,21 +176,41 @@ const ICON = {
   compare: '<path d="M12 3v18M4 7h5M4 12h5M4 17h5M15 7h5M15 12h5M15 17h5"/>',
   design: '<path d="M4 20h16M6 16l9.5-9.5 3 3L9 19H6z"/><path d="m13.5 8.5 3 3"/>',
   academy: '<path d="M3 8l9-4 9 4-9 4z"/><path d="M7 10.2V15c0 1.4 2.2 2.5 5 2.5s5-1.1 5-2.5v-4.8M21 8v5"/>',
+  about: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>',
+  password: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>',
   proxy: '<circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 12h4M11.5 12 16.6 7.2M11.5 12l5.1 4.8"/>',
   events: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   backup: '<path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 7v5c0 1.7 3.6 3 8 3M20 7v3"/><path d="M15 17.5a3 3 0 1 0 1-2.2M15 13v2.5h2.5"/>',
 };
-const NAV = [
-  ["운영", [["overview", "개요"], ["inventory", "서버"], ["topology", "클러스터"], ["proxy", "접속 계층"], ["monitor", "모니터"], ["events", "이벤트"]]],
-  ["학습·설계", [["explore", "아키텍처 탐색"], ["compare", "비교"], ["design", "설계"], ["academy", "학습 과제·용어"]]],
-  ["변경", [["deploy", "구축"], ["import", "가져오기"], ["jobs", "작업"]]],
-  ["데이터 보호", [["backup", "백업"]]],
-  ["도구", [["sql", "SQL 콘솔"], ["audit", "감사 로그"]]],
+const NAV = [      /* group, its icon (all that the rail of two designs shows), pages */
+  ["운영", "overview", [["overview", "개요"], ["inventory", "서버"], ["topology", "클러스터"], ["proxy", "접속 계층"], ["monitor", "모니터"], ["events", "이벤트"]]],
+  ["학습·설계", "academy", [["explore", "아키텍처 탐색"], ["compare", "비교"], ["design", "설계"], ["academy", "학습 과제·용어"]]],
+  ["변경", "deploy", [["deploy", "구축"], ["import", "가져오기"], ["jobs", "작업"]]],
+  ["데이터 보호", "backup", [["backup", "백업"]]],
+  ["도구", "sql", [["sql", "SQL 콘솔"], ["audit", "감사 로그"]]],
+  ["제품·계정", "about", [["about", "제품 소개·보안 검증"], ["password", "비밀번호 변경"]]],
 ];
-function renderNav() {
-  $("#navlinks").innerHTML = NAV.map(([g, items]) => `<div class="navgroup"><span>${g}</span>${items.map(([r, l]) =>
-    `<a href="#/${r}" data-r="${r}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[r]}</svg>${l}${r === "jobs" ? '<em class="count hidden" id="navcount"></em>' : ""}</a>`).join("")}</div>`).join("");
+/* ---- the frame: one DOM for the four designs (HN.createShell). Changing the design is CSS only, so a half-filled form stays. ---- */
+let SHELL = null;
+const navIcon = (k) => () => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "hn-i"); s.setAttribute("aria-hidden", "true"); s.innerHTML = ICON[k]; return s; };
+const shellConfig = () => ({
+  brand: { family: "HackNyang DBOC", name: "Maestro", href: "#/overview", mascot: { src: MAESTRO_IMG, alt: "" } },
+  nav: NAV.map(([label, ic, items], i) => ({ id: `g${i}`, label, icon: navIcon(ic), items: items.map(([id, l]) => ({ id, label: l, href: `#/${id}`, icon: navIcon(id) })) })),
+  storagePrefix: "dboc", main: $("#page"), status: [pulseBar], user: { name: `${ME.username} (${ME.role})`, onLogout: logout },
+});
+const pulseBar = Object.assign(document.createElement("div"), { id: "pulse", className: "pulse" });
+pulseBar.setAttribute("aria-live", "polite");
+function showShell() {
+  $("#auth").classList.add("hidden"); $("#shell").classList.remove("hidden");
+  if (SHELL) { SHELL.setUser(shellConfig().user); return; }
+  HN.setLabels({ ember: "엠버" });
+  SHELL = HN.createShell($("#shell"), shellConfig());
+  /* the mascot stays the delivered card, seen through a window on the cat (.m-ava): the frame's own box becomes that window */
+  const img = $(".hn-mascot", SHELL.el), box = document.createElement("span");
+  box.className = "hn-mascot m-win"; img.replaceWith(box); img.removeAttribute("class"); box.append(img);
 }
+async function logout() { await api("/logout", { method: "POST" }).catch(() => {}); showLogin(); }
 
 /* The status bar and the overview page both need /overview at the same moment: share one request. */
 function overviewOnce() {
@@ -206,11 +222,12 @@ function overviewOnce() {
 /* ---- live status bar (every page): real counts from /api/overview, every 10 s, and every 5 s while there is no answer ---- */
 const pulse = { missed: 0, at: 0, n: 0 };
 async function refreshPulse() {
-  if (!ME) return;
+  if (!ME || !SHELL) return;
   const o = await overviewOnce().catch(() => null);
   if (!ME) return;
   if (!o) {      /* one lost request is no news; two in a row: the numbers on the screen are from before */
-    if (++pulse.missed >= 2) $("#pulse").innerHTML = `<span class="item"><span class="dot bad"></span>Controller 응답 없음 · 마지막 갱신 ${pulse.at ? ago(pulse.at) : "없음"}</span>`;
+    if (++pulse.missed >= 2) { fleetTarget("Controller 응답 없음", `마지막 갱신 ${pulse.at ? ago(pulse.at) : "없음"}`, "crit");
+      pulseBar.innerHTML = `<span class="item"><span class="dot bad"></span>Controller 응답 없음 · 마지막 갱신 ${pulse.at ? ago(pulse.at) : "없음"}</span>`; }
     return;
   }
   pulse.missed = 0; pulse.at = Date.now() / 1000;
@@ -222,13 +239,17 @@ async function refreshPulse() {
   const age = (t) => (t ? Math.round(o.now - t) : null);
   const sqlAge = age(o.collector.sql), osAge = age(o.collector.os);
   const fresh = (sqlAge ?? osAge) != null && (sqlAge ?? 0) < 40 && (osAge ?? 0) < 90, when = (a) => (a == null ? "미측정" : a < 120 ? `${a}초 전` : ago(Date.now() / 1000 - a));
-  $("#pulse").innerHTML = `
-    <a href="#/inventory"><span class="dot ${bad ? "bad" : warn ? "warn" : total ? "good" : ""}"></span>서버 <b class="num">${total}</b>${bad ? ` · 장애 <b>${bad}</b>` : ""}${warn ? ` · 주의 <b>${warn}</b>` : ""}</a>
+  fleetTarget(`서버 ${total}대`, [bad ? `장애 ${bad}` : "", warn ? `주의 ${warn}` : ""].filter(Boolean).join(" · ") || (total ? "이상 없음" : "등록 전"), bad ? "crit" : warn ? "warn" : undefined);
+  pulseBar.innerHTML = `
     ${waiting.length ? `<a href="#/jobs/${waiting[0].id}"><span class="dot warn"></span>승인 대기 <b>${waiting.length}</b></a>` : ""}
     <a href="#/jobs"><span class="dot ${running.length ? "info" : ""}"></span>실행 중 작업 <b class="num">${running.length}</b></a>
     <span class="item" title="마지막으로 값을 수집해 저장한 때"><span class="dot ${fresh ? "good" : total ? "warn" : ""}"></span>${fresh || (sqlAge ?? osAge) == null ? "" : "관측 오래됨 · "}수집 SQL ${when(sqlAge)} / OS ${when(osAge)}</span>`;
-  const nc = $("#navcount");
-  if (nc) { nc.textContent = waiting.length; nc.classList.toggle("hidden", !waiting.length); nc.title = "승인 대기"; }
+  SHELL.setBadge("jobs", waiting.length);
+}
+/* drawn again only when it says something new, so the keyboard and a screen reader are not disturbed every ten seconds */
+function fleetTarget(name, note, state) {
+  const now = [name, note, state].join("|"); if (now === fleetTarget.was) return; fleetTarget.was = now;
+  SHELL.setTarget({ name, note, state, onOpen: () => { location.hash = "#/inventory"; } });
 }
 
 /* ---- auth screens ---- */
@@ -239,9 +260,7 @@ async function boot() {
   if (!me) return showLogin();
   ME = me;
   $("#toast").classList.add("hidden"); // a login error toast must not follow the user into the app
-  $("#auth").classList.add("hidden"); $("#shell").classList.remove("hidden");
-  $("#me").innerHTML = `<span class="hn-avatar" aria-hidden="true">${esc(ME.username.slice(0, 1).toUpperCase())}</span><span class="who-t"><b>${esc(ME.username)}</b><small>${esc(ME.role)}</small></span>`;
-  renderNav();
+  showShell();
   refreshPulse();
   clearInterval(boot._p); boot._p = setInterval(() => (pulse.missed || ++pulse.n % 2 === 0) && refreshPulse(), 5000);
   route();
@@ -321,10 +340,6 @@ function showLogin() {
 }
 
 paintThemeButtons();
-$("#chpw").addEventListener("click", () => (location.hash = "#/password"));
-$("#logout").addEventListener("click", async () => { await api("/logout", { method: "POST" }).catch(() => {}); showLogin(); });
-$("#menubtn").addEventListener("click", () => { const open = $("#rail").classList.toggle("open"); $("#menubtn").setAttribute("aria-expanded", open); });
-
 /* ---- router ---- */
 const routes = {
   overview: viewOverview, inventory: viewInventory, hosts: viewHost, deploy: viewDeploy, import: viewImport,
@@ -351,32 +366,31 @@ function explorer(fn) {
 }
 function route() {
   clearTimers();
-  $("#rail").classList.remove("open"); $("#menubtn").setAttribute("aria-expanded", "false");
   const [name, arg] = (location.hash.replace(/^#\//, "") || "overview").split("/");
   if (name === "roadmap") { location.replace("#/about"); return; }  /* old link: the roadmap moved to README, the page is gone */
-  $$("#rail a[data-r]").forEach((a) => { const on = a.dataset.r === name || (name === "hosts" && a.dataset.r === "inventory");
-    a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
-  renderCrumb(name, arg);
+  markPlace(name, arg);
   /* every navigation gets its own container: a slow view that finishes after the user has moved on
      writes into the detached one instead of over the page now on screen */
   const prev = $("#view"), v = prev.cloneNode(false); prev.replaceWith(v);
   v.innerHTML = `<p class="muted">불러오는 중…</p>`;
   v.addEventListener("input", () => { v._edited = true; });
   (routes[name] || viewOverview)(v, arg).catch((e) => { v.innerHTML = `<div class="callout bad">${esc(e.message)}</div>`; });
-  v.focus({ preventScroll: true }); window.scrollTo(0, 0);
+  v.focus({ preventScroll: true }); $("#page").scrollTop = 0;
 }
 window.addEventListener("hashchange", () => ME && route());
-/* top bar location: menu group / page (/ item). Labels come from NAV, so the crumb never disagrees with the rail. */
-const EXTRA_PAGES = { hosts: ["운영", "서버"], about: ["Maestro", "제품 소개"], password: ["계정", "비밀번호 변경"] };
+/* Where we are. A page under a menu entry (a server, a job …) marks that entry and adds its own name to the path of the top bar. */
 const safeDecode = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
-function renderCrumb(name, arg) {
-  let trail = EXTRA_PAGES[name];
-  for (const [g, items] of NAV) { const it = items.find(([r]) => r === name); if (it) trail = [g, it[1]]; }
-  trail = trail || ["운영", "개요"];
-  const item = arg && !["about", "password"].includes(name) ? (name === "hosts" ? `서버 #${arg}` : name === "jobs" ? `작업 #${arg}` : arg) : "";
-  const parts = [trail[0], trail[1], item].filter(Boolean);
-  $("#crumb").innerHTML = parts.map((p, i) => (i === parts.length - 1 ? `<b>${esc(safeDecode(p))}</b>` : `<span>${esc(p)}</span><span class="sep" aria-hidden="true">/</span>`)).join("");
+let PLACE = "";
+function markPlace(name, arg) {
+  const id = name === "hosts" ? "inventory" : routes[name] ? name : "overview";
+  PLACE = !arg || ["about", "password"].includes(name) ? "" : name === "hosts" ? `서버 #${arg}` : name === "jobs" ? `작업 #${arg}` : safeDecode(arg);
+  SHELL.setActive(id); paintPlace();
 }
+function paintPlace() {
+  const at = SHELL && $(".hn-crumb", SHELL.el); if (!at || !PLACE || $(".item", at)) return;
+  at.append(Object.assign(document.createElement("span"), { className: "sec item", textContent: `/ ${PLACE}` }));
+}
+window.addEventListener("hn:design", paintPlace);      /* the frame draws its path again when the design changes */
 const page = (title, desc, actions = "") => `<div class="pagehead"><div><div class="title"><h1>${title}</h1></div>${desc ? `<p>${desc}</p>` : ""}</div>${actions ? `<div class="row">${actions}</div>` : ""}</div>`;
 const empty = (title, body) => `<div class="empty"><b>${title}</b>${body || ""}</div>`;
 function bindRows(v) { $$("tr[data-href]", v).forEach((tr) => tr.addEventListener("click", (e) => { if (e.target.closest("a,button")) return; location.hash = tr.dataset.href; })); }

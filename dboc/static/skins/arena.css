@@ -1,0 +1,21 @@
+/* 아레나 for DBOC's own pages. The frame, the menu and the shared parts are drawn by hn/dist/skins/arena.css; this file gives the same shapes to
+   DBOC's cards, tables and numbers. Loaded only by a browser that chose this design (data-hn-skins in index.html). */
+:root[data-skin="arena"] {
+  :is(.panel, .hero, .rack, .chartcard, .vitals, .stepper > li, .approval, .signin-panel) { border-radius: 0 var(--hn-cut) 0 var(--hn-cut); corner-shape: bevel; box-shadow: none; }
+  :is(.tile, .callout, .toast, details.fold, details.fold > summary, .topo-canvas, .hero-state, .log, .editor) { border-radius: 0; box-shadow: none; }
+  :is(button:not([class*="hn-"], .hn-seg *, .tabs *, .seg *), .btn) { border-radius: 0 calc(var(--hn-cut) * .5) 0 calc(var(--hn-cut) * .5); corner-shape: bevel; box-shadow: none; }
+  :is(h1, .fact b, .vital b, .chartcard header .v, .rack-head h2, .tile-name) { font-style: italic; font-weight: 800; letter-spacing: -.02em; }
+  .hero h1 { font-size: 27px; }
+  .fact { position: relative; background: var(--hn-chip-ok); margin-left: 6px; border: 0; }
+  .fact::before { content: ""; position: absolute; inset: 0 0 auto; height: 4px; background: var(--hn-line-strong); }
+  :is(a.fact):hover::before { background: var(--accent); }
+  .fact b { font-size: 34px; }
+  .vital { position: relative; padding-left: 20px; }
+  .vital::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--hn-line-strong); }
+  .vital b { font-size: 26px; }
+  .tile { background: var(--hn-bg-head); border-color: transparent; }
+  :is(.tag, .role) { border-radius: 0; }
+  :is(.meter, .progress) { height: 8px; }
+  .seg button.on, .filters button.on { background: var(--hn-ink); color: var(--hn-on-ink); box-shadow: none; }
+}
+@media (max-width: 860px) { :root[data-skin="arena"] { .hero h1 { font-size: 21px; } .fact { margin: 0 0 4px 4px; } .fact b { font-size: 28px; } } }

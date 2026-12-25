@@ -14,9 +14,13 @@ function paintTheme() {
     b.setAttribute("aria-label", `${word} 테마로 전환`); b.title = b.getAttribute("aria-label");
   });
 }
-window.addEventListener("hn:theme", paintTheme);
-if (!window.HNTheme) document.addEventListener("click", (e) => { if (!e.target.closest("[data-theme-toggle]")) return;
-  document.documentElement.dataset.theme = document.documentElement.dataset.theme === "light" ? "dark" : "light"; paintTheme(); });
+/* the brightness chosen here is the one the console uses (same key); the design was already applied by hn-boot.js */
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("[data-theme-toggle]")) return;
+  const t = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+  document.documentElement.dataset.theme = t; paintTheme();
+  try { localStorage.setItem("dboc_theme", t); } catch { /* blocked storage: for this page only */ }
+});
 paintTheme();
 
 const box = document.getElementById("trustbox");
