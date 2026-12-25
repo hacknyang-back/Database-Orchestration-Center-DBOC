@@ -582,7 +582,7 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
         b = ctx.db.one("SELECT * FROM backups WHERE id=?", (int(p["backup_id"]),))
         man = jloads(b["manifest_json"], {})
         ssh = await ctx.ssh()
-        load = f"set -o pipefail; {adapter.own_server(prim()['port'])}gunzip -c | mariadb --batch {adapter.OWN_SOCKET}"
+        load = f"set -o pipefail; {adapter.own_server(prim()['port'], loading=True)}gunzip -c | mariadb --batch {adapter.OWN_SOCKET}"
         for d in p["databases"]:
             name = f"{d}.sql.gz"
             local = Path(b["path"]) / name

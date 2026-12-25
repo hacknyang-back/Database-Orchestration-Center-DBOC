@@ -9,13 +9,21 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 OWN = ("--host=localhost", "--protocol=socket")
-# a client program where a command stands: at the start, after | ; & ( { or after a word such as sudo; not a sentence ("mariadb 재시작 실패"), and not
-# mariadb-install-db, which starts a server of its own and signs in nowhere
-CALL = re.compile(r"(?:^|[|;&({]\s*|\b(?:sudo|env|nohup|then|do|else|exec)\s+)(?:/[\w./-]+/)?((?:mariadb|mysql)(?!-install-db|d\b)(?:-?[a-z]+)?(?:$|\s+(?![가-힣])[^|;>)]*))")
+# a client program where a command stands: at the start of a line, after | ; & ( { ! ` ' " or X=y, or after a word such as sudo; not a sentence
+# ("mariadb 재시작 실패"), and not mariadb-install-db, which starts a server of its own and signs in nowhere. A program whose name is put together or
+# stands in a variable is not seen.
+CALL = re.compile(r"(?m)(?:^\s*|[|;&({!`'\"]\s*|\b[A-Z_]+=\S*\s+|\b(?:sudo|env|nohup|nice|xargs|if|while|then|do|else|exec|timeout\s+\S+)\s+)(?:/[\w./-]+/)?((?:mariadb|mysql)(?!-install-db|-server|d\b)(?:-?[a-z]+)?(?:$|\s+(?![가-힣])[^|;>)]*))")
+
+
+def _field(code, adapter):
+    """What stands for a field of an f-string: the socket options as they are, own_server(…) as "<ASKED: port>; " (it ends a command), anything else as «»."""
+    if m := re.fullmatch(r"(?:adapter\.)?own_server\((.*)\)", code):
+        return f"<ASKED: {m[1]}>; "
+    return adapter.OWN_SOCKET if code.endswith("OWN_SOCKET") else "«»"
 
 
 def _commands():
-    """Every call of a client program in the code: (file, line, text). In an f-string, {adapter.OWN_SOCKET} is written out and other fields become «»."""
+    """Every call of a client program in the code: (file, line, text, what stands before it in the same string)."""
     from dboc.mariadb import adapter
     for path in sorted((ROOT / "dboc").rglob("*.py")):
         tree = ast.parse(path.read_text())
@@ -25,14 +33,14 @@ def _commands():
             if id(n) in inside or id(n) in docs:
                 continue
             if isinstance(n, ast.JoinedStr):
-                text = "".join(v.value if isinstance(v, ast.Constant) else getattr(adapter, "OWN_SOCKET", "«»") if ast.unparse(v.value).endswith("OWN_SOCKET") else "«»" for v in n.values)
+                text = "".join(v.value if isinstance(v, ast.Constant) else _field(ast.unparse(v.value), adapter) for v in n.values)
             elif isinstance(n, ast.Constant) and isinstance(n.value, str):
                 text = n.value
             else:
                 continue
             for m in CALL.finditer(text):
                 if m[0].strip() != text.strip() or " " in m[1].strip():        # a name on its own is a package, a service, an account
-                    yield path.relative_to(ROOT).as_posix(), n.lineno, m[1].strip()
+                    yield path.relative_to(ROOT).as_posix(), n.lineno, m[1].strip(), text[:m.start(1)]
 
 
 # text that a person reads (a plan, a manifest), not a command
@@ -43,8 +51,8 @@ def _loose(found):
     """The calls that could reach another server. The last option wins, so there is one host and one protocol, and they are the right ones. ProxySQL's admin port
     has no socket: only there an address stands on the command line, and it is this server's own."""
     out = []
-    for path, line, text in found:
-        words = [w for w in text.split() if re.match(r"--(ho|prot)|-h", w)]
+    for path, line, text, *_ in found:
+        words = [w for w in text.split() if re.match(r"--(ho|prot)|-[A-Za-z]*h", w)]
         if words != list(OWN) and not (path == "dboc/proxysql/jobs.py" and words == ["-h127.0.0.1"] and "-P«»" in text.split()):
             out.append((path, line, text))
     return out
@@ -56,12 +64,14 @@ def _calls():
 
 def test_every_client_on_a_server_is_told_to_stay_on_its_own_socket():
     found = _calls()
-    assert len(found) >= 13, found            # the search itself still finds them
+    assert len(found) >= 15 and sum(c[2].startswith("mariadb-dump ") for c in found) == 2, found            # the search itself still finds them, the dumps too
     assert not _loose(found), "\n".join(map(str, _loose(found)))
 
 
 @pytest.mark.parametrize("text", ["mariadb --batch", "gunzip -c | mariadb  --batch", "mariadb shop -e 'SELECT 1'", "/usr/bin/mariadb --batch", "mysql --batch", "mysqldump --databases a", "mariadb-check -A",
-                                  "x; mariadb-upgrade", "sudo mysqladmin shutdown", "mariadb -h127.0.0.1 -P1 --batch", "mariadb --host=localhost --protocol=socket --host=10.0.0.1 --batch", "mariadb --protocol=socket"])
+                                  "x; mariadb-upgrade", "sudo mysqladmin shutdown", "mariadb -h127.0.0.1 -P1 --batch", "mariadb --host=localhost --protocol=socket --host=10.0.0.1 --batch", "mariadb --protocol=socket",
+                                  "set -e\nmariadb --batch", "x=`mariadb -e 'SELECT 1'`", "timeout 5 mariadb --batch", "nice mariadb-dump a", "xargs mariadb -e", "if mariadb -e 'SELECT 1'; then", "! mariadb -e 'SELECT 1'",
+                                  "LC_ALL=C mariadb --batch", "bash -c 'mariadb --batch'", "mariadb --host=localhost --protocol=socket -Bh10.0.0.1", "<ASKED: port>; mariadb-dump --databases a"])
 def test_the_search_sees_a_call_without_it(text):
     m = CALL.search(text)
     assert m and _loose([("dboc/mariadb/service.py", 1, m[1])])
@@ -93,30 +103,90 @@ def test_the_command_that_runs(name):
     assert "--no-defaults" not in command      # root's password can stand in its option file
 
 
+# what the client of MariaDB 11.8.10 prints for the question, with --batch --skip-column-names on the command line and this option in root's [mysql] or [client]
+ECHO = "SELECT CONCAT('dboc-port=',@@port,'.')"
+PRINTED = {
+    "none": "dboc-port=@.",
+    "table": "+----------------+\n| dboc-port=@. |\n+----------------+",
+    "vertical": "*************************** 1. row ***************************\ndboc-port=@.",
+    "verbose": f"--------------\n{ECHO}\n--------------\n\ndboc-port=@.",
+    "html": "<TABLE BORDER=1><TR><TD>dboc-port=@.</TD></TR></TABLE>",
+    "xml": f'<?xml version="1.0"?>\n\n<resultset statement="{ECHO}\n" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n  <row>\n\t<field name="{ECHO[7:]}">dboc-port=@.</field>\n  </row>\n</resultset>',
+    "tee": "Logging to file '/root/3306.log'\ndboc-port=@.",
+}
 SH = r"""#!/bin/sh
 # stands in for the client: says which port it has reached, and writes down what it was given
-case "$*" in *"SELECT @@port"*) [ -z "$REACHED" ] && { echo "ERROR 1045" >&2; exit 1; }; cat; echo "$REACHED"; exit 0;; esac
+case "$*" in *@@port*) cat; echo "$*" > "$LOG.asked"; [ -z "$REACHED" ] && { echo "$PRINTED"; echo "ERROR 1045" >&2; exit 1; }; echo "$PRINTED"; exit 0;; esac
 echo "$0 $*" | sed 's#.*/##' >> "$LOG"; cat >> "$LOG"
 """
 
 
-@pytest.mark.parametrize("reached, sent", [("3307", True), ("", True), ("3306", False)])
-def test_nothing_is_sent_to_another_server_of_the_same_machine(tmp_path, reached, sent):
-    """Two servers on one machine: the socket can be the other one's, and a restore went into it. When the question itself gets no answer, the command goes on and says why it fails."""
-    from dboc.mariadb import adapter
+@pytest.fixture
+def client(tmp_path):
+    """Runs a command as SSHConnection does on a server where root's client reaches the DB of port `reached` (none: it cannot sign in)."""
     from dboc.ssh import q
     (tmp_path / "mariadb").write_text(SH)
     (tmp_path / "mariadb").chmod(0o755)
-    load = f"set -o pipefail; {adapter.own_server(3307)}cat | mariadb --batch {adapter.OWN_SOCKET}"
-    r = subprocess.run(["sh", "-c", f"bash -c {q(load)}"], input="INSERT 1;\n", text=True, capture_output=True, env={"PATH": f"{tmp_path}:/usr/bin:/bin", "LOG": str(tmp_path / "log"), "REACHED": reached, "LC_ALL": "C.UTF-8"})
-    log = (tmp_path / "log").read_text() if (tmp_path / "log").exists() else ""
-    if sent:
-        assert r.returncode == 0 and log.endswith("INSERT 1;\n"), r
-    else:
-        assert r.returncode == 1 and not log and "포트 3306" in r.stderr and "포트 3307" in r.stderr and "socket=" in r.stderr
+    log = tmp_path / "log"
+
+    def run(command, reached, how="none", feed=b"INSERT 1;\n"):
+        log.unlink(missing_ok=True)
+        printed = PRINTED[how].replace("@.", reached + ".") if reached else "Logging to file '/root/3306.log'" if how == "tee" else ""
+        p = subprocess.Popen(["sh", "-c", f"bash -c {q(command)}"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env={"PATH": f"{tmp_path}:/usr/bin:/bin", "LOG": str(log), "REACHED": reached, "PRINTED": printed, "LC_ALL": "C.UTF-8"})
+        p.stdin.write(feed)              # as upload() does: when the other side has gone, this fails and its message is lost
+        p.stdin.close()
+        err = p.stderr.read().decode()
+        p.stdout.close(), p.stderr.close()
+        return p.wait(timeout=30), err, log.read_text() if log.exists() else ""
+    run.asked = lambda: (tmp_path / "log.asked").read_text()
+    return run
+
+
+def _load(port=3307):
+    from dboc.mariadb import adapter
+    return f"set -o pipefail; {adapter.own_server(port, loading=True)}cat | mariadb --batch {adapter.OWN_SOCKET}"
+
+
+@pytest.mark.parametrize("how", PRINTED)
+def test_the_right_server_is_not_refused_whatever_the_output_looks_like(client, how):
+    """`table`, `verbose` or `tee` in root's option file changed what the client prints, and a good server was taken for another one."""
+    code, err, log = client(_load(), "3307", how)
+    assert code == 0 and log.endswith("INSERT 1;\n") and not err, err
+
+
+@pytest.mark.parametrize("how", PRINTED)
+@pytest.mark.parametrize("reached", ["3306", "33070", "330", "13307"])
+def test_nothing_is_sent_to_another_server_of_the_same_machine(client, reached, how):
+    """Two servers on one machine: the socket can be the other one's, and a restore went into it."""
+    code, err, log = client(_load(), reached, how)
+    assert code == 1 and not log and f"포트 {reached}의 DB" in err and "포트 3307" in err and "socket=" in err, err
+
+
+@pytest.mark.parametrize("how", ["none", "tee"])
+def test_a_question_without_an_answer_stops_nothing(client, how):
+    """The password can stand where only the dump program reads it. The command itself says why it fails."""
+    code, _, log = client(_load(), "", how)
+    assert code == 0 and log.endswith("INSERT 1;\n")
+
+
+def test_the_reason_arrives_when_the_file_is_large(client):
+    """The Controller is still sending: when the server stopped at once, sending broke off and the reason was lost."""
+    code, err, log = client(_load(), "3306", feed=b"INSERT 1;\n" * 500_000)
+    assert code == 1 and not log and "할 일" in err
+
+
+def test_the_question_itself_stays_on_the_socket(client):
+    client(_load(), "3307")
+    asked = client.asked().split()
+    assert set(OWN) <= set(asked) and "--skip-ssl" in asked        # a server without TLS answers too
 
 
 def test_who_asks_first():
-    """Every job that reads or writes a server in use asks; not the deploy (no other server can be there) nor the restore check (its own server, by its own socket)."""
-    src = {p: (ROOT / "dboc/mariadb" / p).read_text() for p in ("replication.py", "backup.py")}
-    assert src["replication.py"].count("adapter.own_server(") == 3 and src["backup.py"].count("adapter.own_server(") == 2
+    """Every job that reads or writes a server in use asks before it, and for the port of the server that it is about; not the deploy (no other server can be there)
+    nor the restore check (its own server, by its own socket)."""
+    asked = [(p.split("/")[-1], text.split()[0], re.findall(r"<ASKED: (.*?)>; ", before)) for p, _, text, before in _calls()
+             if p.startswith("dboc/mariadb/") and "--no-defaults" not in text and "@@port" not in text]
+    assert sorted(asked) == [("backup.py", "mariadb", ["prim()['port'], loading=True"]), ("backup.py", "mariadb-dump", ["source['port']"]), ("deploy.py", "mariadb", []),
+                             ("replication.py", "mariadb", []), ("replication.py", "mariadb", ["me()['port'], loading=True"]), ("replication.py", "mariadb-dump", ["source['port']"])]
+    assert "adapter.own_server(m[\"port\"]) + SOCKET" in (ROOT / "dboc/mariadb/replication.py").read_text()        # the one without a question above

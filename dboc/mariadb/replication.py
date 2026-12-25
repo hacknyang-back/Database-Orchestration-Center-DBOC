@@ -590,7 +590,7 @@ def _add_steps(ctx: JobContext) -> list[Step]:
             dump.unlink(missing_ok=True)
             raise
         ssh = await ctx.ssh()
-        load = f'set -o pipefail; {adapter.own_server(me()["port"])}{{ echo "SET SESSION sql_log_bin=0;"; gunzip -c; }} | mariadb --batch {adapter.OWN_SOCKET}'
+        load = f'set -o pipefail; {adapter.own_server(me()["port"], loading=True)}{{ echo "SET SESSION sql_log_bin=0;"; gunzip -c; }} | mariadb --batch {adapter.OWN_SOCKET}'
         try:
             r = await ssh.upload(f"bash -c {q(load)}", dump, sudo=True)
         finally:

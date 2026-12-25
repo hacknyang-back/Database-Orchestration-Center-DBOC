@@ -172,12 +172,16 @@ def wsrep_status_sql() -> str:
 OWN_SOCKET = "--host=localhost --protocol=socket"
 
 
-def own_server(port: int) -> str:
+def own_server(port: int, *, loading: bool = False) -> str:
     """Shell text to put before such a command: go no further when the socket leads to another server of this machine (two servers, or a socket= of root's option
-    file). When nobody answers the question, the command that follows meets the same obstacle and says so itself. It leaves standard input alone."""
-    return (f"p=$(mariadb --batch --skip-column-names {OWN_SOCKET} --skip-ssl -e 'SELECT @@port' </dev/null 2>/dev/null); "
-            f"case \"$p\" in ''|{int(port)}) ;; *) echo \"이 서버의 소켓이 DBOC가 관리하는 DB(포트 {int(port)})가 아니라 포트 $p의 DB로 이어집니다. 아무것도 보내지 않았습니다. "
-            "할 일: root가 읽는 MariaDB 설정 파일(/root/.my.cnf, /etc/mysql)의 [client]에 이 DB의 소켓을 socket=으로 적으세요\" >&2; exit 1;; esac; ")
+    file). The answer is marked, because `table`, `verbose` or `tee` in the option file print more around it. When nobody answers the question, the command that
+    follows meets the same obstacle and says so itself. It leaves standard input alone; only when it stops a load (a file is being sent) does it read the rest,
+    or sending would break off and the reason would not arrive."""
+    return (f"p=$(mariadb --batch --skip-column-names {OWN_SOCKET} --skip-ssl -e \"SELECT CONCAT('dboc-port=',@@port,'.')\" </dev/null 2>/dev/null); "
+            f"case \"$p\" in *dboc-port=[0-9]*) p=\"${{p##*dboc-port=}}\"; p=\"${{p%%.*}}\";; *) p={int(port)};; esac; "
+            f"[ \"$p\" = {int(port)} ] || {{ {'cat >/dev/null; ' if loading else ''}echo \"이 서버의 소켓이 DBOC가 관리하는 DB(포트 {int(port)})가 아니라 포트 $p의 DB로 이어집니다. 아무것도 보내지 않았습니다. "
+            "할 일: root가 읽는 MariaDB 설정 파일(/root/.my.cnf, /etc/mysql)의 [client]에 이 DB의 소켓을 socket=으로 적으세요. "
+            "소켓이 맞다면 DBOC에 등록한 포트가 이 DB의 port 값과 다른 것입니다(extra_port 등)\" >&2; exit 1; }; ")
 
 
 def status_sql() -> str:
