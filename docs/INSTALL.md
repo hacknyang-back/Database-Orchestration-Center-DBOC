@@ -18,7 +18,7 @@ git clone https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC.g
 cd dboc-maestro
 ```
 
-`git switch --detach v1.3.0-maestro`로 이 릴리스를 고정할 수 있습니다. 이전 릴리스 `v1.2.3-maestro`, `v1.2.2-maestro`, `v1.2.1-maestro`, `v1.2.0-maestro`, `v1.1.0-maestro`, `v1.0.1-maestro` 태그도 그대로 있습니다.
+`git switch --detach v1.3.1-maestro`로 이 릴리스를 고정할 수 있습니다. 이전 릴리스 `v1.3.0-maestro`, `v1.2.3-maestro`, `v1.2.2-maestro`, `v1.2.1-maestro`, `v1.2.0-maestro`, `v1.1.0-maestro`, `v1.0.1-maestro` 태그도 그대로 있습니다.
 
 ## 2. Controller 실행
 
@@ -147,7 +147,8 @@ sudo systemctl start dboc.service
 | 서비스가 시작되지 않음 | `journalctl -u dboc.service -n 100 --no-pager`, 포트 충돌, 키 권한, TLS 파일 쌍 확인 |
 | DB 접속을 막음: 인증서를 확인하지 못함 | 서버 화면의 'DB 접속 인증서'에 나온 이유 확인. 대부분은 MariaDB가 다시 시작해 인증서가 바뀌었는데 SSH가 안 되는 경우이고, SSH를 고치면 DBOC가 다음 접속 때 스스로 확인함. 다시 시작한 적이 없다면 서버에서 누가 바꿨는지 확인 |
 | SQL 콘솔: 확인되지 않은 서버라 보내지 않음 | 서버 화면의 'DB 접속 인증서'에 나온 할 일을 함. TLS가 없으면 MariaDB에서 켜고, SSH로 읽지 못했으면 SSH를 고침. '확인됨'이 되면 콘솔을 그대로 쓸 수 있음. 급하면 그 서버에 SSH로 들어가 실행 |
-| 백업·복원·Replica 추가: "소켓이 … 확인하지 못해 멈췄습니다" 또는 "포트 …의 DB로 이어집니다" | 아무것도 보내거나 받지 않은 상태임. 작업에 나온 할 일을 함. 어떤 서버가 해당하는지는 [릴리스 기록](RELEASE.md#작업이-멈출-수-있는-서버-130) |
+| 백업·복원·Replica 추가: "덤프에서 빠진 것이 있어 이 사본을 쓰지 않습니다" | 그 서버의 설정 때문에 테이블이나 행이 빠졌습니다. 작업 화면에 나온 이름을 보고, `/root/.my.cnf`와 `/etc/mysql`의 `[client]`, `[mysqldump]`, `[mariadb-dump]`에서 `ignore-table` 같은 줄을 지운 뒤 다시 실행하세요 |
+| 배포·백업·복원·Replica 추가: "소켓이 … 확인하지 못해 멈췄습니다" 또는 "포트 …의 DB로 이어집니다" | 아무것도 보내거나 받지 않은 상태임. 작업에 나온 할 일을 함. 어떤 서버가 해당하는지는 [릴리스 기록](RELEASE.md#작업이-멈출-수-있는-서버-130) |
 | 화면이 낯섦(디자인을 바꾼 뒤) | 오른쪽 위 **화면 모드**에서 클래식을 고름. 고른 것은 브라우저마다 따로 저장됨 |
 | 브라우저 연결 실패 | Controller에서 HTTPS 응답 확인, SSH 포워딩의 로컬 포트 충돌 및 인증서 SAN 확인 |
 | 초기 설정이 이미 끝남 | 기존 계정으로 로그인. 데이터나 마스터 키를 삭제하면 기존 SSH·DB 자격 증명을 잃을 수 있음 |
