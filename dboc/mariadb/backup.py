@@ -123,7 +123,7 @@ async def _copy(ctx: JobContext, cl: dict, prim: dict | None, source: dict, st: 
         files = {}
         async with await ctx.engine.ssh.connect(host_row(ctx.db, source["host_id"]), log=ctx.log) as c:
             for d in dbs:
-                cmd = (f"set -o pipefail; {adapter.own_server(source['port'], 'mariadb-dump')}mariadb-dump {adapter.OWN_SOCKET} $t {dumpfile.SPEAK} --single-transaction --routines --events --triggers --hex-blob "
+                cmd = (f"set -o pipefail; {dumpfile.NOW}{adapter.own_server(source['port'], 'mariadb-dump')}mariadb-dump {adapter.OWN_SOCKET} $t {dumpfile.SPEAK} --single-transaction --routines --events --triggers --hex-blob "
                        f"--default-character-set=utf8mb4 --databases {q(d)} | gzip -c")
                 f = (out / f"{adapter.safe_db_name(d)}.sql.gz").resolve()
                 if f.parent != out.resolve():
@@ -131,7 +131,7 @@ async def _copy(ctx: JobContext, cl: dict, prim: dict | None, source: dict, st: 
                 listed = await tables_of(ctx, source, [d])
                 res = await c.download(f"bash -c {q(cmd)}", f, sudo=True)
                 if res["exit"] != 0:
-                    raise StepFailed(*(adapter.socket_reason(res["stderr"], source["port"]) or (f"{d} 덤프 실패", res["stderr"][-600:])))
+                    raise StepFailed(*(adapter.socket_reason(res["stderr"], source["port"]) or dumpfile.stopped(res["stderr"]) or (f"{d} 덤프 실패", res["stderr"][-600:])))
                 if _sha256(f) != res["sha256"]:
                     raise StepFailed(f"{d}: 전송 후 sha256 불일치")
                 await whole_dump(ctx, source, [d], listed, f)
@@ -238,7 +238,8 @@ async def _backup_plan(ctx: JobContext) -> dict:
                        "gtid": st["gtid_slave_pos"] if st["channels"] else st["gtid_binlog_pos"]},
             "method": "Replica면 SQL 스레드를 잠시 멈춰 한 GTID 시점에 고정 → 테이블 CHECKSUM·행 수 기록 → DB별 mariadb-dump → "
                       "SQL 스레드 재개. Primary면 DB별 --single-transaction (DB 간 시점 차이 가능, 체크섬 미기록). "
-                      "덤프에 테이블이나 행이 빠져 있으면 백업으로 남기지 않고 이름을 알려 줍니다.",
+                      "덤프에 테이블이나 행이 빠져 있으면 백업으로 남기지 않고 이름을 알려 줍니다. "
+                      "시스템 버전 테이블은 지금의 행만 담고 지난 행(history)은 담지 않습니다.",
             "impact": "Primary 영향 없음. 원천 Replica는 백업 동안 적용이 멈춰 지연이 늘었다가 따라잡습니다.",
             "storage": f"Controller {backup_root()} (노드 밖 보관, 0700)"}
 

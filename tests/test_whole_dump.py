@@ -78,6 +78,41 @@ def test_the_quotes_of_the_program_and_a_line_break_in_a_name(tmp_path):
     assert lacks(dump(tmp_path, table("n\n-- l")), {("d1", "n\nl"): True}) == ([], [], True)
 
 
+def stored(body, end=";;"):
+    """A trigger, procedure or event as the program writes it: the text of its author, line by line, between two delimiters."""
+    return f"/*!50003 SET sql_mode = '' */ ;\nDELIMITER {end}\nCREATE DEFINER=`root`@`localhost` PROCEDURE `p`()\nBEGIN\n{body}\nEND {end}\nDELIMITER ;\n"
+
+
+@pytest.mark.parametrize("end", [";;", ";;;"])
+@pytest.mark.parametrize("line", ["-- WHERE: the last day only", "-- Current Database: another", "-- Dumping data for table `w is slow", "--\n-- Dumping data for table `w is slow",
+                                  "--\n-- Current Database: `other`\n--", "--\n-- WHERE:  x"])
+def test_a_comment_in_a_stored_program_is_not_the_word_of_the_dump(tmp_path, line, end):
+    """Every backup of a sound server failed where a procedure held such a line."""
+    assert lacks(dump(tmp_path, *PARTS[:2], stored(line, end), *PARTS[2:], stored(line, end))) == ([], [], True)
+
+
+def test_a_dump_quoted_in_a_stored_program_hides_nothing(tmp_path):
+    quoted = stored(table("old") + END)
+    assert lacks(dump(tmp_path, *PARTS[:3], quoted, *PARTS[4:])) == ([("d1", "old")], [], True)
+    assert lacks(dump(tmp_path, *PARTS, quoted, end=""))[2] is False
+
+
+def test_a_line_of_a_text_that_looks_like_a_mark(tmp_path):
+    """The program puts "--" on the line before each mark; the text of a view goes over several lines and has no delimiter."""
+    text = "/*!50001 VIEW `vw` AS select 1 AS `a\n-- Dumping data for table `zz` */;\n-- WHERE: x\n"
+    assert lacks(dump(tmp_path, *PARTS, text)) == ([], [], True)
+
+
+def test_a_long_row_is_not_held_in_memory(tmp_path):
+    import tracemalloc
+    p = dump(tmp_path, SEQ, table("w", "INSERT INTO `w` VALUES\n('" + "가" * 10_000_000 + "\\n-- WHERE: x');\n"), *PARTS[2:])
+    tracemalloc.start()
+    try:
+        assert lacks(p) == ([], [], True) and tracemalloc.get_traced_memory()[1] < 8_000_000
+    finally:
+        tracemalloc.stop()
+
+
 def test_the_same_name_in_another_database_does_not_count(tmp_path):
     p = dump(tmp_path, table("w"), "--\n-- Current Database: `d2`\n--\n", table("u"))
     assert lacks(p, {("d1", "w"): True, ("d2", "w"): True, ("d2", "u"): True}, ("d1", "d2")) == ([("d2", "w")], [], True)
@@ -126,12 +161,13 @@ def test_a_table_that_was_dropped_in_the_meantime_is_not_missed(lab):
     assert j["status"] == "succeeded", (j["error"], j["log"])
 
 
-def test_a_table_whose_rows_live_elsewhere_is_no_gap(lab):
-    """MERGE and FEDERATED: the program copies their definition only, always, and says nothing of it."""
+@pytest.mark.parametrize("engine", ["MRG_MyISAM", "FEDERATED", "CONNECT", "SPIDER", "OQGRAPH", "VP"])
+def test_a_table_whose_rows_live_elsewhere_is_no_gap(lab, engine):
+    """The program copies the definition only, always, and says nothing of it: the job does."""
     lab.cluster(("db-01",))
-    lab.n["db-01"].data["shop"]["both"], lab.n["db-01"].engine["both"], lab.n["db-01"].without_rows = [], "MRG_MyISAM", {"both"}
+    lab.n["db-01"].data["shop"]["both"], lab.n["db-01"].engine["both"], lab.n["db-01"].without_rows = [], engine, {"both"}
     j = lab.go("backup", cluster_id=lab.cid)
-    assert j["status"] == "succeeded", (j["error"], j["log"])
+    assert j["status"] == "succeeded" and "shop.both" in j["log"], (j["error"], j["log"])
 
 
 def test_the_way_back_of_a_restore_is_whole_too(lab):
@@ -167,7 +203,7 @@ def test_a_new_replica_is_not_filled_from_a_dump_that_lacks_a_table(tmp_path, mo
 
     async def admin(ctx, m, st, **_):
         text = st[0] if isinstance(st, tuple) else st
-        for start, rows in (("SELECT s.SCHEMA_NAME", []), ("SELECT SCHEMA_NAME", [("d1",)]), ("SELECT User, Host", []),
+        for start, rows in (("SELECT @@global.sql_select_limit", [(18446744073709551615,)]), ("SELECT s.SCHEMA_NAME", []), ("SELECT SCHEMA_NAME", [("d1",)]), ("SELECT User, Host", []),
                             ("SELECT TABLE_NAME, TABLE_TYPE", [(t, 1) for t in engines]), ("SELECT TABLE_NAME, ENGINE", list(engines.items()))):
             if text.startswith(start):
                 return [Any(rows=rows)]
@@ -202,9 +238,49 @@ def test_a_new_replica_is_not_filled_from_a_dump_that_lacks_a_table(tmp_path, mo
     assert not list((tmp_path / "tmp").iterdir())
 
 
+def test_a_limit_on_every_answer_is_no_backup(lab):
+    """SET GLOBAL sql_select_limit cuts the rows of a dump off as well, and neither the server nor the program says so."""
+    lab.cluster()
+    for n in lab.n.values():
+        n.select_limit = 2000
+    failed(lab, "sql_select_limit", "2000")
+
+
+def test_the_names_are_read_in_pages(lab, monkeypatch):
+    """One answer has a limit; a primary with very many tables could be backed up before."""
+    from dboc.mariadb import replication
+    monkeypatch.setattr(replication, "_PAGE", 3)
+    lab.cluster(("db-01",))
+    lab.n["db-01"].data["shop"].update({f"t{i}": [i] for i in range(7)})
+    assert lab.go("backup", cluster_id=lab.cid)["status"] == "succeeded"
+    lab.n["db-01"].leaves_out = {"t6"}
+    assert "shop.t6" in lab.go("backup", cluster_id=lab.cid)["error"]
+
+
+@pytest.mark.parametrize("option,stops", [("--as-of=2020-06-01 00:00:00", True), ("--loose-as_of=x", True), ("--as_of=x", True), ("--quick --max_allowed_packet=16M", False), ("", False)])
+def test_the_rows_of_another_day_are_not_asked_for(tmp_path, option, stops):
+    """as-of= in [mysqldump] gave the rows a system-versioned table had then, with nothing in the dump to tell."""
+    import subprocess
+    from dboc.mariadb import dumpfile
+    (tmp_path / "mariadb-dump").write_text(f"#!/bin/sh\n[ \"$1\" = --print-defaults ] && echo 'mariadb-dump would have been started with the following arguments:' && echo '{option} '\n")
+    (tmp_path / "mariadb-dump").chmod(0o755)
+    r = subprocess.run(["bash", "-c", f"set -o pipefail; {dumpfile.NOW}echo went on"], env={"PATH": f"{tmp_path}:/usr/bin:/bin"}, capture_output=True, text=True)
+    assert (r.returncode != 0 and not r.stdout) if stops else r.stdout == "went on\n"
+    assert bool(dumpfile.stopped(r.stderr)) is stops
+
+
+def test_the_reason_reaches_the_screen(lab):
+    lab.cluster()
+    for n in lab.n.values():
+        n.as_of = True
+    failed(lab, "as-of", "옛날의 행")
+
+
 def test_both_dumps_are_asked_to_speak():
     """compact or skip-comments in the option file takes these lines away: told on the command line, after it."""
     from test_own_socket import _in_code
+    from dboc.mariadb import dumpfile
     for file in ("backup.py", "replication.py"):
+        assert _in_code(file, "cmd").startswith("set -o pipefail; " + dumpfile.NOW)
         words = _in_code(file, "cmd").split("; esac; ")[-1].split()
         assert {"--comments", "--skip-compact"} <= set(words), words

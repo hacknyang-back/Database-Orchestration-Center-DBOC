@@ -108,7 +108,7 @@ class Node:
         self.plugins, self.loaded = list(signins.SHOWING), []        # sign-ins that show the password: in its plugin folder / in the memory of the running server
         self.socket_port = None                                  # root's socket leads to the DB of this port instead ("none": nobody answers)
         self.plugin_dir, self.unsafe = signins.PLUGIN_DIR + "/", None       # as the running server says it; what is wrong with the folder
-        self.leaves_out, self.without_rows, self.breaks_off, self.engine = set(), set(), False, {}    # what root's [mysqldump] does to a dump; engines but InnoDB
+        self.leaves_out, self.without_rows, self.breaks_off, self.engine, self.select_limit, self.as_of = set(), set(), False, {}, 2**64 - 1, False    # what root's [mysqldump] does to a dump; engines but InnoDB
         self.waiting: dict[int, tuple] = {}              # connection id -> statement the client gave up on, still pending here
 
     @property
@@ -479,7 +479,10 @@ def mariadb(w, n, sql, params, text, conn):
     if sql.startswith("SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.TABLES"):
         return ["s", "t"], _tables(n, params or None)
     if sql.startswith("SELECT TABLE_NAME, TABLE_TYPE IN "):
-        return ["t", "own"], [(t, 1) for _, t in _tables(n, params)]
+        d, after, most = params
+        return ["t", "own"], [(t, 1) for t in sorted((t for _, t in _tables(n, [d])), key=str.encode) if t.encode() > after.encode()][:most]
+    if sql == "SELECT @@global.sql_select_limit":
+        return ["n"], [[n.select_limit]]
     if sql.startswith("SELECT TABLE_NAME, ENGINE "):
         return ["t", "e"], [(t, n.engine.get(t, "InnoDB")) for _, t in _tables(n, params[:1]) if t in params[1:]]
     if sql.startswith("CHECKSUM TABLE "):
@@ -646,6 +649,8 @@ class Ssh:
             db = re.findall(r"--databases (\w+)", command)[-1]        # before it stands the question which server this is
             if self.w.during_dump:
                 self.w.during_dump(self.n)
+            if self.n.as_of:
+                return {"size": 0, "sha256": hashlib.sha256(b"").hexdigest(), "exit": 1, "stderr": "dboc-as-of\n"}
             blob = gzip.compress(self._dump(db).encode())
             with open(local_path, "wb") as f:
                 f.write(blob)
@@ -654,10 +659,10 @@ class Ssh:
 
     def _dump(self, db):
         """What the program says of itself in a dump, and the rows in one line of our own."""
-        n, out = self.n, [f"-- Current Database: `{db}`"]
+        n, out = self.n, ["--", f"-- Current Database: `{db}`", "--"]
         tables = {t: rows for t, rows in n.data[db].items() if t not in n.leaves_out}
         for t in tables:
-            out += [f"-- Table structure for table `{t}`"] + [f"-- Dumping data for table `{t}`"] * (t not in n.without_rows)
+            out += ["--", f"-- Table structure for table `{t}`", "--"] + ["--", f"-- Dumping data for table `{t}`", "--"] * (t not in n.without_rows)
         return "\n".join([*out, json.dumps({db: tables})] + ["-- Dump completed"] * (not n.breaks_off)) + "\n"
 
     async def upload(self, command, local_path, *, sudo=False, timeout=3600.0, prefix=b""):

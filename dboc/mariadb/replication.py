@@ -119,12 +119,24 @@ _READS_RE = re.compile(r"\s*(SELECT|SHOW|CHECKSUM|EXPLAIN|DESC|WITH)\b", re.I)
 SOCKET = f"mariadb --batch --skip-column-names {adapter.OWN_SOCKET} $t --default-character-set=utf8mb4 {adapter.ONLY_SQL}"
 
 
+_PAGE = 50_000                  # names in one answer: the size of an answer has a limit
+
+
 async def tables_of(ctx: JobContext, m: dict, dbs: list[str]) -> dict:
     """{(database, name): it has rows of its own} on node m, views and sequences too: what a dump has to hold. Asked before the dump."""
+    limit = (await admin(ctx, m, "SELECT @@global.sql_select_limit", log=False))[0].rows[0][0]
+    if int(limit) < 2**64 - 1:
+        raise StepFailed(f"{m['host_name']}: 이 서버의 sql_select_limit가 {limit}이라 덤프에서 그보다 많은 행이 잘립니다. 시작하지 않았습니다",
+                         "SET GLOBAL sql_select_limit=DEFAULT를 실행하고 MariaDB 설정 파일에 그 줄이 있으면 지운 뒤 다시 실행하세요")
     out = {}
-    for d in dbs:               # one answer for each: a server can have very many tables
-        r = await admin(ctx, m, ("SELECT TABLE_NAME, TABLE_TYPE IN ('BASE TABLE','SYSTEM VERSIONED') FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s", (d,)), log=False, timeout=60)
-        out.update(((d, t), bool(int(own))) for t, own in r[0].rows)
+    for d in dbs:
+        last, full = "", True
+        while full:
+            r = await admin(ctx, m, ("SELECT TABLE_NAME, TABLE_TYPE IN ('BASE TABLE','SYSTEM VERSIONED') FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s "
+                                     "AND CAST(TABLE_NAME AS BINARY) > CAST(%s AS BINARY) ORDER BY CAST(TABLE_NAME AS BINARY) LIMIT %s", (d, last, _PAGE)), log=False, timeout=60)
+            out.update(((d, t), bool(int(own))) for t, own in r[0].rows)
+            full = len(r[0].rows) == _PAGE
+            last = r[0].rows[-1][0] if full else last
     return out
 
 
@@ -150,7 +162,11 @@ async def whole_dump(ctx: JobContext, m: dict, dbs: list[str], listed: dict, pat
         raise StepFailed(f"{m['host_name']}: 덤프가 끝까지 오지 않았습니다. 이 사본은 쓰지 않습니다", look)
     now = await _still_there(ctx, m, gone + bare) if gone or bare else {}           # a table dropped in the meantime is not missed
     gone = [x for x in gone if x[1] is None or x in now]
-    bare = [x for x in bare if x in now and now[x] not in dumpfile.ELSEWHERE]
+    bare = [x for x in bare if x in now]
+    far = [x for x in bare if str(now[x]).upper() in dumpfile.ELSEWHERE]
+    if far:
+        ctx.log("warn", f"행이 다른 테이블이나 다른 서버에 있어 정의만 담긴 테이블 {len(far)}개: " + ", ".join(f"{d}.{t}" for d, t in far))
+    bare = [x for x in bare if x not in far]
     said = []
     for what, part in (("통째로 빠진 테이블·뷰", gone), ("행이 빠진 테이블", bare)):
         if part:
@@ -603,12 +619,12 @@ def _add_steps(ctx: JobContext) -> list[Step]:
                 unsafe = [x for x in dbs if not adapter.SAFE_DB_RE.match(x)]
                 if unsafe:
                     raise StepFailed(f"시딩할 수 없는 DB 이름(영문/숫자/_/$ 외 문자): {unsafe}")
-                cmd = (f"set -o pipefail; {adapter.own_server(source['port'], 'mariadb-dump')}mariadb-dump {adapter.OWN_SOCKET} $t {dumpfile.SPEAK} --single-transaction --gtid --master-data=2 --routines --events --triggers "
+                cmd = (f"set -o pipefail; {dumpfile.NOW}{adapter.own_server(source['port'], 'mariadb-dump')}mariadb-dump {adapter.OWN_SOCKET} $t {dumpfile.SPEAK} --single-transaction --gtid --master-data=2 --routines --events --triggers "
                        "--hex-blob --default-character-set=utf8mb4 --databases " + " ".join(q(d) for d in dbs) + " | gzip -c")
                 listed = await tables_of(ctx, source, dbs)
                 d = await c.download(f"bash -c {q(cmd)}", dump, sudo=True)
             if d["exit"] != 0:
-                raise StepFailed(*(adapter.socket_reason(d["stderr"], source["port"]) or ("Primary 덤프 실패", d["stderr"][-800:])))
+                raise StepFailed(*(adapter.socket_reason(d["stderr"], source["port"]) or dumpfile.stopped(d["stderr"]) or ("Primary 덤프 실패", d["stderr"][-800:])))
             await whole_dump(ctx, source, dbs, listed, dump)
             # 11.8 prints the snapshot GTID as a *deferred* comment at the end of the dump: scan it all, keep the last.
             pos = None
