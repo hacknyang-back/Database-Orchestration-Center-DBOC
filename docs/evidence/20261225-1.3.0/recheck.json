@@ -1,0 +1,153 @@
+{
+ "date": "2026-12-25",
+ "version": "1.3.0-maestro",
+ "commit": "cd7941e18e64d579d96a9b09054a8bfe23cbab46",
+ "environment": "격리 환경과 합성 데이터. 실제 DB 노드 없음",
+ "bandit": {
+  "version": "1.9.4",
+  "scope": "dboc, scripts",
+  "loc": 12297,
+  "results": 68,
+  "by_rule": {
+   "B608": 52,
+   "B603": 4,
+   "B607": 4,
+   "B324": 2,
+   "B404": 2,
+   "B101": 1,
+   "B104": 1,
+   "B105": 1,
+   "B110": 1
+  },
+  "same_count_as_1.2.3": true,
+  "true_positive_unresolved": 0
+ },
+ "semgrep": {
+  "version": "1.189.0",
+  "rules": [
+   "p/python",
+   "p/javascript",
+   "p/secrets",
+   "p/security-audit"
+  ],
+  "files": 97,
+  "results": 4,
+  "same_as_1.2.3": true,
+  "timeouts": "replication.py에서 규칙 1개(boto3 토큰)가 시간 초과. Gitleaks와 다른 규칙은 이 파일도 검사함",
+  "true_positive_unresolved": 0
+ },
+ "pip_audit": {
+  "version": "2.10.1",
+  "target": "requirements.txt (고정 패키지 9개)",
+  "vulnerable": 0
+ },
+ "gitleaks": {
+  "version": "8.30.1",
+  "target": "저장소 이력 전체와 커밋한 파일",
+  "results": 5,
+  "real_secrets": 0,
+  "triage": "1.2.3과 같은 5건: 공개 서명 키 지문과 합성 시험 문자열"
+ },
+ "dast": {
+  "tool": "OWASP ZAP 2.17.1 + Temurin JRE 21.0.13.1",
+  "operations": 74,
+  "active_scan": "3분 23초에 완료(한도 30분)",
+  "requests": 30888,
+  "http_500": 0,
+  "exceptions": 0,
+  "alerts": [
+   {
+    "plugin": "40018",
+    "alert": "SQL Injection (MySQL)",
+    "risk": "High",
+    "where": "POST /api/sql, sql",
+    "triage": "오탐. SQL을 실행하는 것이 이 입력의 기능(로그인과 역할 필요)"
+   },
+   {
+    "plugin": "10035",
+    "alert": "Strict-Transport-Security Header Not Set",
+    "risk": "Low",
+    "triage": "위험 수용(R8)"
+   },
+   {
+    "plugin": "10096",
+    "alert": "Timestamp Disclosure",
+    "risk": "Low",
+    "triage": "의도한 값(생성 시각)"
+   },
+   {
+    "plugin": "10027, 10109, 10015, 10104",
+    "risk": "Informational",
+    "triage": "조치할 것 없음"
+   }
+  ],
+  "audit_rows_with_a_value": 0
+ },
+ "malware": {
+  "tool": "ClamAV 1.5.5",
+  "signatures": "daily 28221, 3,628,216개",
+  "files": 4456,
+  "infected": 0,
+  "control": "EICAR 시험 파일 탐지됨"
+ },
+ "network": {
+  "screens": 24,
+  "browser_requests": 453,
+  "browser_requests_to_other_origins": 0,
+  "outbound": [
+   "TCP 22: 등록한 합성 서버(문서용 주소), 일부러 실행한 호스트 키 조회"
+  ],
+  "dns": 0,
+  "during_zap_outbound": 0
+ },
+ "behavior": {
+  "tool": "strace 5.16",
+  "programs": [
+   "서버(python)",
+   "ldconfig (asyncssh의 암호 라이브러리 탐색. 함께 찾는 ld는 이 VM에 없음)"
+  ],
+  "writes": [
+   "데이터 폴더(SQLite, 백업)",
+   "/dev/null"
+  ],
+  "connects": [
+   "로컬 MariaDB 3대",
+   "그 서버들의 SSH",
+   "합성 서버 SSH 22"
+  ]
+ },
+ "integrity": {
+  "design_system_files": "일치",
+  "signing_keys_in_keyrings": "코드에 고정한 지문을 포함, 1.1.0에서 변경 없음"
+ },
+ "pytest": {
+  "version": "9.2.0",
+  "passed": 1077,
+  "failed": 0,
+  "access_control_and_input_api_tests": 34
+ },
+ "upgrade_and_restore": {
+  "from": "1.2.3으로 만든 데이터",
+  "tables": 61,
+  "primary_equal_after_restore": true,
+  "replica_equal_after_restore": true
+ },
+ "not_run_again": [
+  "ShellCheck",
+  "설치 스크립트 격리 컨테이너 시험"
+ ],
+ "socket_and_dump": {
+  "client_and_server": "MariaDB 11.8.10",
+  "servers": 3,
+  "cases": 39,
+  "wrote_into_another_db": 0,
+  "backed_up_another_db": 0,
+  "commands_of_the_client_in_a_dump": "8번 모두 그 줄에서 멈춤",
+  "real_dump_round_trip": "내용, 프로시저, 트리거, 이벤트 같음",
+  "older_clients": {
+   "10.11.20": "같은 결과",
+   "11.4.14": "같은 결과",
+   "10.6.23": "root가 TLS로만 로그인되는 경우만 로그인 오류로 멈춤(1.2.3도 같음). 나머지는 같음"
+  }
+ }
+}

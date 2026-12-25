@@ -2,9 +2,28 @@
 
 [제품 소개](../README.md) · [Controller 설치](INSTALL.md) · [3노드 구축](QUICKSTART.md)
 
-[1.1 화면 (합성 데이터)](#11-화면-합성-데이터) · [중앙 운영](#중앙-운영) · [Replication과 Galera](#replication과-galera) · [ProxySQL과 운영 이력](#proxysql과-운영-이력) · [모니터링과 데이터 보호](#모니터링과-데이터-보호) · [Architecture Explorer](#architecture-explorer) · [첫 접속](#첫-접속)
+[1.3의 디자인 네 개](#13의-디자인-네-개) · [1.1 화면 (합성 데이터)](#11-화면-합성-데이터) · [중앙 운영](#중앙-운영) · [Replication과 Galera](#replication과-galera) · [ProxySQL과 운영 이력](#proxysql과-운영-이력) · [모니터링과 데이터 보호](#모니터링과-데이터-보호) · [Architecture Explorer](#architecture-explorer) · [첫 접속](#첫-접속)
 
-모든 이미지는 실제 Maestro 웹 UI를 Firefox에서 캡처했습니다. **1.1 화면**은 실제 노드 없이 합성 데이터로 띄운 Controller의 캡처입니다(문서용 주소 192.0.2.0/24, 지표는 모두 미측정). 그 아래 **1.0.1 화면**의 운영 장면은 Phase 검증 당시(2026-12-09) 실습 VM의 기록이며, Architecture Explorer와 첫 접속 장면은 별도 Controller에서 촬영했습니다. 실습용 사설 IP와 테스트 DB 이름은 화면에 유지했습니다. 이미지를 클릭하면 확대할 수 있습니다.
+모든 이미지는 실제 Maestro 웹 UI를 Firefox에서 캡처했습니다(1.3 화면은 Chromium). **1.1 화면**은 실제 노드 없이 합성 데이터로 띄운 Controller의 캡처입니다(문서용 주소 192.0.2.0/24, 지표는 모두 미측정). 그 아래 **1.0.1 화면**의 운영 장면은 Phase 검증 당시(2026-12-09) 실습 VM의 기록이며, Architecture Explorer와 첫 접속 장면은 별도 Controller에서 촬영했습니다. 실습용 사설 IP와 테스트 DB 이름은 화면에 유지했습니다. 이미지를 클릭하면 확대할 수 있습니다.
+
+## 1.3의 디자인 네 개
+
+화면 오른쪽 위의 **화면 모드**에서 고릅니다. 클래식이 처음 디자인이고, 고른 것은 브라우저에 저장됩니다. 네 디자인의 기능은 같습니다. 한 VM 안에 띄운 일회용 MariaDB 3대(합성 데이터)를 관찰하는 화면이라 실노드가 아닙니다.
+
+<table>
+<tr>
+<td width="50%" valign="top"><strong>클래식</strong><br><a href="screenshots/v1.3/classic-light.webp"><img src="screenshots/v1.3/classic-light.webp" alt="클래식 디자인의 개요"></a></td>
+<td width="50%" valign="top"><strong>엠버</strong><br><a href="screenshots/v1.3/ember-light.webp"><img src="screenshots/v1.3/ember-light.webp" alt="엠버 디자인의 개요"></a></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><strong>아레나 (다크)</strong><br><a href="screenshots/v1.3/arena-dark.webp"><img src="screenshots/v1.3/arena-dark.webp" alt="아레나 디자인의 개요"></a></td>
+<td width="50%" valign="top"><strong>한 화면</strong><br><a href="screenshots/v1.3/dense-light.webp"><img src="screenshots/v1.3/dense-light.webp" alt="한 화면 디자인의 개요"></a></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><strong>휴대폰 폭 420px</strong><br><a href="screenshots/v1.3/phone.webp"><img src="screenshots/v1.3/phone.webp" alt="네 디자인을 420px 폭으로 연 개요"></a></td>
+<td width="50%" valign="top"><strong>디자인 고르기</strong><br><a href="screenshots/v1.3/picker.webp"><img src="screenshots/v1.3/picker.webp" alt="디자인 네 개와 밝기를 고르는 창"></a></td>
+</tr>
+</table>
 
 ## 1.1 화면 (합성 데이터)
 
