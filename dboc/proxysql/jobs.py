@@ -141,11 +141,12 @@ async def px(ctx: JobContext, inst: dict, statements, *, log: bool = True, timeo
 
 
 async def _local_admin(ctx: JobContext, c, password: str, sql: str, log: bool = True):
-    """Admin SQL on the server itself, as its local-only admin user. The password travels in a root-only option file, never on a command line."""
+    """Admin SQL on the server itself, as its local-only admin user. The password travels in a root-only option file, never on a command line,
+    and no other option file is read: a password there would win."""
     tmp = f"/run/dboc-proxysql-{ctx.job_id}.cnf"
     await c.write_file(tmp, f"[client]\npassword={password}\n", mode="0600", secret=True)
     try:
-        return await c.run(f"mariadb --defaults-extra-file={tmp} --skip-ssl -h127.0.0.1 -P{A.ADMIN_PORT} -uadmin -N -B", sudo=True, input=sql, log=log)
+        return await c.run(f"mariadb --defaults-file={tmp} --skip-ssl -h127.0.0.1 -P{A.ADMIN_PORT} -uadmin -N -B", sudo=True, input=sql, log=log)
     finally:
         await c.run(f"rm -f {tmp}", sudo=True, log=False)
 

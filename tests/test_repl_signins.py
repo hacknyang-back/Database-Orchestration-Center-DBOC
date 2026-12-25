@@ -317,6 +317,31 @@ def test_a_server_that_has_loaded_one_is_shown_until_it_started_again(lab):
     assert _said(lab) == []
 
 
+@pytest.mark.parametrize("until, now, still", [
+    ("Fri 2026-12-25 10:00:00 UTC", {"ActiveEnterTimestamp": "Fri 2026-12-25 19:00:00 KST", "UtcActiveEnterTimestamp": "Fri 2026-12-25 10:00:00 UTC"}, True),      # the time zone of the server was changed
+    ("Fri 2026-12-25 10:00:00 UTC", {"ActiveEnterTimestamp": "Fri 2026-12-25 20:00:00 KST", "UtcActiveEnterTimestamp": "Fri 2026-12-25 11:00:00 UTC"}, False),
+    ("Fri 2026-12-25 10:00:00 UTC", {"ActiveEnterTimestamp": "Fri 2026-12-25 19:00:00 KST"}, True),        # collected before the update of DBOC
+    ("Fri 2026-12-25 19:00:00 KST", {"ActiveEnterTimestamp": "Fri 2026-12-25 19:00:00 KST", "UtcActiveEnterTimestamp": "Fri 2026-12-25 10:00:00 UTC"}, True),      # stored by 1.2.3
+    ("Fri 2026-12-25 19:00:00 KST", {"ActiveEnterTimestamp": "Fri 2026-12-25 20:00:00 KST", "UtcActiveEnterTimestamp": "Fri 2026-12-25 11:00:00 UTC"}, False)])
+def test_the_alert_goes_when_the_server_started_again_and_not_with_its_time_zone(lab, until, now, still):
+    lab.cluster()
+    db, h = lab.svc.db, lab.hid["db-02"]
+    signins.record(db, h, signins.LEFT, [])
+    signins.record(db, h, signins.GUARD, {"why": "w", "todo": "t", "until": ["7", until]})
+    signins.record(db, h, "systemd_mariadb", {"MainPID": "7", **now})
+    assert bool(signins.alert(db, h, "db-02")) == still
+
+
+def test_a_server_that_started_again_during_the_look_is_not_called_protected(lab):
+    """What was checked was the process before."""
+    lab.cluster(guarded=False)
+    n = lab.n["db-02"]
+    lab.w.fault("call", node=n, match="put sign-ins aside", call=n.restart)
+    j = lab.go("repl-guard", cluster_id=lab.cid)
+    assert j["status"] == "failed" and "확인하는 동안 MariaDB가 다시 시작" in str(j["result"]) + j["log"], j
+    assert [h for h, *_ in _said(lab)] == ["db-02"]
+
+
 @pytest.mark.parametrize("ssh_up", [True, False])
 def test_switchover_protects_the_servers_it_points_and_is_not_stopped_by_it(lab, ssh_up):
     lab.cluster(guarded=False)

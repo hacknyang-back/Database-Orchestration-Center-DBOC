@@ -247,7 +247,7 @@ def _steps(ctx: JobContext) -> list[Step]:
         ctx.log("out", jdumps(st))
         ctx.result["after"] = st
         if action == "crash-hold":
-            j = await ssh.run("cat /var/lib/mysql/grastate.dat", sudo=True, log=False)
+            j = await ssh.run(f"{adapter.AS_MYSQL} cat /var/lib/mysql/grastate.dat", sudo=True, log=False)
             ctx.result["grastate"] = j.stdout.strip().splitlines()
             ctx.result["cluster_after"] = await _galera_others(ctx, svc)
             return (f"inactive (Result={st.get('Result') or st.get('SubState')}), 자동 재시작 없음; 남은 구성원: "

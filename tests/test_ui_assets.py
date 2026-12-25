@@ -448,3 +448,13 @@ def test_no_text_sends_the_first_replica_to_a_button_that_is_not_there():
     for path in ("dboc/static/app.js", "README.md", "docs/QUICKSTART.md"):
         assert "아직 화면에서 추가할 수 없" in (ROOT / path).read_text(), path
     assert "/api/clusters/${c.id}/replicas" in app and "/api/clusters/{env['CLUSTER']}/replicas" in (ROOT / "docs/QUICKSTART.md").read_text()
+
+
+def test_a_release_carries_every_file_of_the_screen():
+    """A new folder was easy to forget: the design would be missing only for those who installed the release."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("make_release", ROOT / "scripts/make_release.py")
+    rel = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rel)
+    missing = [p for p in (f.relative_to(ROOT).as_posix() for f in STATIC.rglob("*") if f.is_file()) if not rel.match(p, rel.INCLUDE)]
+    assert not missing

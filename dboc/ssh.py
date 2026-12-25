@@ -184,19 +184,25 @@ class SSHConnection:
 
         async def _go():
             proc = await self._conn.create_process(self._wire(command, sudo), encoding=None)
-            if prefix:
-                proc.stdin.write(prefix)
-            with open(local_path, "rb") as f:
-                while True:
-                    chunk = f.read(1 << 20)
-                    if not chunk:
-                        break
-                    proc.stdin.write(chunk)
-                    await proc.stdin.drain()
-            proc.stdin.write_eof()
+            whole = True
+            try:
+                if prefix:
+                    proc.stdin.write(prefix)
+                with open(local_path, "rb") as f:
+                    while True:
+                        chunk = f.read(1 << 20)
+                        if not chunk:
+                            break
+                        proc.stdin.write(chunk)
+                        await proc.stdin.drain()
+                proc.stdin.write_eof()
+            except (BrokenPipeError, ConnectionResetError):     # the command stopped reading: why, it says on stderr
+                whole = False
             out = (await proc.stdout.read()).decode("utf-8", "replace")
             err = (await proc.stderr.read()).decode("utf-8", "replace")
             await proc.wait()
+            if not whole and proc.exit_status in (0, None):
+                raise SSHError("other", f"명령이 파일을 끝까지 읽지 않고 끝났거나 연결이 끊겼습니다. {err.strip()[-300:]}".strip())
             return proc.exit_status, out, err
         try:
             status, out, err = await asyncio.wait_for(_go(), timeout)

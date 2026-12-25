@@ -106,6 +106,7 @@ class Node:
         self.data = {"dboc_meta": {}, "shop": {"orders": []}}
         self.pid = 1000 + sid
         self.plugins, self.loaded = list(signins.SHOWING), []        # sign-ins that show the password: in its plugin folder / in the memory of the running server
+        self.socket_port = None                                  # root's socket leads to the DB of this port instead ("none": nobody answers)
         self.plugin_dir, self.unsafe = signins.PLUGIN_DIR + "/", None       # as the running server says it; what is wrong with the folder
         self.waiting: dict[int, tuple] = {}              # connection id -> statement the client gave up on, still pending here
 
@@ -612,6 +613,8 @@ class Ssh:
             return str(int(w.clock.time()))
         if c.startswith("install -d -m 0700"):
             return ""
+        if c.startswith("ask() {") and c.endswith("; true"):    # which server the socket leads to
+            return CommandResult(c, 1, "", f"dboc-socket: {n.socket_port}\n", 0.0) if n.socket_port else ""
         # ---- throwaway verification instance
         if c.startswith("df -Pk /var/lib"):
             return "50000000\n/usr/bin/mariadb-install-db\n/usr/sbin/mariadbd\n"
@@ -635,7 +638,7 @@ class Ssh:
 
     async def download(self, command, local_path, *, sudo=False, timeout=3600.0):
         def dump():
-            db = re.search(r"--databases (\w+)", command).group(1)
+            db = re.findall(r"--databases (\w+)", command)[-1]        # before it stands the question which server this is
             if self.w.during_dump:
                 self.w.during_dump(self.n)
             blob = gzip.compress(json.dumps({db: self.n.data[db]}).encode())
@@ -651,6 +654,8 @@ class Ssh:
         def load():
             if "/s.sock" in command:
                 self.n.scratch.update(content)
+            elif self.n.socket_port:
+                return CommandResult(command, 1, "", f"dboc-socket: {self.n.socket_port}\n", 0.0)
             else:                                        # root over the socket: read_only does not stop it, and it is binlogged
                 self.n.write(("load", content))
             return CommandResult(command, 0, "", "", 0.0)

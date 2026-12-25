@@ -138,7 +138,7 @@ done <<END
 $dirs
 END
 echo "left=$(printf '%s\n' "$dirs" | all_left)"
-echo "since=$(systemctl show mariadb -p ActiveEnterTimestamp | sed -n 's/^ActiveEnterTimestamp=//p')"
+echo "since=$(TZ=UTC systemctl show mariadb -p ActiveEnterTimestamp | sed -n 's/^ActiveEnterTimestamp=//p')"
 if [ "$pid" -gt 0 ]; then       # the names in its memory are its own words: they are only shown, and root opens none that another account could have put there
   maps=$(cat "/proc/$pid/maps") && [ -n "$maps" ] || { echo "error=실행 중인 MariaDB의 메모리 목록을 읽지 못함"; exit 0; }
   echo "loaded=$(printf '%s\n' "$maps" | sed -n 's/^[^\/]*\(\/.*\)$/\1/p' | sort -u | while IFS= read -r f; do
@@ -213,9 +213,12 @@ async def _put_aside(ctx: JobContext, c, m: dict) -> tuple[str, str, dict]:
         return (f"실행 중인 MariaDB가 답한 폴더({shown})가 설정 파일과 패키지의 폴더({', '.join(dirs)})와 달라 아무것도 바꾸지 않았습니다",
                 f"일부러 바꾼 폴더라면 설정 파일의 [mariadb]에 plugin_dir로 그 경로를 적고 MariaDB를 다시 시작한 뒤 {AGAIN}. 바꾼 적이 없다면 이 서버가 침해됐는지 먼저 확인하세요", {})
 
+    before = kv["pid"]
     kv, pairs, r = await run(MOVE)
     if kv.get("error") or kv.get("done") != "1":
         return failed(kv, pairs, r)
+    if kv["pid"] != before:
+        return "확인하는 동안 MariaDB가 다시 시작되거나 꺼져, 확인한 것이 지금 것인지 알 수 없습니다", f"MariaDB가 실행 중인지 확인하고 {AGAIN}", {"left": kv["left"].split()}
     left, loaded, found = kv["left"].split(), kv["loaded"].split(), {"left": kv["left"].split()}
     if left:
         return f"비밀번호를 그대로 보내는 로그인 방식의 파일이 남아 있습니다: {', '.join(left)}{_notes(pairs)}", f"이 파일을 치우지 못한 이유를 고치고 {AGAIN}", found
@@ -233,11 +236,20 @@ def _notes(pairs: list) -> str:
     return f" (dpkg-divert의 말: {notes})" if notes else ""
 
 
+def _started_again(now: dict, until: list | None) -> bool:
+    """until: the process that had read one, [pid, start]. The start is in UTC, so that a new time zone of the server does not look like a new start (1.2.3 has stored
+    the server's own time)."""
+    if not until or not now.get("MainPID"):
+        return False
+    at = now.get("UtcActiveEnterTimestamp" if until[1].endswith(" UTC") else "ActiveEnterTimestamp")
+    return now["MainPID"] != until[0] or (at is not None and at != until[1])
+
+
 def alert(db: Database, host_id: int, name: str) -> dict | None:
     """For the cluster screen: this replica could show the password. Also when nobody has made sure yet that it does not."""
     seen = {r["name"]: jloads(r["value_json"], None) for r in db.all("SELECT name, value_json FROM observations WHERE host_id=? AND name IN (?,?,'systemd_mariadb')", (host_id, LEFT, GUARD))}
     what, found, now = "복제 비밀번호가 보호되지 않음", seen.get(GUARD), seen.get("systemd_mariadb") or {}
-    if found and not (found.get("until") and now.get("MainPID") and [now["MainPID"], now.get("ActiveEnterTimestamp")] != found["until"]):      # started again since
+    if found and not _started_again(now, found.get("until")):
         return {"level": "warn", "host": name, "what": what, "why": found["why"], "action": found["todo"]}
     if found is None or seen.get(LEFT):
         return {"level": "warn", "host": name, "what": what, "why": "Primary인 척하는 서버가 요구하면 이 서버가 복제 계정(dboc_repl)의 비밀번호를 그대로 보낼 수 있습니다",
