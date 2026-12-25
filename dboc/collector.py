@@ -213,8 +213,7 @@ class Collector:
         self._observe(hid, "os", os_obs, "ssh:/proc,df")
         sd = {k[len("systemd_"):]: v for k, v in kv.items() if k.startswith("systemd_")}
         self._observe(hid, "systemd_mariadb", sd or None, "ssh:systemctl", None if sd else "unit 없음")
-        if signins.LEFT in kv:
-            self._observe(hid, signins.LEFT, kv[signins.LEFT].split(), "ssh")
+        signins.seen(self.db, hid, kv)
         for name, v in (("load1", load1), ("cpu_pct", cpu_pct), ("mem_used_pct", mem_pct), ("root_fs_used_pct", root_pct),
                         ("data_fs_used_pct", data_pct)):
             self._metric(hid, name, v, now)

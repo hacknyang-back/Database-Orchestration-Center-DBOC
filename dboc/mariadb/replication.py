@@ -844,6 +844,8 @@ def _guard_steps(ctx: JobContext) -> list[Step]:
                 ctx.data["open"].append((str(e), e.hint))
             except SSHError as e:
                 ctx.data["open"].append((f"{m['host_name']}: SSH 연결 실패({e})", "SSH 연결을 고친 뒤 다시 실행하세요"))
+            except Exception as e:      # noqa: BLE001 — not foreseen; the other servers still get their turn
+                ctx.data["open"].append((f"{m['host_name']}: 예상하지 못한 오류({type(e).__name__})", "다시 실행하세요. 되풀이되면 Controller의 로그를 보세요"))
         return "; ".join(done) or "막은 서버 없음"
 
     async def verify(ctx: JobContext):

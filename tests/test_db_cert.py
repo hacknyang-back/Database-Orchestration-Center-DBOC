@@ -374,7 +374,7 @@ def test_a_statement_with_a_password_is_not_sent_to_an_unverified_server(server,
             sqlexec._query(*srv.at, "dboc_admin", PW, text, None, None, 3, 10, hold=hold)
     with pytest.raises(sqlexec.SQLError, match="보내지 않았습니다"):
         sqlexec.read_only(*srv.at, "dboc_admin", PW, text)
-    assert not [x for x in srv.heard if x[:1] == b"\3" and sqlwire.carries_password(x)]
+    assert not [x for x in srv.heard if x[:1] == b"\3" and sqlwire.password_in(x)]
 
 
 @pytest.mark.parametrize("sql", [
@@ -385,25 +385,16 @@ def test_a_statement_with_a_password_is_not_sent_to_an_unverified_server(server,
     "ALTER USER c IDENTIFIED BY 'it\\'s'", "CHANGE MASTER TO master_password = 'pw'", "CHANGE MASTER TO MASTER_PASSWORD=%s", "ALTER USER a IDENTIFIED BY PASSWORD '*0123456789012345678901234567890123456789', b IDENTIFIED BY 'pw'",
     "UPDATE members SET password='pw'", "SET admin-admin_credentials='a:pw'", "CREATE USER c IDENTIFIED BY PASSWORD 'pw'"])
 def test_a_password_is_found_however_it_is_written(sql):
-    assert sqlwire.carries_password(sql) and sqlwire.carries_password(sql.encode()) and sqlwire.carries_password("  " + sql.lower())
+    assert sqlwire.password_in(sql) and sqlwire.password_in(sql.encode()) and sqlwire.password_in("  " + sql.lower())
 
 
-def test_a_long_statement_is_looked_through_quickly():
-    t0 = time.monotonic()
-    for part in ("PASSWORD FOR ", "PASSWORD = ", "PASSWORD(", "'password' ", "IDENTIFIED ", "'\"password\"' ", "passw://a:"):
-        sqlwire.carries_password("SET " + part * (2 ** 20 // len(part)))
-    assert time.monotonic() - t0 < 40
-
-
-def test_a_hash_is_not_a_password_and_the_ordinary_statements_go_through(server, ctl):
+def test_statements_of_dboc_itself_reach_a_server_without_tls_when_they_hold_no_password(server, ctl):
     srv = server()
-    for sql in ("CREATE USER 'a'@'b' IDENTIFIED BY PASSWORD '*0123456789012345678901234567890123456789'", "CREATE USER 'mysql'@'localhost' IDENTIFIED VIA unix_socket",
-                "ALTER USER a IDENTIFIED BY  PASSWORD '*0123456789012345678901234567890123456789'", "SET PASSWORD FOR a = '*0123456789012345678901234567890123456789'",
-                "CREATE TABLE m (id INT, password VARCHAR(80), KEY password (password))", "INSERT INTO m (id, password) SELECT 1, 2", "SHOW VARIABLES LIKE '%password%'",
-                "SET GLOBAL strict_password_validation=OFF", "SELECT 'http://192.0.2.1/a'",
-                "SELECT password FROM members", "UPDATE t SET options = (1)"):
-        assert not sqlwire.carries_password(sql)
+    for sql in ("CREATE USER 'a'@'b' IDENTIFIED BY PASSWORD '*0123456789012345678901234567890123456789'", "GRANT SELECT ON *.* TO 'a'@'b'", "SHOW CREATE USER 'password_app'@'%'",
+                "CHECKSUM TABLE `app`.`password_resets`, `app`.`log#1`", "SELECT COUNT(*) FROM `app`.`passwords`", ("SELECT COUNT(*) FROM mysql.user WHERE User=%s", ("password_app",)),
+                "SHOW VARIABLES LIKE '%password%'", ("INSERT INTO proxysql_servers(hostname, comment) VALUES (%s, %s)", ("192.0.2.1", "dboc:compass-pw-01"))):
         sqlexec._session(*srv.at, "dboc_admin", PW, [sql], 3)
+        sqlexec._query(*srv.at, "dboc_admin", PW, *(sql if isinstance(sql, tuple) else (sql, None)), None, 3, 10)
 
 
 def test_replication_of_a_server_without_tls_gets_its_password_over_ssh(lab):  # noqa: F811

@@ -351,9 +351,14 @@ class Cursor:
     def __exit__(self, *_):
         return False
 
+    def mogrify(self, sql, params=None):
+        return sql.replace("%s", "{}").format(*[repr(p) for p in params]) if params else sql
+
     def execute(self, sql, params=None):
         c = self.conn
-        text = sql.replace("%s", "{}").format(*[repr(p) for p in params]) if params else sql
+        text = self.mogrify(sql, params)
+        if not c.pin and (word := sqlwire.password_in(text, c.own)):
+            raise sqlwire.PasswordKept(word)
 
         def apply():
             if getattr(c.target, "pid", None) != c.pid:     # a restart ends every connection
@@ -379,6 +384,8 @@ class Cursor:
 
 
 class Connection:
+    own = False
+
     def __init__(self, world, target, pin=None):
         world._conn += 1
         self.pin, self.seen = pin, target.cert

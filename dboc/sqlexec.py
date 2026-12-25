@@ -30,7 +30,7 @@ class StatementError(SQLError):
 
 
 class PasswordKept(SQLError):
-    """Nothing was sent: a statement carries a password and the certificate of the server is not verified."""
+    """Nothing was sent: a statement can carry a password and the certificate of the server is not verified."""
 
 
 class Cancelled(StatementError):
@@ -97,13 +97,17 @@ def _limit_on_the_server(cur, seconds: float):
 
 
 def _keep_passwords(conn, *statements) -> None:
-    """Said before anything is sent, so that nobody has to wonder whether a part of it was run."""
-    if not conn.pin and any(map(sqlwire.carries_password, statements)):
-        raise PasswordKept(sqlwire.KEPT, sqlwire.UNTRUSTED)
+    """Said before anything is sent, so that nobody has to wonder whether a part of it was run. A statement can be (text, values)."""
+    if conn.pin:
+        return
+    for st in statements:
+        sql, params = st if isinstance(st, tuple) else (st, None)
+        if word := sqlwire.password_in(conn.cursor().mogrify(sql, params), conn.own):
+            raise PasswordKept(sqlwire.PasswordKept(word).args[1], sqlwire.UNTRUSTED)
 
 
 def _query(host, port, user, password, sql, params, database, timeout, max_rows, hold=True, until=None) -> SQLResult:
-    """hold=False, a write of the console: rows past max_rows and further results are read, so that the statement ends, but not kept; after `timeout`
+    """hold: a statement of DBOC itself. hold=False, a write of the console: rows past max_rows and further results are read, so that the statement ends, but not kept; after `timeout`
     seconds, WRITE_ROWS or WRITE_BYTES it is cancelled. until: the last moment to send it; for hold, the last moment for all of it."""
     t0 = time.monotonic()
     conn = _connect(host, port, user, password, database, timeout if hold else 10, until)
@@ -115,7 +119,8 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows,
             over.append(_TOO_LONG.format(timeout))
         return over
     try:
-        _keep_passwords(conn, sql)
+        conn.own = hold
+        _keep_passwords(conn, (sql, params))
         if not hold:
             with conn.cursor() as cur:
                 _limit_on_the_server(cur, timeout + GRACE_S)
@@ -278,6 +283,7 @@ def read_only(host, port, user, password, sql, max_rows=1000) -> SQLResult:
     t0 = time.monotonic()
     conn = _connect(host, port, user, password, None, 10, t0 + READ_S)
     try:
+        _keep_passwords(conn, sql)
         _at_most(conn, 2 * _MOST_BYTES)
         with _row_by_row(conn) as cur:
             cur.execute("SET SESSION max_statement_time=30, sql_select_limit=1001")
@@ -320,10 +326,10 @@ async def query_kv(host, port, user, password, sql, **kw) -> dict:
 
 def _session(host, port, user, password, statements, timeout, until=None) -> list[SQLResult]:
     conn = _connect(host, port, user, password, None, timeout, until)
-    conn.together = True
+    conn.together = conn.own = True
     out = []
     try:
-        _keep_passwords(conn, *(st[0] if isinstance(st, tuple) else st for st in statements))       # before the first of them
+        _keep_passwords(conn, *statements)       # before the first of them
         with conn.cursor() as cur:
             for st in statements:
                 sql, params = (st if isinstance(st, tuple) else (st, None))
@@ -375,6 +381,7 @@ def _guarded_write(host, port, user, password, sql, timeout, max_rows, model_rol
     until = time.monotonic() + CHECK_S
     conn = _connect(host, port, user, password, None, 10, until)
     try:
+        _keep_passwords(conn, sql)
         with conn.cursor() as cur:
             cur.execute("SELECT @@read_only")
             ro = cur.fetchone()[0]

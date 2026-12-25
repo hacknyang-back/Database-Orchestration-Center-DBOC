@@ -155,6 +155,24 @@ def test_the_client_library_and_a_plugin_of_the_server_that_uses_it_are_no_sign_
         m.close()
 
 
+def test_a_file_name_cannot_speak_for_the_script(box):
+    for n in ("x\\nleft=\\nloaded=.so", "y\nleft=\nloose=z.so", "evil server_audit.so", "-n.so", "client_ed25519.so.other.so"):
+        (box.dir / n).write_bytes(CLIENT)
+    seen = box.run(signins.COLLECT)[signins.LEFT].split()
+    assert {"dialog", "-n", "client_ed25519.so.other", "evil?server_audit"} <= set(seen) and len(seen) == 10
+    out = box.run()
+    assert out["left"] == "" and out["done"] == "1" and [n for n in box.there() if n.endswith(".so")] == ["client_ed25519.so", "parsec.so", "server_audit.so"]
+
+
+def test_the_collector_does_not_call_a_folder_clean_that_it_cannot_read(box, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root")
+    box.dir.chmod(0o311)
+    out = box.run(signins.COLLECT)
+    box.dir.chmod(0o755)
+    assert out == {signins.LEFT: "", signins.UNREAD: "1"} and signins.UNREAD not in box.run(signins.COLLECT)
+
+
 # ---- jobs (stand-in servers) ----------------------------------------------------------------------------
 
 def _before(lab, *names):
@@ -264,3 +282,35 @@ def test_files_that_a_package_update_would_bring_back_are_not_called_protected(l
     monkeypatch.setattr(fakes.Ssh, "_put_aside", lambda self: put(self).replace("done=1", "loose=dialog\ndone=1"))
     j = lab.go("repl-guard", cluster_id=lab.cid)
     assert j["status"] == "failed" and "업데이트하면 돌아옵니다" in j["log"] + str(j["result"])
+
+
+def test_a_folder_that_the_collector_cannot_read_counts_as_open_until_the_job_ran(lab):
+    lab.cluster()
+    look = lambda: signins.seen(lab.svc.db, lab.hid["db-02"], {signins.LEFT: "", signins.UNREAD: "1"})
+    look()
+    assert [h for h, *_ in _said(lab)] == ["db-02"]
+    assert lab.go("repl-guard", cluster_id=lab.cid)["status"] == "succeeded"
+    look()
+    assert _said(lab) == []
+
+
+def test_an_error_that_nobody_foresaw_stops_no_role_change_and_no_other_server(lab, monkeypatch):
+    lab.cluster()
+    put = signins.put_aside
+
+    async def broken(ctx, m):
+        if m["host_name"] == "db-03":
+            raise BrokenPipeError("geheim")
+        return await put(ctx, m)
+    monkeypatch.setattr(signins, "put_aside", broken)
+    j = lab.go("repl-guard", cluster_id=lab.cid)
+    assert j["status"] == "failed" and "db-03: 예상하지 못한 오류(BrokenPipeError)" in j["log"] + str(j["result"]) and lab.n["db-02"].plugins == []
+    j = lab.switchover("db-02")
+    assert j["status"] == "succeeded" and "BrokenPipeError" in j["log"] and "geheim" not in j["log"], j
+
+
+def test_the_hint_names_the_login_when_mariadb_could_not_be_asked(lab, monkeypatch):
+    lab.cluster()
+    monkeypatch.setattr(fakes.Ssh, "_put_aside", lambda self: "error=실행 중인 MariaDB에 플러그인 폴더를 묻지 못함\ntodo=이 서버에서 sudo mariadb로 접속되는지 확인하고\n")
+    j = lab.go("repl-guard", cluster_id=lab.cid)
+    assert j["status"] == "failed" and "sudo mariadb로 접속되는지 확인하고 다시 실행하세요" in j["log"] + str(j["result"])

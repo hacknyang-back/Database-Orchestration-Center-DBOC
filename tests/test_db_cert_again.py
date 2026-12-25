@@ -1,9 +1,11 @@
 """More about the certificate check: connections with little time, which statements carry a password, and jobs on a server that is not verified.
 The stand-ins are those of test_db_cert.py."""
 import asyncio
+import re
 import sqlite3
 import threading
 import time
+import unicodedata
 from types import SimpleNamespace
 
 import pytest
@@ -13,111 +15,135 @@ from dboc.mariadb import replication
 from dboc.ssh import CommandResult, SSHError
 from test_db_cert import PW, certs, ctl, server, sign_in  # noqa: F401
 
-HASH = "*0123456789012345678901234567890123456789"
+# ---- what a person typed: refused for the word alone ------------------------------------------------------------------------
+# Reviews of this check found, one after the other, what each finer rule let through or held up. All of it stays here.
 
-
-# ---- passwords inside statements --------------------------------------------------------------------------------------------
-
-@pytest.mark.parametrize("sql", [
-    "UPDATE app.users SET password=SHA2('pw',256) WHERE id=1", "UPDATE users SET password=MD5('pw')", "SELECT * FROM users WHERE password=SHA1('pw')",
-    "UPDATE u SET password=_utf8'pw'", "UPDATE u SET password=0x7077", "UPDATE u SET a=1, password=CONCAT('a','b')",
-    "INSERT INTO app.users(name,password) VALUES('u','pw')", "INSERT INTO app.users(name,password) VALUES('u',NULL),('v','pw')",
-    "INSERT INTO mysql_users(username,password) VALUES('u','pw')", "INSERT INTO mysql.servers(Server_name,Password) VALUES('s','pw')",
-    "REPLACE INTO mysql.servers VALUES('s','h','d','u','pw',0,'','mysql','')", "UPDATE mysql.servers SET Password=CONCAT('a','b')",
-    "SET GLOBAL wsrep_sst_auth=CONCAT('u:','pw')", "SET GLOBAL wsrep_sst_auth=('u:pw')", "SET GLOBAL wsrep_sst_auth=_utf8'u:pw'", "SET mysql-monitor_password='pw'",
-    "EXECUTE IMMEDIATE CONCAT('ALTER USER u IDENTIFIED',' BY ''pw''')", "EXECUTE IMMEDIATE 'ALTER USER u IDENTIFIED ' 'BY ''pw'''",
-    "PREPARE s FROM 'ALTER USER u IDENTIFIED BY \"pw\"'", "CREATE TABLE f (a int) ENGINE=CONNECT TABLE_TYPE=MYSQL OPTION_LIST='user=u,password=pw,host=h'",
-    "CREATE TABLE f (a int) ENGINE=FEDERATED CONNECTION='mysql://u:p/w@192.0.2.9/d/t'", "CREATE TABLE f (a int) ENGINE=FEDERATED CONNECTION='mysql://u:p w@192.0.2.9/d/t'",
-    "CREATE USER u IDENTIFIED /*!BY*/ 'pw'", "CREATE USER u IDENTIFIED /*M!100100 BY*/ 'pw'", "CREATE USER u IDENTIFIED WITH mysql_native_password BY 'pw'",
-    "CREATE USER u IDENTIFIED VIA unix_socket OR mysql_native_password USING PASSWORD('pw')", "CREATE SERVER s FOREIGN DATA WRAPPER mysql OPTIONS (USER 'u', `PASSWORD` 'pw')",
-    f"CREATE USER u IDENTIFIED BY '{HASH}'"])
-def test_a_password_is_found_behind_a_function_in_a_row_and_in_a_statement_within_a_text(sql):
-    assert sqlwire.carries_password(sql) and ("/*M!" in sql or sqlwire.carries_password(sql.lower()))         # /*m! is an ordinary comment
-
-
-@pytest.mark.parametrize("sql", [
-    "INSERT INTO pages(body) VALUES('See https://example.com; thanks')", r"UPDATE posts SET body='It\'s at https://example.com' WHERE id=3",
-    "UPDATE posts SET body='https://example.com — new' WHERE id=3", "INSERT INTO faq(q) VALUES('Forgot your password? Click \"reset\"; then wait')",
-    "INSERT INTO faq(q) VALUES('비밀번호(password)를 잊으셨나요…')", "INSERT INTO faq(q) VALUES('Your password can''t be empty.')",
-    "SELECT user, host FROM mysql.user WHERE password_expired='Y'", "UPDATE users SET password_reset_required='N' WHERE id=1",
-    "UPDATE users SET password=NULL, name='a' WHERE name='b'", "SELECT * FROM users WHERE password='' AND name='kim'", "INSERT INTO users(name, password) VALUES('kim', NULL)",
-    "UPDATE t SET site='http://192.0.2.1:8080/a;b=1'", "CHECKSUM TABLE `app`.`password_resets`, `app`.`a/b`", "CHECKSUM TABLE `app`.`password_resets`, `app`.`log#1`",
-    "SELECT 1 /* the password is 'x' */", "CREATE USER u IDENTIFIED VIA pam USING 'mariadb'", f"CREATE USER u IDENTIFIED VIA mysql_native_password USING '{HASH}'",
-    "UPDATE users SET password='$2y$10$abcdefghijklmnopqrstuuJ8Zb3b0n1q2w3e4r5t6y7u8i9o0p1a2'"])
-def test_a_text_that_only_speaks_of_a_password_or_an_address_is_none(sql):
-    assert not sqlwire.carries_password(sql)
-
-
-YES = r"""
+FOUND = {
+    "a function, a row, a statement within a text (first review)": r"""
+UPDATE app.users SET password=SHA2('pw',256) WHERE id=1
+SELECT * FROM users WHERE password=SHA1('pw')
+UPDATE u SET password=_utf8'pw'
+UPDATE u SET password=0x7077
+UPDATE u SET a=1, password=CONCAT('a','b')
+INSERT INTO app.users(name,password) VALUES('u',NULL),('v','pw')
+INSERT INTO mysql_users(username,password) VALUES('u','pw')
+INSERT INTO mysql.servers(Server_name,Password) VALUES('s','pw')
+REPLACE INTO mysql.servers VALUES('s','h','d','u','pw',0,'','mysql','')
+INSERT INTO `mysql` . `servers` VALUES('s','h','d','u','pw',0,'','mysql','')
+SET GLOBAL wsrep_sst_auth=CONCAT('u:','pw')
+SET GLOBAL wsrep_sst_auth=('u:pw')
+SET mysql-monitor_password='pw'
+EXECUTE IMMEDIATE CONCAT('ALTER USER u IDENTIFIED',' BY ''pw''')
+EXECUTE IMMEDIATE CONCAT('ALTER USER u IDENT','IFIED BY ''pw''')
+PREPARE s FROM 'ALTER USER u IDENTIFIED BY "pw"'
+CREATE TABLE f (a int) ENGINE=CONNECT TABLE_TYPE=MYSQL OPTION_LIST='user=u,password=pw,host=h'
+CREATE TABLE f (a int) ENGINE=FEDERATED CONNECTION='mysql://u:p/w@192.0.2.9/d/t'
+CREATE TABLE f (a int) ENGINE=FEDERATED CONNECTION='mysql://u:p w@192.0.2.9/d/t'
+CREATE USER u IDENTIFIED /*!BY*/ 'pw'
+CREATE USER u IDENTIFIED /*M!100100 BY*/ 'pw'
+CREATE USER u IDENTIFIED WITH mysql_native_password BY 'pw'
+CREATE USER u IDENTIFIED VIA unix_socket OR mysql_native_password USING PASSWORD('pw')
+CREATE SERVER s FOREIGN DATA WRAPPER mysql OPTIONS (USER 'u', `PASSWORD` 'pw')
+CREATE USER u IDENTIFIED BY '*0123456789012345678901234567890123456789'
+""",
+    "other names and forms (second review)": r"""
 UPDATE users SET userPassword='pw'
-UPDATE users SET dbpassword='pw'
 UPDATE wp_users SET user_pass=MD5('pw')
 UPDATE users SET loginPwd='pw'
-UPDATE users SET password1='pw'
 UPDATE users SET password_plain='pw'
 UPDATE users SET pw='pw'
 UPDATE users SET 비밀번호='pw'
+UPDATE users SET 비번='pw'
+UPDATE users SET 암호='pw'
+UPDATE users SET 패스워드='pw'
 UPDATE users SET password=12345678
 UPDATE users SET password='password'
 CALL app.reset_password('kim','pw')
-CALL password_reset('kim','pw')
 SELECT app.check_password('kim','pw')
 SET GLOBAL wsrep_sst_auth=`u:pw`
 SET GLOBAL wsrep_sst_auth=secretpw
 UPDATE users SET path='C:\', password='pw'
-INSERT INTO global_variables VALUES('mysql-monitor_password','pw')
-UPDATE settings SET value='pw' WHERE name='smtp_password'
-ALTER USER u IDENTIFIED BY pw
-ALTER USER u IDENTIFIED BY ‘pw’
-UPDATE u SET password=CASE id WHEN 1 THEN 'pw' END
-SELECT * FROM u WHERE password LIKE 'pw'
-SELECT * FROM u WHERE password COLLATE utf8mb4_bin = 'pw'
-SELECT * FROM u WHERE 'pw'=password
-SELECT * FROM u WHERE (name,password)=('u','pw')
-INSERT INTO t PARTITION (p0) (name,password) VALUES('u','pw')
-INSERT INTO t(name,password) WITH x AS (SELECT 1) SELECT 'v','pw' FROM x
-INSERT INTO t(name,password) SELECT name,password FROM old UNION SELECT 'v','pw'
-INSERT INTO mysql_users VALUES('a','*0123456789012345678901234567890123456789',1),('b','pw',1)
-SET @s="ALTER USER u IDENTIFIED BY 'pw'"
-UPDATE t SET "password"='pw'
-INSERT INTO conf(url) VALUES('mysql://u:pw@192.0.2.9/d')
-START SLAVE USER='u' PASSWORD='pw'
-""".strip().split("\n")
-NO = r"""
-INSERT INTO shop.user VALUES(1,'kim')
-INSERT INTO servers VALUES(1,'web-01')
-SELECT * FROM users WHERE password IN (SELECT password FROM leaked WHERE src='x')
-CREATE USER u IDENTIFIED VIA 'unix_socket'
-CREATE USER u IDENTIFIED VIA mysql_native_password USING 'invalid' OR unix_socket
-SELECT * FROM users WHERE password='' && name='kim'
-CREATE USER u IDENTIFIED WITH 'mysql_native_password' AS '*0123456789012345678901234567890123456789'
-CREATE USER u IDENTIFIED VIA caching_sha2_password USING '$A$005$abcdefghijklmnopqrstabcdefghijklmnopqrst'
-SELECT id, password FROM users WHERE name IN ('kim','lee') AND a.role='x'
-INSERT INTO users(name, password) VALUES('kim','$2y$10$abcdefghijklmnopqrstuuJ8Zb3b0n1q2w3e4r5t6y7u8i9o0p1a2')
-ALTER TABLE users ADD COLUMN password VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'bcrypt hash'
-SELECT * FROM t WHERE password_changed_at>'2026-01-01'
-SELECT * FROM t WHERE passenger='kim'
-CREATE TABLE t (connection VARCHAR(9) COMMENT 'needs a password')
-""".strip().split("\n")
+INSERT INTO global_variables VALUES('mysql-monitor_password','x')
+UPDATE settings SET value='x' WHERE name='smtp_password'
+ALTER USER u IDENTIFIED BY ‘x’
+UPDATE u SET password=CASE id WHEN 1 THEN 'x' END
+SELECT * FROM u WHERE password COLLATE utf8mb4_bin = 'x'
+SELECT * FROM u WHERE 'x'=password
+SELECT * FROM u WHERE (name,password)=('u','x')
+INSERT INTO t PARTITION (p0) (name,password) VALUES('u','x')
+INSERT INTO t(name,password) WITH x AS (SELECT 1) SELECT 'v','x' FROM x
+INSERT INTO mysql_users VALUES('a','*0123456789012345678901234567890123456789',1),('b','x',1)
+SET @s="ALTER USER u IDENTIFIED BY 'x'"
+UPDATE t SET "password"='x'
+INSERT INTO conf(url) VALUES('mysql://u:x@192.0.2.9/d')
+START SLAVE USER='u' PASSWORD='x'
+REPLACE INTO mysql.global_priv VALUES('%','u','{"plugin":"","x":"y"}')
+""",
+    "Spider, short names, words within a text (third review)": r"""
+ALTER TABLE app.t COMMENT='srv "s1", user "u", password "x"'
+ALTER TABLE app.t ADD PARTITION (PARTITION p1 VALUES LESS THAN (9) COMMENT='user "u", password "x"')
+SELECT SPIDER_DIRECT_SQL('x','tmp','host "h", user "u", password "x"')
+EXECUTE IMMEDIATE "UPDATE users SET pw='x'"
+UPDATE t SET dbpass='x'
+UPDATE t SET userpass='x'
+UPDATE t SET smtppass='x'
+UPDATE t SET userpw='x'
+UPDATE t SET pswd='x'
+UPDATE t SET passwd='x'
+INSERT INTO t(attributes) VALUES('{"additional_password":"x"}')
+SET @s="SET GLOBAL wsrep_sst_auth='u:x'"
+""",
+    "written so that the word is not whole": "SET @s='ALTER USER u IDENT\\ified BY \"x\"'\nUPDATE t SET " + unicodedata.normalize("NFD", "비밀번호") + "='x'",
+}
 
 
-@pytest.mark.parametrize("sql", YES)
-def test_a_text_near_the_name_of_a_password_counts_unless_it_belongs_to_something_else(sql):
-    assert sqlwire.carries_password(sql)
+@pytest.mark.parametrize("sql", [s for part in FOUND.values() for s in part.strip().split("\n")])
+def test_a_typed_statement_with_a_word_for_a_password_or_an_address_with_a_sign_in_is_refused(sql):
+    assert all(map(sqlwire.password_in, (sql, sql.lower(), sql.upper(), sql.encode())))
 
 
-@pytest.mark.parametrize("sql", NO)
-def test_what_belongs_to_something_else_goes_through(sql):
-    assert not sqlwire.carries_password(sql)
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM t", "SELECT User, Host FROM mysql.user", "UPDATE users SET name='kim' WHERE id=3", "INSERT INTO pages(body) VALUES('https://example.com/a')", "SHOW GRANTS",
+    "SELECT * FROM books WHERE author='kim' AND author_id=3", "SELECT * FROM t WHERE mail='a@example.com'", "SELECT 'a@example.com https://example.com'", "SHOW ALL REPLICAS STATUS",
+    "CREATE TABLE credits (id INT)", "INSERT INTO servers VALUES(1,'web-01')", "SELECT VERSION(), @@hostname, @@server_id, @@gtid_binlog_pos, NOW(6)"])
+def test_ordinary_statements_go_through(sql):
+    assert sqlwire.password_in(sql) is None
 
 
-def test_many_colons_in_one_text_do_not_stop_the_controller():
-    t0 = time.monotonic()
-    for text in ("://" + ":" * 200_000, "password ://" + ":a" * 100_000, "://a:" * 50_000):
-        sqlwire.carries_password(f"SELECT 'password', '{text}'")
-        sqlwire.carries_password(f"CREATE TABLE t (a INT) CONNECTION='{text}'")
-    sqlwire.carries_password("INSERT INTO t(" + "pwd," * 100_000 + "pwd) VALUES(" + "''," * 100_000 + "'')")
-    assert time.monotonic() - t0 < 12
+def test_no_statement_holds_the_controller_up():
+    """The third review: SELECT password_at_at_at…x, 20 thousand characters, took seven seconds, and nothing else runs meanwhile."""
+    parts = ("_at", "password", "pas", "cred", "auth", "author", "://", "://a:", ":", "@", "mysql", "mysql ", "mysql . ", "mysql.`", "\\", "'", "/*", "비", "비밀", "\u0301\u0316", "ﷺ", " ", "IDENTIFIED BY ",
+             "IDENTIFIED BY PASSWORD '*", "0", "p", "s")
+    for own in (False, True):
+        for part in parts:
+            for head, tail in (("", ""), ("SELECT ", "x"), ("SELECT password", "x"), ("UPDATE t SET a=", "\n")):
+                sql = head + part * (300_000 // len(part)) + tail
+                t0 = time.process_time()
+                sqlwire.password_in(sql, own)
+                assert time.process_time() - t0 < 1, (own, part, head)
+
+
+@pytest.mark.parametrize("sql", ["SELECT id, password FROM users", "UPDATE t SET dbpass='geheim'"])
+def test_the_console_sends_nothing_of_it_and_says_why_and_what_to_do(server, certs, ctl, sql):  # noqa: F811
+    srv = server(certs[0][0])
+    ctl.ssh.answer = SSHError("auth", "no")
+    for run in (lambda: sqlexec.read_only(*srv.at, "dboc_admin", PW, sql), lambda: sqlexec._guarded_write(*srv.at, "dboc_admin", PW, sql, 3, 10, None, None)):
+        srv.heard.clear()
+        with pytest.raises(sqlexec.PasswordKept, match="보내지 않았습니다.*걸린 말: pass.*가짜 서버.*할 일: 서버 화면의 'DB 접속 인증서'.*SSH"):
+            run()
+        assert not [x for x in srv.heard if x[:1] == b"\3" and re.search(rb"@@read_only|START TRANS|users|dbpass", x)]
+    ctl.ssh.answer = certs[0][1]
+    ctl.later(dbcert.UNREAD_S + 1)
+    sign_in(srv)
+    assert _becomes(ctl, "ok")
+    sqlexec._query(*srv.at, "dboc_admin", PW, sql, None, None, 3, 10)              # verified: it may
+
+
+def test_a_connection_that_says_nothing_about_itself_counts_as_typed(server, ctl):  # noqa: F811
+    c = sqlwire.dial(host=server().at[0], port=server().at[1], user="dboc_admin", password=PW, connect_timeout=3, read_timeout=3)
+    with pytest.raises(sqlwire.PasswordKept):
+        c.cursor().execute("SELECT password FROM users")
+    c.close()
 
 
 # ---- a question has its own time --------------------------------------------------------------------------------------------
@@ -263,6 +289,25 @@ def test_the_screen_says_when_nobody_could_ask_whether_tls_is_on_now(server, cer
     ctl.later(dbcert.UNREAD_S + 1)
     sign_in(srv)
     assert _becomes(ctl, "ok")
+
+
+def test_what_ssh_has_found_out_since_the_refusal_is_used(server, certs, ctl):  # noqa: F811
+    """SSH needs longer than the heartbeat waits: every one of them asked again, and none got in."""
+    srv = server(certs[0][0])
+    ctl.ssh.answer = certs[0][1]
+    sign_in(srv)
+    srv.tls, ctl.ssh.answer = certs[1][0], SSHError("unreachable", "연결 불가")
+    with pytest.raises(sqlexec.SQLError):
+        sign_in(srv)
+    ctl.later(dbcert.REFUSED_S + 1)
+    ctl.ssh.answer = certs[1][1]
+    _slow(ctl, .8)
+    with pytest.raises(sqlexec.SQLError, match="확인하는 중"):
+        _soon(srv, 1)
+    time.sleep(.8)
+    asked = ctl.ssh.asked
+    _soon(srv, 1)
+    assert ctl.ssh.asked == asked and ctl.view()[0]["state"] == "ok"
 
 
 # ---- jobs -------------------------------------------------------------------------------------------------------------------

@@ -106,8 +106,8 @@ class Trust:
         return wire
 
     def _expected(self, r: dict, until) -> str | None:
-        if r["fingerprint"]:
-            return self._ask(r, until) or None if r["error"] else r["fingerprint"]
+        if r["fingerprint"]:            # refused, and SSH has read the certificate since: that one is as good as any pin
+            return r["fingerprint"] if not r["error"] or r["checked_at"] > r["error_at"] else self._ask(r, until) or None
         if r["fingerprint"] is None:
             if r["error_at"] is None or not r["known"]:     # the first time (what an attempt to register it left says nothing about now): worth waiting for
                 with contextlib.suppress(Untrusted):
@@ -278,7 +278,9 @@ class Trust:
                 "다른 서버나 중간에 낀 장비가 대신 답하고 있을 수 있어 계정과 비밀번호를 보내지 않았습니다. 할 일: 주소와 포트가 맞는지, 그 사이에 프록시나 NAT, 모르는 장비가 있는지 확인하세요")
 
 
-NO_TLS_TEXT = "이 서버는 TLS를 쓰지 않아 접속한 곳이 이 서버인지 확인할 수 없고, 오가는 SQL과 결과를 중간에서 보거나 바꿀 수 있습니다. 비밀번호 자체는 보내지 않습니다. "
+KEPT_TEXT = ("접속에 쓰는 계정의 비밀번호는 그대로 보내지 않습니다. SQL 콘솔에서는 비밀번호를 뜻하는 말이나 로그인 주소가 있는 문장을 보내지 않습니다. "
+             "그런 말 없이 적은 비밀번호는 알아보지 못하니, 이 서버에는 콘솔로 비밀번호를 적어 보내지 마세요. ")
+NO_TLS_TEXT = "이 서버는 TLS를 쓰지 않아 접속한 곳이 이 서버인지 확인할 수 없고, 오가는 SQL과 결과를 중간에서 보거나 바꿀 수 있습니다. " + KEPT_TEXT
 DB_TLS = "할 일: MariaDB 설정에서 skip_ssl을 지우거나(11.4 이상) ssl_cert와 ssl_key를 지정하고 다시 시작하세요. DBOC가 스스로 다시 확인합니다."
 PROXY_TLS = "할 일: ProxySQL에서 mysql-have_ssl을 true로 바꾸세요(관리 포트에도 적용됨). DBOC가 스스로 다시 확인합니다."
 _AGAIN = "마지막 확인에서 1분쯤 지난 뒤, DBOC가 이 포트에 접속할 때 다시 확인합니다"
@@ -303,7 +305,7 @@ def view(db: Database, host_id: int) -> list[dict]:
             continue
         state = "unread" if c["fingerprint"] is None or not c["fingerprint"] and c["error"] else "no-tls" if not c["fingerprint"] else "refused" if c["error"] else "ok"
         text = {"ok": "SSH로 확인한 인증서와 같을 때만 접속합니다.", "no-tls": NO_TLS_TEXT + (PROXY_TLS if proxy else DB_TLS), "refused": c["error"],
-                "unread": "접속한 곳이 이 서버인지 모르는 채로 접속합니다. 비밀번호 자체는 보내지 않습니다. " + (c["error"] or _AGAIN)}[state]
+                "unread": "접속한 곳이 이 서버인지 모르는 채로 접속합니다. " + KEPT_TEXT + (c["error"] or _AGAIN)}[state]
         if proxy and state in ("unread", "refused") and db.one("SELECT 1 AS x FROM proxy_instances WHERE host_id=? AND port=?", (host_id, c["port"])):
             text += ". 앱이 쓰는 이 포트에는 '라우팅 점검'을 실행할 때 접속합니다"
         out.append({"port": c["port"], "state": state, "level": LEVEL[state], "text": text,

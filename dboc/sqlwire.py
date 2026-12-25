@@ -53,16 +53,18 @@ class OtherCertificate(Untrusted):
         self.seen = seen
 
 
-KEPT = ("서버의 인증서를 확인하지 못해 비밀번호가 든 문장을 보내지 않았습니다. 할 일: 서버 화면의 'DB 접속 인증서'가 '확인됨'이 되게 하거나, "
-        "그 서버에서 직접 실행하세요")
-
-
 class PasswordKept(Untrusted):
-    """The statement carries a password and the server is not verified: not sent."""
+    """The statement can carry a password and the server is not verified: not sent."""
+    def __init__(self, word: str):
+        super().__init__(f"이 문장을 보내지 않았습니다. 문장에 비밀번호를 뜻하는 말이나 로그인 주소가 있는데(걸린 말: {word}), 접속한 곳이 진짜 이 서버인지 아직 확인하지 못했습니다. "
+                         "가짜 서버라면 비밀번호를 그대로 보게 됩니다. DBOC는 이런 말이 있는지만 보고, 비밀번호가 실제로 들어 있는지는 따지지 않습니다. "
+                         "할 일: 서버 화면의 'DB 접속 인증서'에 적힌 대로 고쳐 '확인됨'이 되면 다시 실행하세요. 급하면 그 서버에 SSH로 들어가 직접 실행하세요")
 
 
-def carries_password(sql) -> bool:
-    return sqlmask.carries_password(sql.decode("utf-8", "replace") if isinstance(sql, (bytes, bytearray)) else sql)
+def password_in(sql, own: bool = False) -> str | None:
+    """The word for which an unverified server does not get this statement. own: DBOC itself has put it together."""
+    text = sql.decode("utf-8", "replace") if isinstance(sql, (bytes, bytearray)) else sql
+    return sqlmask.own_password(text) if own else sqlmask.password_word(text)
 
 
 def fingerprint(der: bytes) -> str:
@@ -90,9 +92,10 @@ class Wire(Connection):
     """until: the last moment (time.monotonic) for everything on this connection. Without one each statement gets twice the time the server may be silent.
     most: how much an answer may cost; None when the caller keeps no rows and counts by itself. together: the caller keeps all answers, so they share `most`.
     patience: how long the server may be silent.
-    pin: the fingerprint of the certificate the server has to show before it learns anything. seen: the one it showed. met: called when it is that one."""
+    pin: the fingerprint of the certificate the server has to show before it learns anything. seen: the one it showed. met: called when it is that one.
+    own: set by code that sends only statements DBOC has put together. Without it every statement counts as one that a person typed."""
     until = most = pin = seen = None
-    together = False
+    together = own = False
     patience = _end = _left = _names = FOREVER
     _signed_in, _busy, _describing, _columns, _timed, _plain, _gone = False, False, False, 0, None, None, False
 
@@ -162,8 +165,8 @@ class Wire(Connection):
         return super()._get_auth_plugin_handler(plugin_name)
 
     def _execute_command(self, command, sql):
-        if not self.pin and carries_password(sql):
-            raise PasswordKept(KEPT)
+        if not self.pin and (word := password_in(sql, self.own)):
+            raise PasswordKept(word)
         super()._execute_command(command, sql)      # the rest of an earlier answer is read under the limits of that one
         if self._signed_in:
             self._end = time.monotonic() + 2 * self.patience

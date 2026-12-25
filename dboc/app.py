@@ -899,7 +899,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
                 svc.db.audit(u["username"], "sql.write-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt, False)[:2000], "reason": why})
                 raise HTTPException(409, why)
         running[u["username"]] += 1
-        code = sent = cancelled = None
+        code = sent = cancelled = kept = None
         try:
             if b.write:
                 r = await sqlexec.guarded_write(x["address"], x["port"], user_, pw, stmt, model_role=model_role,
@@ -914,6 +914,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             raise HTTPException(409, {"message": str(e), "no_cancel": True})
         except sqlexec.SQLError as e:
             r, err, unknown = None, str(e), b.write and isinstance(e, sqlexec.ResultUnknown)
+            kept = isinstance(e, sqlexec.PasswordKept)
             code, sent, cancelled = e.code, b.write and isinstance(e, sqlexec.StatementError), isinstance(e, sqlexec.Cancelled)
             result = "모름 (적용됐을 수 있음)" if unknown else "한도를 넘어 취소함 (일부가 남아 있을 수 있음)" if cancelled else None
         except Exception as e:      # not foreseen; its text can quote the statement
@@ -927,7 +928,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         if unknown:
             raise HTTPException(504, {"message": err, "unknown": True})
         if err:
-            raise HTTPException(400, {"message": err, "sent": True, **({"cancelled": True} if cancelled else {})} if sent else err)
+            raise HTTPException(400, {"message": err, "sent": True, **({"cancelled": True} if cancelled else {})} if sent else {"message": err, "kept": x["host_id"]} if kept else err)
         # a browser reads numbers as doubles: larger integers go as text
         rows = [[str(v) if isinstance(v, int) and abs(v) > 2 ** 53 - 1 else v for v in row] for row in r.rows]
         # a response of its own: the framework's encoder takes seconds for a wide result, and everybody waits

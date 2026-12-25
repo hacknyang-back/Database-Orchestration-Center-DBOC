@@ -23,25 +23,24 @@ from ..ssh import SSHError
 PLUGIN_DIR = "/usr/lib/mysql/plugin"
 SHOWING = ("mysql_clear_password", "dialog", "sha256_password", "caching_sha2_password")
 LEFT, LOADED = "clear_sign_ins", "clear_sign_ins_loaded"            # names of observations
+UNREAD = "clear_sign_ins_unread"        # the collector may not look into a folder
 RUN_S = 30
 
-# client_plugins FOLDER: the ones there that are not known to answer a challenge only. Also part of the collector's script, which runs without root.
+# shows FILE: a client plugin that is not known to answer a challenge only. Also part of the collector's script, which runs without root.
 # client_only FILE: not a plugin of the server that has the client library in it. folders: of the package, the option files and the command line.
+# say NAME: a file can have any name, also one that looks like a line of the answer.
 LIST = r"""
 client_only() {
   LC_ALL=C grep -qaF _mysql_client_plugin_declaration_ "$1" 2>/dev/null && ! LC_ALL=C grep -qaE '_(maria|mysql)_plugin_declarations_' "$1" 2>/dev/null
 }
-client_plugins() {
-  for f in "$1"/*.so; do
-    [ -e "$f" ] || [ -L "$f" ] || continue
-    n=${f##*/}; n=${n%.so}
-    case $n in
-      client_ed25519|parsec) continue;;
-      @KNOWN@) ;;
-      *) client_only "$f" || continue;;
-    esac
-    echo "$n"
-  done
+say() { printf '%s' "$1" | LC_ALL=C tr -c 'A-Za-z0-9_.+-' '?'; echo; }
+shows() {
+  n=${1##*/}; n=${n%.so*}
+  case $n in
+    client_ed25519|parsec) return 1;;
+    @KNOWN@) return 0;;
+    *) client_only "$1";;
+  esac
 }
 folders() {
   echo @FOLDER@
@@ -49,7 +48,11 @@ folders() {
     sed -n 's/^--plugin[-_]dir=\(\/.*\)$/\1/p'
 }
 all_left() {
-  while read -r d; do [ ! -d "$d" ] || client_plugins "$d"; done | sort -u | tr '\n' ' '
+  while read -r d; do
+    for f in "$d"/*.so; do
+      if [ -e "$f" ] || [ -L "$f" ]; then if shows "$f"; then say "$n"; fi; fi
+    done
+  done | sort -u | tr '\n' ' '
 }
 """.replace("@KNOWN@", "|".join(SHOWING)).replace("@FOLDER@", PLUGIN_DIR)
 
@@ -59,7 +62,7 @@ pid=$(systemctl show mariadb -p MainPID | sed -n 's/^MainPID=//p'); pid=${pid:-0
 own=
 if [ "$pid" -gt 0 ]; then
   own=$(mariadb --batch --skip-column-names --protocol=socket --skip-ssl -e 'SELECT @@plugin_dir' </dev/null 2>/dev/null)
-  case $own in /*) ;; *) echo "error=실행 중인 MariaDB에 플러그인 폴더를 묻지 못함"; exit 0;; esac
+  case $own in /*) ;; *) echo "error=실행 중인 MariaDB에 플러그인 폴더를 묻지 못함"; echo "todo=이 서버에서 sudo mariadb로 접속되는지 확인하고"; exit 0;; esac
 fi
 command -v dpkg-divert >/dev/null || { echo "error=dpkg-divert 없음"; exit 0; }
 dirs=$( { folders; [ -z "$own" ] || printf '%s\n' "$own"; } | sed 's/\/*$//' | sort -u)
@@ -68,20 +71,22 @@ aside() {           # a file that is there already is kept, under a name with th
 }
 while read -r d; do
   [ -d "$d" ] || continue
-  for n in @ALL@ $(client_plugins "$d"); do
-    p=$d/$n.so
-    if [ -e "$p" ] || [ -L "$p" ]; then       # it came back although one is put aside already
-      if [ -e "$p.dboc-off" ] || [ -L "$p.dboc-off" ]; then aside "$p"; fi
+  for p in @ALL@ "$d"/*.so; do
+    if [ -e "$p" ] || [ -L "$p" ]; then
+      shows "$p" || continue
+      if [ -e "$p.dboc-off" ] || [ -L "$p.dboc-off" ]; then aside "$p"; fi       # it came back although one is put aside already
+    else
+      case $p in *'*.so') continue;; esac       # the folder has none
     fi
     dpkg-divert --quiet --local --rename --add --divert "$p.dboc-off" "$p" 2>&1 </dev/null | sed 's/^/note=/'
     if [ -e "$p" ] || [ -L "$p" ]; then aside "$p"; fi      # known to dpkg already, and moved back by hand or never moved
-    [ "$(dpkg-divert --truename "$p" 2>/dev/null </dev/null)" != "$p" ] || echo "loose=$n"
+    [ "$(dpkg-divert --truename "$p" 2>/dev/null </dev/null)" != "$p" ] || { printf 'loose='; n=${p##*/}; say "${n%.so}"; }
   done
 done <<END
 $dirs
 END
-echo "dir=${own:-$(folders | tail -n 1)}"
-echo "dirs=$(printf '%s\n' "$dirs" | tr '\n' ':')"
+printf 'dir=%s\n' "${own:-$(folders | tail -n 1)}"
+printf 'dirs=%s\n' "$(printf '%s\n' "$dirs" | tr '\n' ':')"
 echo "left=$(printf '%s\n' "$dirs" | all_left)"
 echo "since=$(systemctl show mariadb -p ActiveEnterTimestamp | sed -n 's/^ActiveEnterTimestamp=//p')"
 echo "pid=$pid"
@@ -89,21 +94,18 @@ if [ "$pid" -gt 0 ]; then
   maps=$(cat "/proc/$pid/maps") && [ -n "$maps" ] || { echo "error=실행 중인 MariaDB의 메모리 목록을 읽지 못함"; exit 0; }
   echo "loaded=$(printf '%s\n' "$maps" | sed -n 's/^[^\/]*\(\/.*\)$/\1/p' | sort -u | while read -r f; do
     n=${f##*/}
-    case $n in libmariadb.so*|libmariadbclient.so*|libmysqlclient.so*|libmaodbc.so*) continue;; *.so*) n=${n%%.so*};; *) continue;; esac
-    case $n in
-      client_ed25519|parsec) ;;
-      @KNOWN@) echo "$n";;
-      *) if client_only "$f"; then echo "$n"; fi;;
-    esac
+    case $n in libmariadb.so*|libmariadbclient.so*|libmysqlclient.so*|libmaodbc.so*) continue;; *.so*) ;; *) continue;; esac
+    if shows "$f"; then say "$n"; fi
   done | sort -u | tr '\n' ' ')"
 else
   echo "loaded="
 fi
 echo done=1
-""".replace("@KNOWN@", "|".join(SHOWING)).replace("@ALL@", " ".join(SHOWING))
+""".replace("@ALL@", " ".join(f'"$d/{n}.so"' for n in SHOWING))
 
 COLLECT = LIST + f"""
 echo "{LEFT}=$(folders | all_left)"
+folders | while read -r d; do if [ -d "$d" ] && [ ! -r "$d" ]; then echo "{UNREAD}=1"; fi; done
 """
 
 
@@ -122,7 +124,7 @@ async def put_aside(ctx: JobContext, m: dict) -> str:
     notes = "; ".join(v for k, v in pairs if k == "note")[:600]
     if kv.get("error") or kv.get("done") != "1":
         raise StepFailed(f"{name}: 비밀번호를 그대로 보내는 로그인 방식을 막지 못했습니다 — {kv.get('error') or r.stderr.strip()[-300:] or f'exit {r.exit_status}'}",
-                         f"{notes} 이 서버에서 sudo와 dpkg-divert가 되는지 확인하고 다시 실행하세요".strip())
+                         f"{notes} {kv.get('todo') or '이 서버에서 sudo와 dpkg-divert가 되는지 확인하고'} 다시 실행하세요".strip())
     left, loaded = kv["left"].split(), kv["loaded"].split()
     try:
         record(ctx.db, m["host_id"], LEFT, left)
@@ -172,3 +174,19 @@ async def guard(ctx: JobContext, m: dict, strict: bool) -> None:
         if strict:
             raise StepFailed(f"{m['host_name']}: SSH가 되지 않아 비밀번호를 그대로 보내는 로그인 방식을 막지 못했습니다({e})", "SSH 연결을 고친 뒤 다시 실행하세요") from e
         ctx.log("warn", f"{m['host_name']}: SSH가 되지 않아({e}) 비밀번호를 그대로 보내는 로그인 방식을 막았는지 확인하지 못했습니다 — 복제는 이어서 연결합니다. 나중에 '복제 비밀번호 보호'를 실행하세요")
+    except Exception as e:      # noqa: BLE001 — not foreseen: no reason to stop a role change halfway
+        if strict:
+            raise
+        ctx.log("warn", f"{m['host_name']}: 예상하지 못한 오류({type(e).__name__})로 비밀번호를 그대로 보내는 로그인 방식을 막았는지 확인하지 못했습니다 — 복제는 이어서 연결합니다. 나중에 '복제 비밀번호 보호'를 실행하세요")
+
+
+def seen(db: Database, host_id: int, kv: dict) -> None:
+    """What the collector has read. A folder that it may not look into says nothing: what the job found there as root stands, and before the job ran the
+    server counts as open."""
+    left = kv.get(LEFT, "").split()
+    if kv.get(UNREAD) and not left:
+        if db.one("SELECT 1 AS x FROM observations WHERE host_id=? AND name=?", (host_id, LEFT)):
+            return
+        left = ["?"]
+    if LEFT in kv:
+        record(db, host_id, LEFT, left)

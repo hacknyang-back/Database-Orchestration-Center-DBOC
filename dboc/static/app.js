@@ -1299,6 +1299,7 @@ async function viewSQL(v) {
       gone(cancelled ? "한도를 넘어 취소했습니다. 일부가 남아 있을 수 있습니다" : sent ? `오류로 끝났습니다. ${e.message.split(":")[0]}` : refused ? `실행하지 않았습니다. ${e.message}` : "결과를 모릅니다. 적용됐을 수 있습니다");
       $("#res", v).innerHTML = cancelled ? `<div class="callout bad"><b>한도를 넘어 취소했습니다</b><p>${esc(e.message)}. InnoDB 테이블에서 INSERT, UPDATE, DELETE가 바꾼 행은 되돌려졌습니다.</p><p>Aria와 MyISAM 테이블은 취소 전까지 바꾼 행이 남고, CALL은 취소 전에 끝난 문장의 변경이 남습니다. CREATE OR REPLACE TABLE은 원래 테이블이 없어졌을 수 있습니다. 그런 경우에는 ${esc(name)}의 데이터와 Replica의 복제 상태를 확인한 뒤 다시 실행하세요. 오래 걸리는 문장은 노드에서 직접 실행하고, 많은 행을 조회하려면 읽기 모드를 쓰세요.</p></div>`
         : sent ? `<div class="callout bad"><b>오류로 끝났습니다</b><p>대상이 여럿인 문장(예: DROP TABLE a, b), CALL, 트랜잭션이 없는 테이블의 문장은 오류가 나기 전까지 바꾼 것이 남아 있을 수 있습니다. ${esc(name)}에서 확인한 뒤 다시 실행하세요.</p><pre>${esc(e.message)}</pre></div>`
+        : e.detail?.kept ? `<div class="callout bad"><b>비밀번호를 지키려고 보내지 않았습니다</b><p>${esc(e.message).replace(" 할 일: ", "</p><p><b>할 일</b> ")}.</p><p><a href="#/hosts/${+e.detail.kept}">이 서버의 화면에서 'DB 접속 인증서' 보기</a></p></div>`
         : !write ? `<div class="callout bad"><b>결과를 받지 못했습니다</b><pre>${esc(e.message)}</pre></div>`
         : e.detail?.no_cancel ? `<div class="callout"><b>실행하지 않았습니다</b><p>${esc(name)}에서 취소하지 못할 수 있는 문장이라 보내지 않았습니다. 데이터는 그대로입니다.</p></div>`
         : refused ? `<div class="callout bad"><b>실행하지 않았습니다</b><pre>${esc(e.message)}</pre></div>`

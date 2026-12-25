@@ -346,7 +346,9 @@ async def cluster_checksums(ctx: JobContext, inst: dict) -> list[dict]:
 # ---------------------------------------------------------------------------------------------------------
 
 def _conn(host: str, port: int, user: str, pw: str, timeout: float = 3.0):
-    return sqlwire.dial(host=host, port=port, user=user, password=pw, connect_timeout=timeout, read_timeout=timeout * 4, autocommit=True, charset="utf8mb4")
+    c = sqlwire.dial(host=host, port=port, user=user, password=pw, connect_timeout=timeout, read_timeout=timeout * 4, autocommit=True, charset="utf8mb4")
+    c.own = True
+    return c
 
 
 def _probe(host: str, port: int, pw: str, via: str, reads: int = 12, raw_n: int = 10) -> dict:
