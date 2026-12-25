@@ -123,7 +123,7 @@ async def _copy(ctx: JobContext, cl: dict, prim: dict | None, source: dict, st: 
         files = {}
         async with await ctx.engine.ssh.connect(host_row(ctx.db, source["host_id"]), log=ctx.log) as c:
             for d in dbs:
-                cmd = ("set -o pipefail; mariadb-dump --single-transaction --routines --events --triggers --hex-blob "
+                cmd = (f"set -o pipefail; {adapter.own_server(source['port'])}mariadb-dump {adapter.OWN_SOCKET} --single-transaction --routines --events --triggers --hex-blob "
                        f"--default-character-set=utf8mb4 --databases {q(d)} | gzip -c")
                 f = (out / f"{adapter.safe_db_name(d)}.sql.gz").resolve()
                 if f.parent != out.resolve():
@@ -394,7 +394,7 @@ def _verify_steps(ctx: JobContext) -> list[Step]:
                "--innodb-buffer-pool-size=128M --skip-slave-start >/dev/null 2>&1 &")
         await ssh.run(cmd, sudo=True)
         for _ in range(60):
-            r = await ssh.run(f"mariadb --no-defaults --socket={q(d + '/s.sock')} -uroot -BNe 'SELECT VERSION()'", sudo=True, log=False)
+            r = await ssh.run(f"mariadb --no-defaults {adapter.OWN_SOCKET} --socket={q(d + '/s.sock')} -uroot -BNe 'SELECT VERSION()'", sudo=True, log=False)
             if r.ok:
                 ctx.data["started"] = True
                 return f"임시 mariadbd 기동 ({r.stdout.strip()}, 소켓 {d}/s.sock, 네트워크 없음)"
@@ -410,7 +410,7 @@ def _verify_steps(ctx: JobContext) -> list[Step]:
             local = Path(b["path"]) / name
             if _sha256(local) != f["sha256"]:
                 raise StepFailed(f"{name}: Controller 보관 파일 sha256 불일치 (손상)")
-            load = f"set -o pipefail; gunzip -c | mariadb --no-defaults --socket={q(d + '/s.sock')} -uroot --batch"
+            load = f"set -o pipefail; gunzip -c | mariadb --no-defaults {adapter.OWN_SOCKET} --socket={q(d + '/s.sock')} -uroot --batch"
             r = await ssh.upload(f"bash -c {q(load)}", local, sudo=True)
             if not r.ok:
                 raise StepFailed(f"{name} 적재 실패", r.stderr[-800:])
@@ -425,7 +425,7 @@ def _verify_steps(ctx: JobContext) -> list[Step]:
         names = ",".join(adapter.sql_quote(adapter.safe_db_name(x)) for x in dbs)
         listing = ("SELECT CONCAT(TABLE_SCHEMA,'.',TABLE_NAME) FROM information_schema.TABLES WHERE TABLE_TYPE='BASE TABLE' "
                    f"AND TABLE_SCHEMA IN ({names}) ORDER BY 1")
-        r = await ssh.run(f"mariadb --no-defaults --socket={sock} -uroot -BNe {q(listing)}", sudo=True, log=False)
+        r = await ssh.run(f"mariadb --no-defaults {adapter.OWN_SOCKET} --socket={sock} -uroot -BNe {q(listing)}", sudo=True, log=False)
         got = r.stdout.split()
         want = sorted(man["tables"]) if man.get("tables") else None
         detail = {"tables_restored": len(got)}
@@ -435,10 +435,10 @@ def _verify_steps(ctx: JobContext) -> list[Step]:
         mism = []
         if man.get("tables") and got:
             idents = ", ".join(adapter.qualified(*t.split(".", 1)) for t in got)
-            r = await ssh.run(f"mariadb --no-defaults --socket={sock} -uroot -BNe {q('CHECKSUM TABLE ' + idents)}", sudo=True, log=False)
+            r = await ssh.run(f"mariadb --no-defaults {adapter.OWN_SOCKET} --socket={sock} -uroot -BNe {q('CHECKSUM TABLE ' + idents)}", sudo=True, log=False)
             cs = dict(line.split("\t", 1) for line in r.stdout.strip().splitlines() if "\t" in line)
             for t in got:
-                n = await ssh.run(f"mariadb --no-defaults --socket={sock} -uroot -BNe {q('SELECT COUNT(*) FROM ' + adapter.qualified(*t.split('.', 1)))}",
+                n = await ssh.run(f"mariadb --no-defaults {adapter.OWN_SOCKET} --socket={sock} -uroot -BNe {q('SELECT COUNT(*) FROM ' + adapter.qualified(*t.split('.', 1)))}",
                                   sudo=True, log=False)
                 exp = man["tables"].get(t, {})
                 if str(exp.get("checksum")) != cs.get(t, "").strip() or str(exp.get("rows")) != n.stdout.strip():
@@ -469,7 +469,7 @@ async def _cleanup(ctx: JobContext):
         return "정리할 임시 디렉터리 없음"
     ssh = await ctx.ssh()
     if ctx.data.get("started"):
-        await ssh.run(f"mariadb-admin --no-defaults --socket={q(d + '/s.sock')} -uroot shutdown || "
+        await ssh.run(f"mariadb-admin --no-defaults {adapter.OWN_SOCKET} --socket={q(d + '/s.sock')} -uroot shutdown || "
                       f"kill $(cat {q(d + '/p.pid')}) 2>/dev/null; sleep 1", sudo=True, timeout=60)
     # the scratch directory was created by this job and only ever held the restored copy
     await ssh.run(f"rm -rf --one-file-system {q(d)}", sudo=True)
@@ -582,6 +582,7 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
         b = ctx.db.one("SELECT * FROM backups WHERE id=?", (int(p["backup_id"]),))
         man = jloads(b["manifest_json"], {})
         ssh = await ctx.ssh()
+        load = f"set -o pipefail; {adapter.own_server(prim()['port'], loading=True)}gunzip -c | mariadb --batch {adapter.OWN_SOCKET}"
         for d in p["databases"]:
             name = f"{d}.sql.gz"
             local = Path(b["path"]) / name
@@ -589,7 +590,7 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
                 raise StepFailed(f"{name}: 보관 파일 손상 (sha256 불일치)")
             await still_closed()
             ctx.data["phase"] = "load"
-            r = await ssh.upload(f"bash -c {q('set -o pipefail; gunzip -c | mariadb --batch')}", local, sudo=True)
+            r = await ssh.upload(f"bash -c {q(load)}", local, sudo=True)
             if not r.ok:
                 raise StepFailed(f"{d} 적재 실패", r.stderr[-800:])
         await still_closed()

@@ -25,7 +25,7 @@ INCLUDE = [
     "dboc/*.py", "dboc/mariadb/*.py", "dboc/proxysql/*.py", "dboc/assets/*.gpg",
     "dboc/static/*", "dboc/static/brand/*", "dboc/static/hn/**", "dboc/static/trust/**",
     "docs/INSTALL.md", "docs/QUICKSTART.md", "docs/GALLERY.md", "docs/RELEASE.md", "docs/SECURITY_AND_TRUST.md",
-    "docs/VERIFICATION.md", "docs/TO_VERIFY.md", "docs/LESSONS.md", "docs/evidence/*/*",
+    "docs/VERIFICATION.md", "docs/TO_VERIFY.md", "docs/LESSONS.md", "docs/ROADMAP.md", "docs/DEVLOG.md", "docs/evidence/*/*",
     # 1.0.1 real-node captures (addresses masked) and 1.1 captures from an isolated synthetic-data Controller. The
     # development captures in docs/screenshots/hads show lab addresses and stay private.
     "docs/screenshots/*.webp", "docs/screenshots/v1.1/*.webp",

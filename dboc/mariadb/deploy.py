@@ -40,7 +40,7 @@ async def local_sql(ctx: JobContext, sql: str, *, log_sql: bool = True) -> str:
     ssh = await ctx.ssh()
     if log_sql:
         ctx.log("cmd", "SQL (unix_socket, stdin):\n" + sql.strip())
-    r = await ssh.run("mariadb --batch --skip-column-names", sudo=True, input=sql, log=False, timeout=60)
+    r = await ssh.run(f"mariadb --batch --skip-column-names {adapter.OWN_SOCKET}", sudo=True, input=sql, log=False, timeout=60)
     if r.stdout.strip():
         ctx.log("out", r.stdout.rstrip())
     if not r.ok:

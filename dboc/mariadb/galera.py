@@ -416,6 +416,7 @@ def _conflict(a: dict, pw_a: str, b: dict, pw_b: str) -> dict:
     on A and brute-force aborts A's open transaction, whose COMMIT then fails with 1213."""
     ca = _connect(a["address"], a["port"], "dboc_admin", pw_a, None, 10)
     cb = _connect(b["address"], b["port"], "dboc_admin", pw_b, None, 10)
+    ca.own = cb.own = True
     out = {}
     try:
         xa, xb = ca.cursor(), cb.cursor()

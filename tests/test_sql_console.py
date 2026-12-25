@@ -19,6 +19,7 @@ from dboc import sqlexec, sqlmask, sqlwire
 from tests.fakes import _no_way_round
 from tests.test_security_api import W, _as, ctl  # noqa: F401 (fixture)
 
+pytestmark = pytest.mark.usefixtures("verified")
 LOST = pymysql.err.OperationalError(2013, "Lost connection to MySQL server during query (timed out)")
 
 

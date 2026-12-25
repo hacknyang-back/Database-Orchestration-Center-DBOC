@@ -13,6 +13,7 @@ import pytest
 
 from dboc import sqlexec
 
+pytestmark = pytest.mark.usefixtures("verified")
 HELLO = b"\x0a5.5.5-stand-in\0" + struct.pack("<I", 7) + b"a" * 8 + b"\0" + struct.pack("<HBHH", 0xF7FF, 45, 2, 0x81FF) + bytes([21]) + bytes(10) + b"b" * 12 + b"\0mysql_native_password\0"
 TLS_HELLO = HELLO.replace(struct.pack("<HBHH", 0xF7FF, 45, 2, 0x81FF), struct.pack("<HBHH", 0xFFFF, 45, 2, 0x81FF))       # offers TLS
 OK, END = b"\0\0\0\2\0\0\0", b"\xfe\0\0\2\0"

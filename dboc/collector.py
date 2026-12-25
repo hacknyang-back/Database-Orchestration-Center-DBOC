@@ -20,7 +20,7 @@ from .inventory import set_host_state
 from .secrets import SecretStore
 from .sqlexec import LOOK_S, SQLError, query, query_kv
 from .ssh import SSHError, SSHManager
-from .mariadb import adapter
+from .mariadb import adapter, signins
 
 log = logging.getLogger("dboc.collector")
 
@@ -44,7 +44,7 @@ df -Pk / | awk 'NR==2{print "root_fs_total_kb="$2; print "root_fs_used_kb="$3}'
 [ -d /var/lib/mysql ] && df -Pk /var/lib/mysql | awk 'NR==2{print "data_fs_total_kb="$2; print "data_fs_used_kb="$3}'
 systemctl show mariadb -p ActiveState -p SubState -p MainPID -p NRestarts -p ActiveEnterTimestamp 2>/dev/null | sed 's/^/systemd_/'
 read cpu u n s i w x y z rest < /proc/stat; echo "cpu_ticks=$u $n $s $i $w $x $y $z"
-"""
+""" + signins.COLLECT
 
 
 def _num(v):
@@ -213,6 +213,7 @@ class Collector:
         self._observe(hid, "os", os_obs, "ssh:/proc,df")
         sd = {k[len("systemd_"):]: v for k, v in kv.items() if k.startswith("systemd_")}
         self._observe(hid, "systemd_mariadb", sd or None, "ssh:systemctl", None if sd else "unit 없음")
+        signins.seen(self.db, hid, kv)
         for name, v in (("load1", load1), ("cpu_pct", cpu_pct), ("mem_used_pct", mem_pct), ("root_fs_used_pct", root_pct),
                         ("data_fs_used_pct", data_pct)):
             self._metric(hid, name, v, now)
@@ -483,6 +484,8 @@ def _repl_pass(self):
                     alerts.append({"level": "bad" if item["io"] == "No" else "warn", "host": s["host_name"],
                                    "what": f"IO 스레드 {item['io']}", "why": f"{item['io_errno']}: {item['io_error'] or '-'}",
                                    "action": "Primary 상태·네트워크·dboc_repl 계정 확인"})
+                if c["mode"] == "managed" and (open_ := signins.alert(self.db, s["host_id"], s["host_name"])):
+                    alerts.append(open_)
                 if c["mode"] == "managed" and item["source"] != prim["address"]:
                     alerts.append({"level": "bad", "host": s["host_name"], "what": "Primary가 아닌 서버에서 복제 중", "why": f"현재 원본 {item['source']}, Primary {prim['address']}",
                                    "action": f"{s['host_name']}에 '재합류'를 실행하세요"})

@@ -8,7 +8,7 @@ of every server is pinned already, so the certificate is read there (openssl on 
   with an event and an audit row. Nothing about the account is sent before that.
 - A server that was verified once is never used without verification again, unless the server says over SSH that it has no TLS any more.
 - A server without TLS, and one that could not be read yet, still work, so that an update cuts nobody off: with the sign-ins that do not show the
-  password (sqlwire.CHALLENGE), without statements that carry one, and with a warning on the screen.
+  password (sqlwire.CHALLENGE), only for statements of DBOC itself that set no password, and with a warning on the screen. The console sends nothing.
 - While a server is refused, its SQL port is left alone until SSH answers: MariaDB blocks an address after max_connect_errors broken sign-ins.
 
 Everything here runs in the threads that wait for SQL, never on the event loop."""
@@ -32,8 +32,10 @@ log = logging.getLogger("dboc.dbcert")
 ASK_S = 15              # one question over SSH, connection included
 REFUSED_S = 30          # between two questions about a server that is refused
 UNREAD_S = 60           # between two about one that could not be read yet
-NO_TLS_S = 600          # between two about one that has no TLS by its own word, and shows a certificate
+NO_TLS_S = 60           # between two about one that has no TLS by its own word, and shows a certificate
+ROUNDS = 2              # a server that starts again while its certificate is being read shows a third one
 AT_ONCE = 4             # questions at the same time, besides the connections of jobs and the collector
+TURN_S = 45             # how long a question waits for its turn. Nobody waits that long for the answer
 
 # The address first that the Controller itself used: another server can listen on 127.0.0.1. No sudo. PORT is a number.
 SCRIPT = r"""
@@ -65,10 +67,21 @@ class Unread(Exception):
         self.todo = todo
 
 
+class Busy(Exception):
+    """The question was not asked: too many others are under way. That says nothing about the server."""
+
+
+class Question:
+    """One question to one server. It has its own time: whoever needs the answer waits for it as long as he can, and leaves it to the others then."""
+    def __init__(self):
+        self.answered = threading.Event()
+        self.answer: str | Untrusted = Untrusted("서버의 인증서를 확인하지 못했습니다. 다음에 접속할 때 다시 확인합니다")     # until there is a fingerprint, whatever happens
+
+
 class Trust:
     def __init__(self, db: Database, secrets: SecretStore, connect_timeout: float = 10.0):
         self.db, self.secrets, self.connect_timeout = db, secrets, connect_timeout
-        self._locks: dict[tuple, threading.Lock] = {}
+        self._open: dict[tuple, Question] = {}
         self._guard, self._slots = threading.Lock(), threading.BoundedSemaphore(AT_ONCE)
 
     # ---- connecting ------------------------------------------------------------------------------------
@@ -78,69 +91,99 @@ class Trust:
         if r is None:                   # not a registered server
             return make(None, None)
         pin = self._expected(r, until)
-        try:
-            wire = make(pin, (lambda: self._cleared(r)) if r["error"] else None)
-        except OtherCertificate as e:
-            new = self._ask(r, until, not_=pin)
-            if new == pin:
-                raise self._refuse(r, self._stranger(e.seen, pin)) from None
+        met = (lambda: self._cleared(r)) if r["error"] else None
+        for left in range(ROUNDS, -1, -1):
             try:
-                wire = make(new or None, lambda: self._cleared(r))
-            except OtherCertificate as e2:
-                raise self._refuse(r, self._stranger(e2.seen, new)) from None
+                wire = make(pin, met)
+                break
+            except OtherCertificate as e:
+                new = pin if not left else self._ask(r, until, not_=pin)
+                if new == pin:
+                    raise self._refuse(r, self._stranger(e.seen, pin)) from None
+                pin, met = new or None, lambda: self._cleared(r)
         if r["fingerprint"] == NO_TLS and wire.seen and time.time() - r["checked_at"] > NO_TLS_S:      # it may have TLS now
             self._later(r)
         return wire
 
     def _expected(self, r: dict, until) -> str | None:
-        if r["fingerprint"]:
-            return self._ask(r, until) or None if r["error"] else r["fingerprint"]
+        if r["fingerprint"]:            # refused, and SSH has read the certificate since: that one is as good as any pin
+            return r["fingerprint"] if not r["error"] or r["checked_at"] > r["error_at"] else self._ask(r, until) or None
         if r["fingerprint"] is None:
-            if r["error_at"] is None:                       # the first time: worth waiting for
+            if r["error_at"] is None or not r["known"]:     # the first time (what an attempt to register it left says nothing about now): worth waiting for
                 with contextlib.suppress(Untrusted):
                     return self._ask(r, until) or None
             elif time.time() - r["error_at"] > UNREAD_S:    # it works without, so nobody waits
                 self._later(r)
+        elif r["error"] and time.time() - r["error_at"] > UNREAD_S:
+            self._later(r)
         return None
 
     def _later(self, r):
-        def go():
-            with contextlib.suppress(Untrusted):
-                self._ask(r, None)
-        threading.Thread(target=go, name="db-cert", daemon=True).start()
+        self._put(r, None)
 
     # ---- asking the server -----------------------------------------------------------------------------
     def _ask(self, r: dict, until: float | None, not_: str | None = None) -> str:
         """The fingerprint the server has now (NO_TLS: none), read over SSH and stored. Many connections meet the same change: the first one asks,
-        the others take its answer. not_: the pin that did not fit. Raises Untrusted when the server cannot be asked."""
-        limit = ASK_S if until is None else min(ASK_S, (until - time.monotonic()) / 2)      # the rest is for the connection itself
-        ends = time.monotonic() + limit
+        all take the answer. not_: the pin that did not fit. Raises Untrusted when there is none, or none in time: that holds for this connection only."""
+        ends = time.monotonic() + (ASK_S if until is None else min(ASK_S, (until - time.monotonic()) / 2))      # the rest is for the connection itself
+        for _ in range(2):
+            if ends <= time.monotonic():
+                break
+            q, joined = self._put(r, not_)
+            if not q.answered.wait(ends - time.monotonic()):
+                break
+            if joined and not_ is not None and q.answer == not_:       # it may have been asked before the certificate changed
+                continue
+            if not isinstance(q.answer, str):
+                raise Untrusted(str(q.answer))
+            return q.answer
+        else:
+            return not_
+        raise Untrusted("서버의 인증서를 SSH로 확인하는 중입니다. 이 접속은 기다릴 시간이 짧아 하지 않았습니다. 확인이 끝나면 다시 접속합니다")
+
+    def _put(self, r: dict, not_: str | None) -> tuple[Question, bool]:
+        """The question that is under way (True), or a new one, or one that has its answer already."""
+        key = (r["host_id"], r["port"])
         with self._guard:
-            lock = self._locks.setdefault((r["host_id"], r["port"]), threading.Lock())
-        if limit <= 0 or not lock.acquire(timeout=limit):
-            raise Untrusted("서버의 인증서를 제한 시간 안에 확인하지 못했습니다")
-        try:
-            now = self._row(r["address"], r["port"]) or r
+            if key in self._open:
+                return self._open[key], True
+            q, now = Question(), self._row(r["address"], r["port"]) or r
             if now["fingerprint"] is not None and not now["error"] and now["fingerprint"] != (r["fingerprint"] if not_ is None else not_):
-                return now["fingerprint"]
-            if now["error"] and time.time() - now["error_at"] < (REFUSED_S if now["fingerprint"] else UNREAD_S):
-                raise Untrusted(now["error"])
+                q.answer = now["fingerprint"]
+            elif now["error"] and now["known"] and time.time() - now["error_at"] < (REFUSED_S if now["fingerprint"] else UNREAD_S):
+                q.answer = Untrusted(now["error"])
+            else:
+                threading.Thread(target=self._find_out, args=(q, key, now), name="db-cert", daemon=True).start()
+                self._open[key] = q
+                return q, False
+            q.answered.set()
+            return q, False
+
+    def _find_out(self, q: Question, key: tuple, r: dict):
+        try:
             try:
-                fp = self._read(r, ends - time.monotonic())
+                fp = self._read(r, ASK_S)
+            except Busy:
+                q.answer = Untrusted("다른 서버들의 인증서를 확인하느라 이 서버의 차례가 오지 않았습니다. 다음에 접속할 때 다시 확인합니다")
             except Unread as e:
-                raise self._refuse(r, f"서버의 인증서가 고정한 것과 다르거나 달랐는데, 지금 것을 서버에서 확인하지 못해 접속하지 않습니다({e}). {'' if self._proxy(r) else RESTART + ' '}"
-                                      f"할 일: {e.todo}. {_AGAIN}" if now["fingerprint"] else f"인증서를 읽지 못했습니다({e}). 할 일: {e.todo}. {_AGAIN}") from None
-            self._store(r, now, fp)
-            return fp
+                q.answer = Untrusted(f"서버의 인증서를 확인하지 못했습니다({e})")        # holds also when the database cannot be read below
+                q.answer = self._refuse(r, f"서버의 인증서가 고정한 것과 다르거나 달랐는데, 지금 것을 서버에서 확인하지 못해 접속하지 않습니다({e}). {'' if self._proxy(r) else RESTART + ' '}"
+                                           f"할 일: {e.todo}. {_AGAIN}" if r["fingerprint"] else f"인증서를 읽지 못했습니다({e}). 할 일: {e.todo}. {_AGAIN}")
+            else:
+                self._store(r, r, fp)
+                q.answer = fp
+        except Exception as e:          # noqa: BLE001 — also a Controller that is stopping
+            log.warning("certificate of %s:%s not found out: %r", r["address"], r["port"], e)
         finally:
-            lock.release()
+            with self._guard:
+                self._open.pop(key, None)
+            q.answered.set()
 
     def _read(self, r: dict, limit: float) -> str:
-        ends = time.monotonic() + limit
-        if not self._slots.acquire(timeout=max(0, limit)):
-            raise Unread("다른 서버를 확인하느라 차례가 오지 않음", "기다리세요")
+        if not self._slots.acquire(timeout=TURN_S):
+            raise Busy
         try:
-            out = asyncio.run(asyncio.wait_for(self._over_ssh(r), max(.1, ends - time.monotonic())))
+            out = asyncio.run(asyncio.wait_for(self._over_ssh(r), limit))
         except (asyncio.TimeoutError, TimeoutError):
             raise Unread("SSH 응답 시간 초과") from None
         except SSHError as e:
@@ -173,8 +216,9 @@ class Trust:
 
     # ---- what is known ---------------------------------------------------------------------------------
     def _row(self, address: str, port: int) -> dict | None:
-        r = self.db.one("SELECT h.id AS host_id, h.name, h.address, c.fingerprint, c.error, c.error_at, c.checked_at FROM hosts h "
-                        "LEFT JOIN server_certs c ON c.host_id=h.id AND c.port=? WHERE h.address=?", (int(port), address))
+        r = self.db.one("SELECT h.id AS host_id, h.name, h.address, c.fingerprint, c.error, c.error_at, c.checked_at, "
+                        f"{_KNOWN.format('h.id', '?')} AS known FROM hosts h "
+                        "LEFT JOIN server_certs c ON c.host_id=h.id AND c.port=? WHERE h.address=?", (int(port), int(port), int(port), address))
         return r and {**r, "port": int(port)}
 
     @contextlib.contextmanager
@@ -190,13 +234,18 @@ class Trust:
         with self._written(r):
             self._keep(r, fp, old, now)
 
+    def _put_row(self, r: dict, columns: str, values: tuple, update: str) -> bool:
+        """Not for a service that was forgotten while the question was under way: what is stored about it must not come back."""
+        return bool(self.db.execute(f"INSERT INTO server_certs(host_id, port, {columns}) SELECT ?,?,{','.join('?' * len(values))} "
+                                    f"WHERE EXISTS (SELECT 1 FROM hosts WHERE id=?) AND (? OR {_KNOWN.format('?', '?')}) ON CONFLICT(host_id, port) DO UPDATE SET {update}",
+                                    (r["host_id"], r["port"], *values, r["host_id"], not r["known"], *(r["host_id"], r["port"]) * 2)).rowcount)
+
     def _keep(self, r: dict, fp: str, old: str | None, now: float):
-        self.db.execute("INSERT INTO server_certs(host_id, port, fingerprint, checked_at, changed_at) VALUES (?,?,?,?,?) ON CONFLICT(host_id, port) DO UPDATE SET "
+        there = self._put_row(r, "fingerprint, checked_at, changed_at", (fp, now, now),
                         "previous=CASE WHEN fingerprint IS NOT excluded.fingerprint THEN fingerprint ELSE previous END, "
                         "changed_at=CASE WHEN fingerprint IS NOT excluded.fingerprint THEN excluded.changed_at ELSE changed_at END, "
-                        "error=CASE WHEN COALESCE(fingerprint, '')='' OR excluded.fingerprint='' THEN NULL ELSE error END, fingerprint=excluded.fingerprint, checked_at=excluded.checked_at",
-                        (r["host_id"], r["port"], fp, now, now))
-        if fp == old:
+                        "error=CASE WHEN COALESCE(fingerprint, '')='' OR excluded.fingerprint='' THEN NULL ELSE error END, fingerprint=excluded.fingerprint, checked_at=excluded.checked_at")
+        if fp == old or not there:
             return
         where = f"{r['name']}:{r['port']}"
         self.db.audit("system", "db-cert.pinned" if old is None else "db-cert.changed", where, {"before": old, "now": fp or "TLS 없음", "by": "ssh"})
@@ -209,9 +258,7 @@ class Trust:
     def _refuse(self, r: dict, why: str) -> Untrusted:
         with self._written(r):
             was = self._row(r["address"], r["port"]) or r
-            self.db.execute("INSERT INTO server_certs(host_id, port, error, error_at) VALUES (?,?,?,?) ON CONFLICT(host_id, port) DO UPDATE SET error=excluded.error, "
-                            "error_at=excluded.error_at", (r["host_id"], r["port"], why, time.time()))
-            if was["fingerprint"] and not was["error"]:
+            if self._put_row(r, "error, error_at", (why, time.time()), "error=excluded.error, error_at=excluded.error_at") and was["fingerprint"] and not was["error"]:
                 self.db.audit("system", "db-cert.refused", f"{r['name']}:{r['port']}", why)
                 self._event(r, "bad", "DB 접속을 막음: 인증서를 확인하지 못함", why)
         return Untrusted(why)
@@ -231,11 +278,16 @@ class Trust:
                 "다른 서버나 중간에 낀 장비가 대신 답하고 있을 수 있어 계정과 비밀번호를 보내지 않았습니다. 할 일: 주소와 포트가 맞는지, 그 사이에 프록시나 NAT, 모르는 장비가 있는지 확인하세요")
 
 
-NO_TLS_TEXT = "이 서버는 TLS를 쓰지 않아 접속한 곳이 이 서버인지 확인할 수 없고, 오가는 SQL과 결과를 중간에서 보거나 바꿀 수 있습니다. 비밀번호 자체는 보내지 않습니다. "
+KEPT_TEXT = "그래서 접속에 쓰는 계정의 비밀번호는 그대로 보내지 않고, SQL 콘솔에 입력한 문장은 하나도 보내지 않습니다. 지표 수집과 DBOC의 작업은 계속합니다. "
+NO_TLS_TEXT = "이 서버는 TLS를 쓰지 않아 접속한 곳이 이 서버인지 확인할 수 없고, 오가는 SQL과 결과를 중간에서 보거나 바꿀 수 있습니다. " + KEPT_TEXT
 DB_TLS = "할 일: MariaDB 설정에서 skip_ssl을 지우거나(11.4 이상) ssl_cert와 ssl_key를 지정하고 다시 시작하세요. DBOC가 스스로 다시 확인합니다."
-PROXY_TLS = "할 일: ProxySQL에서 mysql-have_ssl을 true로 바꾸세요(관리 포트에도 적용됨). DBOC가 다음에 접속할 때 다시 확인합니다."
-_AGAIN = "DBOC가 다음에 접속할 때 다시 확인합니다"
+PROXY_TLS = "할 일: ProxySQL에서 mysql-have_ssl을 true로 바꾸세요(관리 포트에도 적용됨). DBOC가 스스로 다시 확인합니다."
+_AGAIN = "마지막 확인에서 1분쯤 지난 뒤, DBOC가 이 포트에 접속할 때 다시 확인합니다"
 LEVEL = {"ok": "good", "no-tls": "warn", "unread": "warn", "refused": "bad"}
+
+
+# is a service registered at this host and port? Two places for each of the two
+_KNOWN = "(EXISTS (SELECT 1 FROM services s WHERE s.host_id={0} AND s.port={1}) OR EXISTS (SELECT 1 FROM proxy_instances i WHERE i.host_id={0} AND {1} IN (i.port, i.admin_port)))"
 
 
 def is_proxy(db: Database, host_id: int, port: int) -> bool:
@@ -250,11 +302,11 @@ def view(db: Database, host_id: int) -> list[dict]:
         proxy = is_proxy(db, host_id, c["port"])
         if not proxy and not db.one("SELECT 1 AS x FROM services WHERE host_id=? AND port=?", (host_id, c["port"])):
             continue
-        state = "unread" if c["fingerprint"] is None else "no-tls" if not c["fingerprint"] else "refused" if c["error"] else "ok"
+        state = "unread" if c["fingerprint"] is None or not c["fingerprint"] and c["error"] else "no-tls" if not c["fingerprint"] else "refused" if c["error"] else "ok"
         text = {"ok": "SSH로 확인한 인증서와 같을 때만 접속합니다.", "no-tls": NO_TLS_TEXT + (PROXY_TLS if proxy else DB_TLS), "refused": c["error"],
-                "unread": "접속한 곳이 이 서버인지 모르는 채로 접속합니다. 비밀번호 자체는 보내지 않습니다. " + (c["error"] or _AGAIN)}[state]
-        if proxy and state in ("unread", "refused"):
-            text += ". ProxySQL 점검을 실행하면 바로 다시 확인합니다"
+                "unread": "접속한 곳이 이 서버인지 아직 확인하지 못했습니다. " + KEPT_TEXT + (c["error"] or _AGAIN)}[state]
+        if proxy and state in ("unread", "refused") and db.one("SELECT 1 AS x FROM proxy_instances WHERE host_id=? AND port=?", (host_id, c["port"])):
+            text += ". 앱이 쓰는 이 포트에는 '라우팅 점검'을 실행할 때 접속합니다"
         out.append({"port": c["port"], "state": state, "level": LEVEL[state], "text": text,
                     **{k: c[k] for k in ("fingerprint", "previous", "checked_at", "changed_at", "error_at")}})
     return out

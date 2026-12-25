@@ -37,7 +37,7 @@ from .inventory import STATE_LABELS, generate_credential, import_credential, pub
 from .jobs import JobEngine, PlanBlocked, StepFailed
 from .hostops import HOST_IDENTITY
 from .mariadb.backup import BACKUP, BACKUP_VERIFY, RESTORE
-from .mariadb.replication import ADD_REPLICA, FAILOVER, REJOIN, REPL_APPLY, REPL_CHECK, SWITCHOVER
+from .mariadb.replication import ADD_REPLICA, FAILOVER, REJOIN, REPL_APPLY, REPL_CHECK, REPL_GUARD, SWITCHOVER
 from .mariadb.deploy import DEPLOY_STANDALONE
 from .mariadb.importer import IMPORT_OBSERVE
 from .mariadb.service import SERVICE_CONTROL
@@ -76,7 +76,7 @@ def build_services(s: Settings) -> Services:
     trust = sqlwire.trust = dbcert.Trust(db, secrets, s.ssh_connect_timeout)        # every SQL connection asks it who is there
     ssh = SSHManager(db, secrets, s.ssh_max_concurrency, s.ssh_connect_timeout)
     jobs = JobEngine(db, secrets, ssh)
-    for d in (PREFLIGHT, DEPLOY_STANDALONE, SERVICE_CONTROL, IMPORT_OBSERVE, HOST_IDENTITY, ADD_REPLICA, REPL_CHECK, REPL_APPLY, SWITCHOVER, FAILOVER, REJOIN, BACKUP, BACKUP_VERIFY, RESTORE, *GALERA_JOBS, *PROXY_JOBS):
+    for d in (PREFLIGHT, DEPLOY_STANDALONE, SERVICE_CONTROL, IMPORT_OBSERVE, HOST_IDENTITY, ADD_REPLICA, REPL_CHECK, REPL_APPLY, REPL_GUARD, SWITCHOVER, FAILOVER, REJOIN, BACKUP, BACKUP_VERIFY, RESTORE, *GALERA_JOBS, *PROXY_JOBS):
         jobs.register(d)
     collector = Collector(db, secrets, ssh, s.collect_sql_interval, s.collect_os_interval, s.metrics_retention_hours)
     return Services(s, db, secrets, auth, ssh, jobs, collector, Scheduler(db, jobs), trust)
@@ -793,6 +793,11 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         cluster_or_404(cluster_id)
         return await create_job("repl-apply", {"cluster_id": cluster_id, "service_id": b.service_id, "action": b.action}, u["username"])
 
+    @app.post("/api/clusters/{cluster_id}/repl-guard")
+    async def repl_guard(cluster_id: int, u: dict = Depends(changer)):
+        cluster_or_404(cluster_id)
+        return await create_job("repl-guard", {"cluster_id": cluster_id}, u["username"])
+
     @app.get("/api/backups")
     def backups(u: dict = Depends(user)):
         out = []
@@ -905,6 +910,9 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         except sqlexec.WriteRefused as e:
             svc.db.audit(u["username"], "sql.write-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt, False)[:2000], "reason": str(e)})
             raise HTTPException(409, str(e))
+        except sqlexec.NotVerified as e:
+            svc.db.audit(u["username"], "sql.write-refused" if b.write else "sql.read-refused", f"{x['host_name']}:{x['port']}", {"sql": redact_sql(stmt, False)[:2000], "reason": "확인되지 않은 서버라 보내지 않음"})
+            raise HTTPException(400, {"message": str(e), "unverified": x["host_id"]})
         except sqlexec.CannotCancel as e:       # a question to the person, nothing was run
             raise HTTPException(409, {"message": str(e), "no_cancel": True})
         except sqlexec.SQLError as e:

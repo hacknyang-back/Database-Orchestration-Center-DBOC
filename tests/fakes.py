@@ -34,7 +34,7 @@ from dboc import dbcert, sqlwire
 from dboc.config import Settings
 from dboc.db import jdumps, jloads
 from dboc.jobs import FINAL
-from dboc.mariadb import adapter, backup, deploy, galera, replication, service
+from dboc.mariadb import adapter, backup, deploy, galera, replication, service, signins
 from dboc.proxysql import jobs as proxy_jobs
 from dboc.ssh import CommandResult, SSHConnection, SSHError
 
@@ -105,6 +105,8 @@ class Node:
         self.files = {CNF: f"[mariadb]\nserver_id = {sid}\n"}
         self.data = {"dboc_meta": {}, "shop": {"orders": []}}
         self.pid = 1000 + sid
+        self.plugins, self.loaded = list(signins.SHOWING), []        # sign-ins that show the password: in its plugin folder / in the memory of the running server
+        self.plugin_dir, self.unsafe = signins.PLUGIN_DIR + "/", None       # as the running server says it; what is wrong with the folder
         self.waiting: dict[int, tuple] = {}              # connection id -> statement the client gave up on, still pending here
 
     @property
@@ -168,7 +170,7 @@ class Node:
 
     def restart(self):
         """mariadbd starts again: runtime variables come from the config file."""
-        self.up, self.pid, self.waiting = True, self.pid + 1, {}
+        self.up, self.pid, self.waiting, self.loaded = True, self.pid + 1, {}, []
         self.read_only = int(bool(re.search(r"^read[_-]only *= *[\"']?ON", self.files[CNF], re.M)))
         self.w.changed(self, "restart")
 
@@ -350,9 +352,14 @@ class Cursor:
     def __exit__(self, *_):
         return False
 
+    def mogrify(self, sql, params=None):
+        return sql.replace("%s", "{}").format(*[repr(p) for p in params]) if params else sql
+
     def execute(self, sql, params=None):
         c = self.conn
-        text = sql.replace("%s", "{}").format(*[repr(p) for p in params]) if params else sql
+        text = self.mogrify(sql, params)
+        if not c.pin and not c.own:
+            raise sqlwire.NotVerified()
 
         def apply():
             if getattr(c.target, "pid", None) != c.pid:     # a restart ends every connection
@@ -378,6 +385,8 @@ class Cursor:
 
 
 class Connection:
+    own = False
+
     def __init__(self, world, target, pin=None):
         world._conn += 1
         self.pin, self.seen = pin, target.cert
@@ -453,6 +462,8 @@ def mariadb(w, n, sql, params, text, conn):
         return None
     if sql == "SELECT 1":
         return ["1"], [[1]]
+    if sql == "SELECT @@plugin_dir":
+        return ["d"], [[n.plugin_dir]]
     if sql.startswith("SELECT VERSION(), (SELECT VARIABLE_VALUE"):
         return ["v", "u"], [["11.8.10-MariaDB-log", "5"]]
     if sql.startswith("SELECT ID FROM information_schema.PROCESSLIST"):
@@ -541,8 +552,12 @@ class Ssh:
         if command.startswith("sh -c 'set -e; umask 077; t="):          # what write_file sends
             path = shlex.split(command)[4]
             out = self._op(f"write {path}", lambda: self._write(path, input))
-        elif command == "mariadb --batch --skip-column-names --protocol=socket --skip-ssl" and isinstance(self.n, Node):        # root over the socket
+        elif command.endswith(replication.SOCKET) and isinstance(self.n, Node):        # root over the socket
             out = self._op("sql " + input, lambda: self._sql(input))
+        elif command == "sh -s" and input == signins.LOOK:
+            out = self._op("look at the plugin folder", lambda: self._unsafe() or f"dirs={signins.PLUGIN_DIR}:\npid={self.n.pid if self.n.up else 0}\ndone=look\n")
+        elif command == "sh -s" and input == signins.MOVE:
+            out = self._op("put sign-ins aside", lambda: self._unsafe() or self._put_aside())
         else:
             out = self._op(command, lambda: self._run(command))
         return out if isinstance(out, CommandResult) else CommandResult(command, 0, out or "", "", 0.0)
@@ -553,6 +568,16 @@ class Ssh:
         for sql in text.strip().split(";\n"):
             m = re.match(r"(SET GLOBAL gtid_slave_pos=)'(.*)'$", sql)
             mariadb(self.w, self.n, m[1] + "%s" if m else sql.rstrip(";"), (m[2],) if m else None, sql, 0)
+
+    def _unsafe(self):
+        return self.n.unsafe and f"error={self.n.unsafe}\ntodo=chown\n"
+
+    def _put_aside(self):
+        n = self.n
+        if not n.disk_ro:
+            n.plugins = []
+        return (("note=dpkg-divert: error: Read-only file system\n" if n.disk_ro else "") + f"dirs={signins.PLUGIN_DIR}:\nleft={' '.join(n.plugins)}\nsince=t{n.pid}\n"
+                f"pid={n.pid if n.up else 0}\nloaded={' '.join(n.loaded) if n.up else ''}\ndone=1\n")
 
     def _write(self, path, content):
         if self.n.disk_ro:
@@ -751,8 +776,8 @@ class Lab:
         return Ssh(self.w, t, log)
 
     # ---- model ------------------------------------------------------------------------------------------
-    def cluster(self, names=("db-01", "db-02", "db-03"), proxies=0, name="shop"):
-        """Registered, managed servers: the first is the primary, the others replicate from it. Returns the cluster id."""
+    def cluster(self, names=("db-01", "db-02", "db-03"), proxies=0, name="shop", guarded=True):
+        """Registered, managed servers: the first is the primary, the others replicate from it. Returns the cluster id. guarded: 'repl-guard' has run there."""
         db, now, w = self.svc.db, time.time() - 60, self.w
         if not self.svc.secrets.exists("sshkey:syn"):
             self.svc.secrets.put("sshkey:syn", "ssh_private_key", "synthetic")
@@ -776,6 +801,9 @@ class Lab:
                                      "admin_secret_ref, version, datadir, desired_json, observed_json, created_at) VALUES (?,?,'mariadb',3306,?,0,'managed','dboc_monitor',?,"
                                      "'dboc_admin',?,'11.8.10-MariaDB','/var/lib/mysql',?,?,?)",
                                      (cid, host(nm, n.addr), n.sid, f"db:{k}:dboc_monitor", f"db:{k}:dboc_admin", jdumps(desired), jdumps({"sql_ok": True}), now))
+            if guarded:
+                n.plugins = []
+                signins.record(db, self.hid[nm], signins.GUARD, {})
             if i:
                 n.read_only, n.channel = 1, {"master": self.n[names[0]].addr, "io": "Yes", "sql": "Yes"}
                 n.files[CNF] += "read_only = ON\n"

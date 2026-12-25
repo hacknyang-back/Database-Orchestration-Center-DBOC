@@ -225,15 +225,16 @@ def test_trust_public_page_is_static_and_csp_safe():
     assert "/trust" in (ROOT / "dboc" / "app.py").read_text()
 
 
-def test_roadmap_page_removed_and_moved_to_readme():
+def test_roadmap_page_removed_and_moved_to_the_documents():
     js, html = (STATIC / "app.js").read_text(), (STATIC / "index.html").read_text()
     assert "viewRoadmap" not in js and "#/roadmap" not in html and "향후 기능" not in js + html
     assert 'location.replace("#/about")' in js, "old #/roadmap links land on 제품 소개"
     readme = (ROOT / "README.md").read_text()
-    road = readme[readme.index("## 로드맵"):readme.index("## 알려진 한계")]
-    assert road.index("### 완료") < road.index("### 계획 (미구현)") < road.index("### 보류")
+    road = (ROOT / "docs/ROADMAP.md").read_text()
+    assert road.index("## 완료") < road.index("## 계획 (미구현)") < road.index("## 보류")
     assert "Architecture Explorer 애니메이션 전수 감수" in road                    # deferred, not claimed as verified
-    assert "docs/SECURITY_AND_TRUST.md" in readme
+    for doc in ("docs/SECURITY_AND_TRUST.md", "docs/ROADMAP.md", "docs/DEVLOG.md", "docs/LESSONS.md", "CHANGELOG.md"):
+        assert f"]({doc})" in readme and (ROOT / doc).exists(), doc
 
 
 def test_installers_replace_the_seeded_pip_before_installing_requirements():

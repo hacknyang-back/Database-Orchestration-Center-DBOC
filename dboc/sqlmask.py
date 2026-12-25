@@ -52,43 +52,16 @@ def tokens(stmt: str) -> list[tuple[str, str]] | None:
     return out
 
 
-_SECRET_RE = re.compile(r"passw|identified|credential|sst_auth|://", re.I)
-_HASH_RE = re.compile(r"(['\"])\*[0-9A-F]{40}\1", re.I)
-_URL_RE = re.compile(r"://[^/@\s]*:[^/@\s]+@")
-_SETTINGS_RE = re.compile(r"monitor_password|cluster_password|admin_credentials", re.I)          # of ProxySQL: the name is a text, the value stands elsewhere
+# ---- statements of DBOC itself, for a server that nobody vouches for ---------------------------------------------------
+# What a person typed never goes there (sqlwire.Wire), whatever it says: three attempts to tell which of it holds a password failed (docs/LESSONS.md).
+_OWN_WORD_RE = re.compile(r"passw|identified|credential|sst_auth", re.I)
+_OWN_READ_RE = re.compile(r"\s*(?:SELECT|SHOW|CHECKSUM)\b")
 
 
-def carries_password(stmt: str) -> bool:
-    """A password stands in it as it is: that of an account, of replication, of a setting. In doubt, yes. A hash is none, and a value in a column with
-    another name cannot be known. For the decision whether a server that nobody vouches for may see it."""
-    if not _SECRET_RE.search(stmt):
-        return False
-    if (parts := tokens(stmt)) is None:
-        return True
-    if any(k == "space" and _SECRET_RE.search(t) for k, t in parts):        # /*! ... */ is carried out
-        return True
-    parts = [(k, t) for k, t in parts if k != "space"]
-    words = [t.upper().strip("`") for _, t in parts] + [""] * 4
-    for i, (kind, text) in enumerate(parts):
-        word, value = words[i], i + 1
-        if kind == "text":
-            if _URL_RE.search(text) or _SETTINGS_RE.search(text) or _SECRET_RE.search(text) and carries_password(text[1:-1]):      # EXECUTE IMMEDIATE '...'
-                return True
-        if kind != "word":
-            continue
-        if word == "IDENTIFIED" and words[i + 1] == "BY" and words[i + 2] != "PASSWORD":
-            return True
-        if not re.search(r"PASSW|CREDENTIAL|SST_AUTH", word):
-            continue
-        if words[value] == "(" and not (parts[i + 2:] and parts[i + 2][0] == "word" and words[i + 3] in (")", ",")):       # PASSWORD('...'), not a list of columns
-            return True
-        if word == "PASSWORD" and words[value] == "FOR":        # SET PASSWORD FOR name@host = '...'
-            value = next((j for j in range(value, min(value + 8, len(parts))) if words[j] in ("=", ":=")), value)
-        while words[value] in ("=", ":", ":="):
-            value += 1
-        if value < len(parts) and (parts[value][0] == "text" and not _HASH_RE.fullmatch(parts[value][1]) or words[value:value + 2] == ["%", "S"]):       # %s: filled in later
-            return True
-    return False
+def own_password(stmt: str) -> bool:
+    """Does this statement, which DBOC has put together, set a password or its hash? Then it takes the way over SSH. Those that read never do, and can
+    name an account or a table that is called so."""
+    return not _OWN_READ_RE.match(stmt) and bool(_OWN_WORD_RE.search(stmt))
 
 
 def redact_sql(stmt: str, done: bool = True) -> str:

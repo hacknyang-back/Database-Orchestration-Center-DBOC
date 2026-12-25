@@ -29,7 +29,7 @@ def _left(action: str, d: dict) -> list[str]:
     known = _MARK_RE.sub("", sql)
     if known != sql:
         found = values_left(known)
-    elif action == "sql.write-refused" or err:
+    elif action in ("sql.write-refused", "sql.read-refused") or err:
         found = [] if redact_sql(sql, False) == sql else ["성공하지 않은 문장"]
     else:
         found = values_left(sql)
