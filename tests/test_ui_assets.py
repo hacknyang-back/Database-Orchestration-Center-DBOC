@@ -40,6 +40,26 @@ def test_shared_foundation_licences_and_provenance_present():
     assert "Shared Foundation" in notice and "Pretendard" in notice and "JetBrains Mono" in notice and "Apache" in notice
 
 
+def test_the_licence_and_what_it_does_not_cover():
+    """Apache-2.0 for the code; the name and the cat are not under it (BRAND.md), and every part of somebody else is named in NOTICE."""
+    for f in (ROOT / "LICENSE", HN / "LICENSE", ROOT / "memory/LICENSE"):
+        assert sha(f) == "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30", f
+    notice, brand = (ROOT / "NOTICE").read_text(), (ROOT / "BRAND.md").read_text()
+    for path in re.findall(r"\b(?:dboc|memory)/[\w./-]*[\w/]", notice) + re.findall(r"^  - `([^`]+)`", brand, re.M):
+        assert (ROOT / path).exists(), path
+    assert "Lucide" in notice and "ISC License" in (STATIC / "icons.LICENSE.txt").read_text() and "BRAND.md" in notice
+    assert all(p in notice.lower() for p in re.findall(r"^([a-z]+)==", (ROOT / "requirements.txt").read_text().lower(), re.M) if p not in ("pip", "setuptools"))
+    m = _release_builder()
+    assert {"LICENSE", "NOTICE", "BRAND.md", "CLAUDE.md", "memory/*"} <= set(m.INCLUDE)
+
+
+def test_the_checksums_leave_out_only_the_log_of_the_gate(monkeypatch):
+    """The gate writes the test and review lines into memory/LOG.md last: with it in SHA256SUMS every release would fail its own check, or change after its test."""
+    m = _release_builder()
+    monkeypatch.setattr(m, "content", lambda p: b"x")
+    assert [x.split("  ")[1] for x in m.sums(["README.md", "memory/LOG.md", "memory/gate.sh"]).splitlines()] == ["README.md", "memory/gate.sh"]
+
+
 def test_dboc_brand_file_only_sets_brand_slots():
     css = re.sub(r"/\*.*?\*/", "", (STATIC / "dboc.brand.css").read_text(), flags=re.S)
     names = set(re.findall(r"(--[a-z0-9-]+)\s*:", css))

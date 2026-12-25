@@ -1,14 +1,34 @@
-HackNyang DBOC Maestro
+HackNyang DBOC Maestro (Database Operations Controller)
 Copyright 2026 HackNyang
 
-Bundled third-party components keep their own licenses (dboc/static/hn/, see PROVENANCE.md there):
-- HackNyang Shared Foundation (HSF) 1.3.0 — CSS and JS for the frame and the four designs
-  (github.com/hacknyang-back/Shared-Foundation-HSF, tag v1.3.0), Apache License 2.0
-                                          dboc/static/hn/LICENSE, dboc/static/hn/NOTICE
-- Pretendard Variable font (SIL OFL 1.1, Reserved Font Name "Pretendard"), Kil Hyung-jin
-                                          dboc/static/hn/fonts/LICENSE.Pretendard.txt
-- JetBrains Mono font (SIL OFL 1.1), JetBrains s.r.o.
-                                          dboc/static/hn/fonts/LICENSE.JetBrainsMono.txt
+Licensed under the Apache License, Version 2.0 (see LICENSE).
 
-The fonts are redistributed unmodified with the web UI and are not sold on their own.
-The Maestro product card (dboc/static/brand/hacknyang-dboc-maestro.webp) is HackNyang's own brand asset.
+The HackNyang name, the product and character names and the HackNyang cat artwork
+are not licensed under the Apache License. See BRAND.md.
+
+This product includes the HackNyang Shared Foundation (HSF) 1.3.0 (Apache License,
+Version 2.0). See dboc/static/hn/LICENSE, dboc/static/hn/NOTICE and
+dboc/static/hn/PROVENANCE.md.
+
+Bundled fonts keep their own licenses. They are redistributed unmodified and are
+not sold on their own:
+- Pretendard Variable (SIL OFL 1.1)   dboc/static/hn/fonts/LICENSE.Pretendard.txt
+- JetBrains Mono (SIL OFL 1.1)        dboc/static/hn/fonts/LICENSE.JetBrainsMono.txt
+
+The sun icon ("light") in dboc/static/app.js and dboc/static/trust-public.js
+follows the "sun" icon of Lucide (ISC License, Copyright (c) 2026 Lucide Icons and
+Contributors, https://github.com/lucide-icons/lucide).
+See dboc/static/icons.LICENSE.txt. The other icons are drawn for DBOC.
+
+The files in dboc/assets/ are the public package signing keys of MariaDB and
+ProxySQL, as their projects publish them. DBOC uses them to check packages.
+
+memory/gate.sh comes from the HackNyang Dev Kit 0.1.0 (Apache License, Version
+2.0). See memory/LICENSE.
+
+Not part of this repository. Each keeps its own license:
+- installed from PyPI by the scripts: FastAPI, PyMySQL (MIT), Uvicorn
+  (BSD-3-Clause), AsyncSSH (EPL-2.0 or GPL-2.0-or-later), cryptography
+  (Apache-2.0 or BSD-3-Clause); for the tests pytest (MIT), HTTPX (BSD-3-Clause)
+- installed by DBOC on the database servers, where they run as separate programs:
+  MariaDB Server with Galera (GPL-2.0), ProxySQL (GPL-3.0)

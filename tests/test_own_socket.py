@@ -43,8 +43,8 @@ def _commands():
                     yield path.relative_to(ROOT).as_posix(), n.lineno, m[1].strip(), text[:m.start(1)]
 
 
-# text that a person reads (a plan, a manifest), not a command
-SHOWN = re.compile(r"mariadb-dump --single-transaction (--gtid --master-data=2 \(DB|--routines --events --triggers --hex-blob \(DB)|mariadb «» PID=")
+# text that a person reads (a plan, a manifest), not a command; and the one that connects to nothing
+SHOWN = re.compile(r"mariadb-dump --single-transaction (--gtid --master-data=2 \(DB|--routines --events --triggers --hex-blob \(DB)|mariadb «» PID=|mariadb-dump --print-defaults")
 
 
 def _loose(found):
@@ -81,7 +81,7 @@ def test_the_search_sees_a_call_without_it(text):
 def test_the_command_that_runs(name):
     import asyncio
     from types import SimpleNamespace
-    from dboc.mariadb import deploy, replication
+    from dboc.mariadb import adapter, deploy, replication
     ran = []
 
     class Conn:
@@ -93,13 +93,13 @@ def test_the_command_that_runs(name):
             return SimpleNamespace(ok=True, stdout="", stderr="")
 
     async def ssh(*_a, **_k): return Conn()
-    ctx = SimpleNamespace(log=lambda *_: None, ssh=ssh, db=SimpleNamespace(one=lambda *_: {"id": 1}), engine=SimpleNamespace(ssh=SimpleNamespace(connect=ssh)))
+    ctx = SimpleNamespace(log=lambda *_: None, ssh=ssh, params={"port": 3307, "server_id": 7}, db=SimpleNamespace(one=lambda *_: {"id": 1}), engine=SimpleNamespace(ssh=SimpleNamespace(connect=ssh)))
     if name.startswith("deploy"):
         asyncio.run(deploy.local_sql(ctx, "SET @a=1;"))
     else:
         asyncio.run(replication._admin_over_ssh(ctx, {"host_name": "db-01", "host_id": 1, "port": 3307}, ["SET @a=1"]))
     (command, text), = ran
-    assert set(OWN) <= set(command.split("; esac; ")[-1].split()) and (name.startswith("deploy") or " $t " in command.split("; esac; ")[-1]) and text == "SET @a=1;" + ("\n" if name.startswith("rep") else "")
+    assert set(OWN) <= set(command.split("; esac; ")[-1].split()) and " $t " in command.split("; esac; ")[-1] and adapter.own_server(3307) in command and text.removeprefix("EXECUTE IMMEDIATE IF(@@server_id=7,'DO 0',CONCAT('dboc-other-server ',@@server_id));\n") == "SET @a=1;" + ("\n" if name.startswith("rep") else "")
     assert "--no-defaults" not in command      # root's password can stand in its option file
 
 
@@ -132,7 +132,7 @@ def client(tmp_path):
     """Runs a command as SSHConnection does on a server where root's programs reach the DB of port `reached` (none: they cannot sign in)."""
     from dboc.ssh import q
     for name in ("mariadb", "mariadb-dump"):
-        (tmp_path / name).write_text(SH)
+        (tmp_path / name).write_text(SH.replace("#!/bin/sh\n", '#!/bin/sh\n[ "$1" = --print-defaults ] && exit 0\n', 1))        # it tells its options and connects to nothing
         (tmp_path / name).chmod(0o755)
     log = tmp_path / "log"
 
@@ -159,9 +159,9 @@ def client(tmp_path):
 
 def _in_code(file, start):
     """The command as the job writes it: the f-string of that file which starts so, with port 3307 for the server's own."""
-    from dboc.mariadb import adapter
+    from dboc.mariadb import adapter, dumpfile
     from dboc.ssh import q
-    where = {"adapter": adapter, "q": q, "prim": lambda: {"port": 3307}, "me": lambda: {"port": 3307}, "source": {"port": 3307}, "d": "shop", "dbs": ["shop"]}
+    where = {"adapter": adapter, "dumpfile": dumpfile, "q": q, "prim": lambda: {"port": 3307}, "me": lambda: {"port": 3307}, "source": {"port": 3307}, "d": "shop", "dbs": ["shop"]}
     tree = ast.parse((ROOT / "dboc/mariadb" / file).read_text())
     found = [n.value for n in ast.walk(tree) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == start and "own_server(" in ast.unparse(n.value)]
     assert len(found) == 1
@@ -274,10 +274,76 @@ def test_a_file_is_given_to_the_client_as_sql_and_nothing_else():
 
 
 def test_who_asks_first():
-    """Every job that reads or writes a server in use asks before it, and for the port of the server that it is about; not the deploy (no other server can be there)
-    nor the restore check (its own server, by its own socket)."""
+    """Every job that reads or writes a server in use asks before it, and for the port of the server that it is about; not the
+    restore check (its own server, by its own socket)."""
     asked = [(p.split("/")[-1], text.split()[0], re.findall(r"<ASKED: (.*?)>; ", before)) for p, _, text, before in _calls()
              if p.startswith("dboc/mariadb/") and "--no-defaults" not in text and not p.endswith("adapter.py")]
-    assert sorted(asked) == [("backup.py", "mariadb", ["prim()['port'], loading=True"]), ("backup.py", "mariadb-dump", ["source['port'], 'mariadb-dump'"]), ("deploy.py", "mariadb", []),
+    assert sorted(asked) == [("backup.py", "mariadb", ["prim()['port'], loading=True"]), ("backup.py", "mariadb-dump", ["source['port'], 'mariadb-dump'"]), ("deploy.py", "mariadb", ["ctx.params['port']"]),
                              ("replication.py", "mariadb", []), ("replication.py", "mariadb", ["me()['port'], loading=True"]), ("replication.py", "mariadb-dump", ["source['port'], 'mariadb-dump'"])]
     assert "adapter.own_server(m[\"port\"]) + SOCKET" in (ROOT / "dboc/mariadb/replication.py").read_text()        # the one without a question above
+
+
+# ---- the deploy ------------------------------------------------------------------------------------------------------------------
+
+def _deploy(client, reached, changed=True, sent=None, refuses=None, **k):
+    """The steps of a deploy that send SQL, on a server where root's client reaches the DB of port `reached`; the new DB has 3307."""
+    import asyncio
+    from types import SimpleNamespace
+    from dboc.jobs import StepFailed
+    from dboc.mariadb import deploy
+    done, store = [], {}
+
+    async def run(command, *, input=None, **_):
+        if input and sent is not None:
+            sent.append((command[-20:], input))
+        if input and refuses:
+            return SimpleNamespace(ok=False, stdout="", stderr=refuses)
+        if command.startswith(("systemctl", "ss ", "journalctl")):
+            done.append(command)
+            return SimpleNamespace(ok=True, stdout="0.0.0.0" if command.startswith("ss ") else "active\n", stderr="")
+        code, err, log = client(command, reached, feed=(input or "").encode(), **k)
+        done.extend(["SQL"] * bool(log))
+        return SimpleNamespace(ok=code == 0, stdout=client.out.decode(), stderr=err)
+
+    async def ssh(): return SimpleNamespace(run=run)
+    secrets = SimpleNamespace(exists=store.__contains__, get=store.get, put=lambda ref, kind, value: store.update({ref: value}))
+    ctx = SimpleNamespace(params={"port": 3307, "controller_ip": "192.0.2.9", "deployment_uuid": "u", "server_id": 7, "bind_address": "192.0.2.1", "datadir": "/x"}, host={"name": "n"}, ssh=ssh,
+                          log=lambda *_: None, redact=lambda *_: None, secrets=secrets, data={"config_changed": changed}, result={}, db=None, job_id=1)
+    for step in deploy._steps(ctx):
+        if step.key in ("service", "security", "accounts"):
+            try:
+                asyncio.run(step.fn(ctx))
+            except StepFailed as e:
+                return step.key, e, done, store
+    return None, None, done, store
+
+
+def test_a_deploy_writes_nothing_to_another_db(client):
+    """socket= in root's [mysql] can name the DB that was there before. The deploy made its accounts there, and took the anonymous user and the empty `test` away."""
+    step, e, done, store = _deploy(client, "3306")
+    assert step == "security" and "포트 3306의 DB" in str(e) and "포트 3307" in str(e) and "socket=" in e.hint
+    assert "SQL" not in done and not store
+
+
+def test_a_deploy_asks_for_the_server_id_in_the_connection_that_writes(client):
+    """Another DB can have the same port number: a container with a socket folder on this server, another address. The id is this deploy's own."""
+    for step, sql in _deploy(client, "3307", sent=(sent := [])) and sent:
+        assert (sql.startswith("EXECUTE IMMEDIATE IF(@@server_id=7,'DO 0',CONCAT('dboc-other-server ',@@server_id));\n")), (step, sql)
+    assert len(sent) >= 4
+
+
+def test_a_deploy_names_the_other_server(client):
+    step, e, done, store = _deploy(client, "3307", refuses="ERROR 1064 (42000) at line 1: You have an error in your SQL syntax; ... near 'dboc-other-server 1' at line 1")
+    assert step == "security" and "server_id 1" in str(e) and "socket=" in e.hint and not store
+
+
+def test_a_deploy_reaches_its_own_db(client):
+    for tls in ("any", "required", "none"):
+        step, e, done, store = _deploy(client, "3307", tls=tls)
+        assert step is None and done.count("SQL") >= 4 and len(store) == 2, (tls, step, e)
+
+
+def test_a_retry_restarts_the_new_db_when_the_other_one_answers(client):
+    """The question whether the settings are in force is no reason to stop: the service is this deploy's own whatever the socket says. The step after it stops."""
+    step, _, done, store = _deploy(client, "3306", changed=False)
+    assert step == "security" and "systemctl restart mariadb" in done and "SQL" not in done and not store

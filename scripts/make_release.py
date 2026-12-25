@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 INCLUDE = [
-    ".gitignore", "README.md", "CHANGELOG.md", "VERSION", "NOTICE", "requirements.txt", "deploy/dboc.service",
+    ".gitignore", "README.md", "CHANGELOG.md", "VERSION", "LICENSE", "NOTICE", "BRAND.md", "requirements.txt", "deploy/dboc.service",
     "dboc/*.py", "dboc/mariadb/*.py", "dboc/proxysql/*.py", "dboc/assets/*.gpg",
     "dboc/static/*", "dboc/static/brand/*", "dboc/static/hn/**", "dboc/static/skins/*", "dboc/static/trust/**",
     "docs/INSTALL.md", "docs/QUICKSTART.md", "docs/GALLERY.md", "docs/RELEASE.md", "docs/SECURITY_AND_TRUST.md",
@@ -32,7 +32,9 @@ INCLUDE = [
     "scripts/install-controller.sh", "scripts/run-dboc.sh", "scripts/controller_backup.py", "scripts/build_trust_report.py",
     "scripts/make_release.py",
     "tests/*.py",
+    "CLAUDE.md", "memory/*",        # the memory set of the HackNyang Dev Kit; memory/private/ is not in Git
 ]
+UNSUMMED = ("memory/LOG.md",)       # the publishing gate writes the test and review lines after everything else is final
 PRODUCT = ["VERSION", "requirements.txt", "deploy/*", "dboc/**", "scripts/*"]
 NOT_PRODUCT = ["dboc/static/trust/**"]
 _KEY = rb"[\w.-]*(?:password|passwd|secret|token|api[_-]?key|private[_-]?key)[\w.-]*"
@@ -95,6 +97,10 @@ def sha(b):
     return hashlib.sha256(b).hexdigest()
 
 
+def sums(files):
+    return "".join(f"{sha(content(p))}  {p}\n" for p in files if p not in UNSUMMED)
+
+
 def product_digest(files=None):
     files = files or release_files()
     lines = [f"{sha(content(p))}  {p}\n" for p in files if match(p, PRODUCT) and not match(p, NOT_PRODUCT)]
@@ -144,7 +150,6 @@ def build(target: Path):
         if not p or p in keep or p == "SHA256SUMS":
             continue
         _inside(target, p, "remove", link_ok=True).unlink(missing_ok=True)
-    sums = []
     for p in files:
         b = content(p)
         dst = _inside(target, p, "write")              # checked before mkdir: no folder is created through a symlink
@@ -152,8 +157,7 @@ def build(target: Path):
         _inside(target, p, "write").write_bytes(b)
         if p.endswith(".sh"):
             dst.chmod(0o755)
-        sums.append(f"{sha(b)}  {p}\n")
-    _inside(target, "SHA256SUMS", "write").write_text("".join(sums))
+    _inside(target, "SHA256SUMS", "write").write_text(sums(files))
     for d in sorted({x.parent for x in target.rglob("*") if x.is_file()} | set(target.rglob("*")), key=lambda x: -len(x.parts)):
         if d.is_dir() and d.name != ".git" and ".git" not in d.parts and not any(d.iterdir()):
             d.rmdir()

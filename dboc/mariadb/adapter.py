@@ -193,8 +193,16 @@ def own_server(port: int, program: str = "mariadb", *, loading: bool = False) ->
             "[ -n \"$p\" ] || for t in --skip-ssl ''; do ask 2>&1 >/dev/null </dev/null | tail -n 2 >&2; done; exit 1; }; ")
 
 
+def own_id(server_id: int) -> str:
+    """SQL to put first: the connection ends here on a server with another server_id. Two servers can have the same port number (a container, another address)."""
+    return f"EXECUTE IMMEDIATE IF(@@server_id={int(server_id)},'DO 0',CONCAT('dboc-other-server ',@@server_id));\n"
+
+
 def socket_reason(stderr: str, port: int) -> tuple[str, str] | None:
-    """What own_server() stopped for: (why, what to do). None when it did not stop."""
+    """What own_server() or own_id() stopped for: (why, what to do). None when neither did."""
+    if other := re.search(r"near 'dboc-other-server (\d+)", stderr):
+        return (f"이 서버의 소켓이 이번에 설치한 DB가 아니라 포트 번호가 같은 다른 DB(server_id {other[1]})로 이어집니다. 데이터를 보내거나 받지 않았습니다",
+                "root가 읽는 MariaDB 설정 파일(/root/.my.cnf, /etc/mysql)의 [client]와 [mysql]에 다른 DB의 socket=이 있으면 지우세요. 소켓이 맞다면 다른 설정 파일이 server_id를 바꾼 것입니다")
     m = re.search(r"^dboc-socket: (none|\d+)$(.*)", stderr, re.M | re.S)
     if not m:
         return None
