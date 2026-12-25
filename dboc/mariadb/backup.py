@@ -123,7 +123,7 @@ async def _copy(ctx: JobContext, cl: dict, prim: dict | None, source: dict, st: 
         files = {}
         async with await ctx.engine.ssh.connect(host_row(ctx.db, source["host_id"]), log=ctx.log) as c:
             for d in dbs:
-                cmd = (f"set -o pipefail; mariadb-dump {adapter.OWN_SOCKET} --single-transaction --routines --events --triggers --hex-blob "
+                cmd = (f"set -o pipefail; {adapter.own_server(source['port'])}mariadb-dump {adapter.OWN_SOCKET} --single-transaction --routines --events --triggers --hex-blob "
                        f"--default-character-set=utf8mb4 --databases {q(d)} | gzip -c")
                 f = (out / f"{adapter.safe_db_name(d)}.sql.gz").resolve()
                 if f.parent != out.resolve():
@@ -582,7 +582,7 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
         b = ctx.db.one("SELECT * FROM backups WHERE id=?", (int(p["backup_id"]),))
         man = jloads(b["manifest_json"], {})
         ssh = await ctx.ssh()
-        load = f"set -o pipefail; gunzip -c | mariadb --batch {adapter.OWN_SOCKET}"
+        load = f"set -o pipefail; {adapter.own_server(prim()['port'])}gunzip -c | mariadb --batch {adapter.OWN_SOCKET}"
         for d in p["databases"]:
             name = f"{d}.sql.gz"
             local = Path(b["path"]) / name

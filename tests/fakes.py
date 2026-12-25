@@ -552,7 +552,7 @@ class Ssh:
         if command.startswith("sh -c 'set -e; umask 077; t="):          # what write_file sends
             path = shlex.split(command)[4]
             out = self._op(f"write {path}", lambda: self._write(path, input))
-        elif command == replication.SOCKET and isinstance(self.n, Node):        # root over the socket
+        elif command.endswith(replication.SOCKET) and isinstance(self.n, Node):        # root over the socket
             out = self._op("sql " + input, lambda: self._sql(input))
         elif command == "sh -s" and input == signins.LOOK:
             out = self._op("look at the plugin folder", lambda: self._unsafe() or f"dirs={signins.PLUGIN_DIR}:\npid={self.n.pid if self.n.up else 0}\ndone=look\n")

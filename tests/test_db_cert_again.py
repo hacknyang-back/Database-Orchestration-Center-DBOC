@@ -379,7 +379,7 @@ def test_a_statement_that_reads_is_never_answered_with_nothing():
 def test_how_the_client_is_started():
     """The copy of an account arrives as it was, a name in Korean included. Seen with the client of 11.8.10."""
     flags = replication.SOCKET.split()
-    assert {"--binary-mode", "--local-infile=0", "--default-character-set=utf8mb4", "--protocol=socket"} <= set(flags)
+    assert {"--binary-mode", "--local-infile=0", "--default-character-set=utf8mb4", "--host=localhost", "--protocol=socket"} <= set(flags)
 
 
 @pytest.mark.parametrize("channel", [True, False])
@@ -423,7 +423,7 @@ def test_hashes_of_passwords_go_over_ssh_too(server, ctl, monkeypatch):  # noqa:
             pass
 
         async def run(self, command, *, input, **_):
-            assert command == (replication.SOCKET if "sql_log_bin" in input else command)
+            assert command.endswith(replication.SOCKET) or "sql_log_bin" not in input
             said.append(input)
             return CommandResult(command, 0, "", "", 0)
 

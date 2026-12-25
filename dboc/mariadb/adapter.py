@@ -172,6 +172,14 @@ def wsrep_status_sql() -> str:
 OWN_SOCKET = "--host=localhost --protocol=socket"
 
 
+def own_server(port: int) -> str:
+    """Shell text to put before such a command: go no further when the socket leads to another server of this machine (two servers, or a socket= of root's option
+    file). When nobody answers the question, the command that follows meets the same obstacle and says so itself. It leaves standard input alone."""
+    return (f"p=$(mariadb --batch --skip-column-names {OWN_SOCKET} --skip-ssl -e 'SELECT @@port' </dev/null 2>/dev/null); "
+            f"case \"$p\" in ''|{int(port)}) ;; *) echo \"이 서버의 소켓이 DBOC가 관리하는 DB(포트 {int(port)})가 아니라 포트 $p의 DB로 이어집니다. 아무것도 보내지 않았습니다. "
+            "할 일: root가 읽는 MariaDB 설정 파일(/root/.my.cnf, /etc/mysql)의 [client]에 이 DB의 소켓을 socket=으로 적으세요\" >&2; exit 1;; esac; ")
+
+
 def status_sql() -> str:
     names = ",".join(f"'{n}'" for n in STATUS_VARS)
     return f"SELECT VARIABLE_NAME, VARIABLE_VALUE FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME IN ({names.upper()})"

@@ -128,7 +128,7 @@ async def _admin_over_ssh(ctx: JobContext, m: dict, sts: list) -> list:
     ctx.log("warn", f"{m['host_name']}: DB 접속의 인증서를 확인하지 못해, 비밀번호가 든 문장은 TCP 대신 SSH(호스트 키 고정)로 실행합니다")
     text = "".join((s[0] % tuple(adapter.sql_quote(v) for v in s[1]) if isinstance(s, tuple) else s) + ";\n" for s in sts)
     async with await ctx.engine.ssh.connect(host_row(ctx.db, m["host_id"])) as c:
-        r = await c.run(SOCKET, sudo=True, input=text, log=False, timeout=60)
+        r = await c.run(adapter.own_server(m["port"]) + SOCKET, sudo=True, input=text, log=False, timeout=60)
     if not r.ok:
         raise StepFailed(f"{m['host_name']} SQL 실패(SSH): {ctx._clean(r.stderr.strip()[-400:])}")
     return []
@@ -558,7 +558,7 @@ def _add_steps(ctx: JobContext) -> list[Step]:
                 unsafe = [x for x in dbs if not adapter.SAFE_DB_RE.match(x)]
                 if unsafe:
                     raise StepFailed(f"시딩할 수 없는 DB 이름(영문/숫자/_/$ 외 문자): {unsafe}")
-                cmd = (f"set -o pipefail; mariadb-dump {adapter.OWN_SOCKET} --single-transaction --gtid --master-data=2 --routines --events --triggers "
+                cmd = (f"set -o pipefail; {adapter.own_server(source['port'])}mariadb-dump {adapter.OWN_SOCKET} --single-transaction --gtid --master-data=2 --routines --events --triggers "
                        "--hex-blob --default-character-set=utf8mb4 --databases " + " ".join(q(d) for d in dbs) + " | gzip -c")
                 d = await c.download(f"bash -c {q(cmd)}", dump, sudo=True)
             if d["exit"] != 0:
@@ -590,7 +590,7 @@ def _add_steps(ctx: JobContext) -> list[Step]:
             dump.unlink(missing_ok=True)
             raise
         ssh = await ctx.ssh()
-        load = f'set -o pipefail; {{ echo "SET SESSION sql_log_bin=0;"; gunzip -c; }} | mariadb --batch {adapter.OWN_SOCKET}'
+        load = f'set -o pipefail; {adapter.own_server(me()["port"])}{{ echo "SET SESSION sql_log_bin=0;"; gunzip -c; }} | mariadb --batch {adapter.OWN_SOCKET}'
         try:
             r = await ssh.upload(f"bash -c {q(load)}", dump, sudo=True)
         finally:
