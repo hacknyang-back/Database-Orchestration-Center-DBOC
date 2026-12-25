@@ -174,8 +174,8 @@ OWN_SOCKET = "--host=localhost --protocol=socket"
 
 def own_server(port: int, *, loading: bool = False) -> str:
     """Shell text to put before such a command: go no further when the socket leads to another server of this machine (two servers, or a socket= of root's option
-    file). The answer is marked, because `table`, `verbose` or `tee` in the option file print more around it. When nobody answers the question, the command that
-    follows meets the same obstacle and says so itself. It leaves standard input alone; only when it stops a load (a file is being sent) does it read the rest,
+    file). The answer is marked, because `table`, `verbose` or `tee` in the option file print more around it. When nobody answers the question, the command goes
+    on: as a rule it meets the same obstacle and says so itself. It leaves standard input alone; only when it stops a load (a file is being sent) does it read the rest,
     or sending would break off and the reason would not arrive."""
     return (f"p=$(mariadb --batch --skip-column-names {OWN_SOCKET} --skip-ssl -e \"SELECT CONCAT('dboc-port=',@@port,'.')\" </dev/null 2>/dev/null); "
             f"case \"$p\" in *dboc-port=[0-9]*) p=\"${{p##*dboc-port=}}\"; p=\"${{p%%.*}}\";; *) p={int(port)};; esac; "

@@ -143,9 +143,19 @@ def client(tmp_path):
     return run
 
 
-def _load(port=3307):
+def _in_code(file, start):
+    """The command as the job writes it: the f-string of that file which starts so, with port 3307 for the server's own."""
     from dboc.mariadb import adapter
-    return f"set -o pipefail; {adapter.own_server(port, loading=True)}cat | mariadb --batch {adapter.OWN_SOCKET}"
+    from dboc.ssh import q
+    where = {"adapter": adapter, "q": q, "prim": lambda: {"port": 3307}, "me": lambda: {"port": 3307}, "source": {"port": 3307}, "d": "shop", "dbs": ["shop"]}
+    tree = ast.parse((ROOT / "dboc/mariadb" / file).read_text())
+    found = [n.value for n in ast.walk(tree) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == start and "own_server(" in ast.unparse(n.value)]
+    assert len(found) == 1
+    return eval(compile(ast.Expression(found[0]), file, "eval"), where)
+
+
+def _load(file="backup.py"):
+    return _in_code(file, "load").replace("gunzip -c", "cat")
 
 
 @pytest.mark.parametrize("how", PRINTED)
@@ -180,6 +190,29 @@ def test_the_question_itself_stays_on_the_socket(client):
     client(_load(), "3307")
     asked = client.asked().split()
     assert set(OWN) <= set(asked) and "--skip-ssl" in asked        # a server without TLS answers too
+    assert client.asked().strip().endswith("-e " + ECHO)               # with both marks: a table has a border after the number
+
+
+def test_the_seed_of_a_replica_stops_too(client):
+    assert client(_load("replication.py"), "3306")[0::2] == (1, "")
+    code, _, log = client(_load("replication.py"), "3307")
+    assert code == 0 and log.endswith("SET SESSION sql_log_bin=0;\nINSERT 1;\n")
+
+
+@pytest.mark.parametrize("file", ["backup.py", "replication.py"])
+def test_a_dump_stops_at_once_and_does_not_wait_for_input(client, tmp_path, file):
+    """Nothing is sent on standard input during a download, and it stays open: whoever reads it waits for an hour."""
+    from dboc.ssh import q
+    (tmp_path / "mariadb-dump").write_text("#!/bin/sh\necho DUMPED\n")
+    (tmp_path / "mariadb-dump").chmod(0o755)
+    for reached, code in (("3306", 1), ("3307", 0)):
+        p = subprocess.Popen(["sh", "-c", f"bash -c {q(_in_code(file, 'cmd').replace('gzip -c', 'cat'))}"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env={"PATH": f"{tmp_path}:/usr/bin:/bin", "LOG": str(tmp_path / "log"), "REACHED": reached, "PRINTED": f"dboc-port={reached}.", "LC_ALL": "C.UTF-8"})
+        try:
+            assert p.wait(timeout=10) == code
+            assert (p.stdout.read(), "할 일" in p.stderr.read().decode()) == ((b"", True) if code else (b"DUMPED\n", False))
+        finally:
+            p.kill(), p.stdin.close(), p.stdout.close(), p.stderr.close()
 
 
 def test_who_asks_first():

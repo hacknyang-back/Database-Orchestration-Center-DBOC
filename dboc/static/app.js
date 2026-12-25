@@ -1367,7 +1367,7 @@ async function viewAbout(v) {
       <div class="pillar-head"><span class="pillar-n num" aria-hidden="true">${["①", "②", "③"][i]}</span><h2>${esc(t)}</h2></div>
       <p class="pillar-kind"><span class="pillar-tag">${esc(kind)}</span> ${esc(note)}</p>
       <ul class="plain maestro-links">${links.map(([h, l]) => `<li><a href="${h}">${esc(l)}</a></li>`).join("")}</ul></section>`).join("")}</div>
-    <p class="small muted section">구축을 지원하는 구성은 <a href="#/explore">아키텍처 탐색</a>의 지원 등급에, 아직 구현하지 않은 기능은 저장소 README의 로드맵에 정리했습니다.</p>`;
+    <p class="small muted section">구축을 지원하는 구성은 <a href="#/explore">아키텍처 탐색</a>의 지원 등급에, 아직 구현하지 않은 기능은 저장소의 로드맵(docs/ROADMAP.md)에 정리했습니다.</p>`;
   const box = $("#trustbox", v);
   try {
     const T = await import("/static/trust.js");
