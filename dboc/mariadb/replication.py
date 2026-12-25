@@ -32,7 +32,7 @@ from ..secrets import generate_password
 from ..sqlexec import PasswordKept, SQLError, query, session
 from ..ssh import SSHError, q
 from ..topology import next_server_id
-from . import adapter, signins
+from . import adapter, dumpfile, signins
 from .deploy import MARKER, _steps as deploy_steps, read_marker, unfinished
 
 WAIT_GTID_S = 60
@@ -117,6 +117,49 @@ _READS_RE = re.compile(r"\s*(SELECT|SHOW|CHECKSUM|EXPLAIN|DESC|WITH)\b", re.I)
 # Root's client on the server itself. It is given SQL and nothing else, in UTF-8 (names in Korean). The client of 11.4 and later refuses a server without TLS
 # even there, unless told: own_server() finds out ($t).
 SOCKET = f"mariadb --batch --skip-column-names {adapter.OWN_SOCKET} $t --default-character-set=utf8mb4 {adapter.ONLY_SQL}"
+
+
+async def tables_of(ctx: JobContext, m: dict, dbs: list[str]) -> dict:
+    """{(database, name): it has rows of its own} on node m, views and sequences too: what a dump has to hold. Asked before the dump."""
+    out = {}
+    for d in dbs:               # one answer for each: a server can have very many tables
+        r = await admin(ctx, m, ("SELECT TABLE_NAME, TABLE_TYPE IN ('BASE TABLE','SYSTEM VERSIONED') FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s", (d,)), log=False, timeout=60)
+        out.update(((d, t), bool(int(own))) for t, own in r[0].rows)
+    return out
+
+
+async def _still_there(ctx: JobContext, m: dict, missed: list) -> dict:
+    """{(database, name): engine} of those that node m has now."""
+    out = {}
+    for d in dict.fromkeys(d for d, _ in missed):
+        names = [t for x, t in missed if x == d and t is not None]
+        for i in range(0, len(names), 500):
+            part = names[i:i + 500]
+            r = await admin(ctx, m, (f"SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s AND TABLE_NAME IN ({','.join(['%s'] * len(part))})", (d, *part)),
+                            log=False, timeout=60)
+            out.update(((d, t), engine) for t, engine in r[0].rows)
+    return out
+
+
+async def whole_dump(ctx: JobContext, m: dict, dbs: list[str], listed: dict, path) -> None:
+    """Raises StepFailed, with the names, when the dump at `path` lacks something of `listed` that is still there."""
+    gone, bare, whole = await asyncio.to_thread(dumpfile.lacks, path, dbs, listed)
+    look = ("덤프한 서버의 MariaDB 설정 파일(/root/.my.cnf, /etc/mysql)에서 [client], [mysqldump], [mariadb-dump]의 ignore-table, ignore-table-data, no-data, no-create-info, where, "
+            "result-file 같은 설정을 지우고 다시 실행하세요")
+    if not whole:
+        raise StepFailed(f"{m['host_name']}: 덤프가 끝까지 오지 않았습니다. 이 사본은 쓰지 않습니다", look)
+    now = await _still_there(ctx, m, gone + bare) if gone or bare else {}           # a table dropped in the meantime is not missed
+    gone = [x for x in gone if x[1] is None or x in now]
+    bare = [x for x in bare if x in now and now[x] not in dumpfile.ELSEWHERE]
+    said = []
+    for what, part in (("통째로 빠진 테이블·뷰", gone), ("행이 빠진 테이블", bare)):
+        if part:
+            names = [f"{d} (DB 전체)" if t is None else f"{d}.{t}" for d, t in part]
+            ctx.log("error", f"{what} {len(names)}개: " + ", ".join(names))
+            said.append(f"{what} {len(names)}개: " + ", ".join(names[:20]) + (f" 외 {len(names) - 20}개 (작업 로그에 모두 있음)" if len(names) > 20 else ""))
+    if said:
+        raise StepFailed(f"{m['host_name']}: 덤프에서 빠진 것이 있어 이 사본을 쓰지 않습니다. " + " / ".join(said),
+                         look + ". 설정이 없다면 덤프하는 동안 테이블을 지웠다 다시 만든 것일 수 있으니 한 번 더 실행하세요. S3 엔진의 테이블은 mariadb-dump가 옮기지 않습니다")
 
 
 async def _admin_over_ssh(ctx: JobContext, m: dict, sts: list) -> list:
@@ -560,11 +603,13 @@ def _add_steps(ctx: JobContext) -> list[Step]:
                 unsafe = [x for x in dbs if not adapter.SAFE_DB_RE.match(x)]
                 if unsafe:
                     raise StepFailed(f"시딩할 수 없는 DB 이름(영문/숫자/_/$ 외 문자): {unsafe}")
-                cmd = (f"set -o pipefail; {adapter.own_server(source['port'], 'mariadb-dump')}mariadb-dump {adapter.OWN_SOCKET} $t --single-transaction --gtid --master-data=2 --routines --events --triggers "
+                cmd = (f"set -o pipefail; {adapter.own_server(source['port'], 'mariadb-dump')}mariadb-dump {adapter.OWN_SOCKET} $t {dumpfile.SPEAK} --single-transaction --gtid --master-data=2 --routines --events --triggers "
                        "--hex-blob --default-character-set=utf8mb4 --databases " + " ".join(q(d) for d in dbs) + " | gzip -c")
+                listed = await tables_of(ctx, source, dbs)
                 d = await c.download(f"bash -c {q(cmd)}", dump, sudo=True)
             if d["exit"] != 0:
                 raise StepFailed(*(adapter.socket_reason(d["stderr"], source["port"]) or ("Primary 덤프 실패", d["stderr"][-800:])))
+            await whole_dump(ctx, source, dbs, listed, dump)
             # 11.8 prints the snapshot GTID as a *deferred* comment at the end of the dump: scan it all, keep the last.
             pos = None
             with gzip.open(dump, "rt", errors="replace") as f:

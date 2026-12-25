@@ -36,15 +36,17 @@ async def read_marker(ssh) -> dict | None:
 
 
 async def local_sql(ctx: JobContext, sql: str, *, log_sql: bool = True) -> str:
-    """Run SQL on the node through the local unix_socket root account (sudo mariadb), SQL via stdin."""
+    """Run SQL on the node through the local unix_socket root account (sudo mariadb), SQL via stdin. Only on the DB of this deploy: a socket= in the server's
+    option files can lead to another one."""
     ssh = await ctx.ssh()
     if log_sql:
         ctx.log("cmd", "SQL (unix_socket, stdin):\n" + sql.strip())
-    r = await ssh.run(f"mariadb --batch --skip-column-names {adapter.OWN_SOCKET}", sudo=True, input=sql, log=False, timeout=60)
+    r = await ssh.run(f"{adapter.own_server(ctx.params['port'])}mariadb --batch --skip-column-names {adapter.OWN_SOCKET} $t {adapter.ONLY_SQL}",
+                      sudo=True, input=sql, log=False, timeout=60)
     if r.stdout.strip():
         ctx.log("out", r.stdout.rstrip())
     if not r.ok:
-        raise StepFailed(f"로컬 SQL 실행 실패: {r.stderr.strip()[-400:]}")
+        raise StepFailed(*(adapter.socket_reason(r.stderr, ctx.params["port"]) or (f"로컬 SQL 실행 실패: {r.stderr.strip()[-400:]}",)))
     return r.stdout
 
 
@@ -286,7 +288,10 @@ def _steps(ctx: JobContext) -> list[Step]:
         r = await ssh.run("systemctl is-active mariadb", log=False)
         active = r.stdout.strip() == "active"
         if active and not ctx.data.get("config_changed"):
-            live = await local_sql(ctx, "SELECT @@server_id, @@bind_address, @@port;", log_sql=False)
+            try:
+                live = await local_sql(ctx, "SELECT @@server_id, @@bind_address, @@port;", log_sql=False)
+            except StepFailed:
+                live = ""           # another DB answers, or none: this service is started again, and the next step says why it cannot go on
             want = f"{p['server_id']}\t{p['bind_address']}\t{p['port']}"
             if live.strip() == want:
                 return "실행 중·설정 반영됨 (변경 없음)"
