@@ -17,9 +17,11 @@ CLIENT = b"\x7fELF _mysql_client_plugin_declaration_ \xff"
 
 
 class Box:
-    """A server's plugin folder. mariadb and systemctl are stand-ins, all else is what the server has."""
+    """A server's plugin folder. systemctl and the option files are stand-ins, and stat says that root owns what this test has made (`others`: another account
+    does), all else is what the server has."""
     def __init__(self, tmp):
         self.dir, self.bin, self.adm, self.pid = tmp / "plugin", tmp / "bin", tmp / "adm", 0
+        self.tmp, self.others = tmp, set()
         for d in (self.dir, self.bin, self.adm):
             d.mkdir()
         (self.adm / "diversions").touch()
@@ -28,16 +30,25 @@ class Box:
             (tmp / "real" / f"{n}.so").write_bytes(CLIENT)
             (self.dir / f"{n}.so").symlink_to(f"../real/{n}.so")        # as Ubuntu has them
         (self.dir / "server_audit.so").write_bytes(b"\x7fELF no client \xff")
-        self.real, self.tell, self.conf, self.std = tmp / "real", None, None, self.dir     # plugin_dir as the running server and as its option files say it; the folder of the package
+        self.real, self.conf, self.std = tmp / "real", None, self.dir        # plugin_dir of the option files; the folder of the package
+        for f in (tmp, *tmp.rglob("*")):
+            if not f.is_symlink():
+                f.chmod(0o755 if f.is_dir() else 0o644)
 
-    def run(self, script=signins.SCRIPT):
-        script = script.replace(signins.PLUGIN_DIR, str(self.std))
-        for name, text in (("mariadb", f"echo {self.tell or self.std}/" if self.pid else "exit 1"), ("my_print_defaults", f"echo --plugin-dir={self.conf}" if self.conf else "exit 0"), ("systemctl", f'case "$*" in *MainPID*) echo MainPID={self.pid};; *) echo ActiveEnterTimestamp=Fri;; esac')):
+    def run(self, script=None):
+        script = (script or signins.MOVE).replace(signins.PLUGIN_DIR, str(self.std))
+        above = "|".join(map(str, self.tmp.parents))
+        for name, text in (("mariadb", f"touch {self.tmp}/asked; echo {self.dir}/"), ("my_print_defaults", f"echo '--plugin-dir={self.conf}'" if self.conf else "exit 0"),
+                           ("systemctl", f'case "$*" in *MainPID*) echo MainPID={self.pid};; *) echo ActiveEnterTimestamp=Fri;; esac'),
+                           ("stat", f"""for f; do :; done
+echo "$f" >>{self.tmp}/looked
+case $f in {above}) echo 0:drwxr-xr-x; exit;; {"|".join(f"'{o}'" for o in self.others) or "-"}) as=999;; *) as=0;; esac
+/usr/bin/stat "$@" | sed "s/^{os.getuid()}:/$as:/" """)):
             (self.bin / name).write_text(f"#!/bin/sh\n{text}\n")
             (self.bin / name).chmod(0o755)
         r = subprocess.run(["sh", "-s"], input=script, capture_output=True, text=True,
                            env={"PATH": f"{self.bin}:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "DPKG_ADMINDIR": str(self.adm)})
-        assert r.stderr == ""
+        assert r.stderr == "" and not (self.tmp / "asked").exists()         # root asks the running server nothing
         return dict(l.split("=", 1) for l in r.stdout.splitlines())
 
     def there(self):
@@ -48,12 +59,14 @@ class Box:
 def box(tmp_path):
     if not shutil.which("dpkg-divert"):
         pytest.skip("not a Debian or Ubuntu system")
-    return Box(tmp_path)
+    old = os.umask(0o022)       # as root has it
+    yield Box(tmp_path)
+    os.umask(old)
 
 
 def test_script_puts_every_sign_in_aside_that_may_show_the_password(box):
     out = box.run()
-    assert out == {"dir": str(box.dir), "dirs": f"{box.dir}:", "left": "", "since": "Fri", "pid": "0", "loaded": "", "done": "1"}
+    assert out == {"dirs": f"{box.dir}:", "left": "", "since": "Fri", "pid": "0", "loaded": "", "done": "1"}
     assert [n for n in box.there() if n.endswith(".so")] == ["client_ed25519.so", "parsec.so", "server_audit.so"]
     assert (box.dir / "dialog.so.dboc-off").read_bytes() == CLIENT
     before = box.there()
@@ -119,24 +132,107 @@ def test_collector_sees_the_same_without_root(box):
 
 
 def test_script_and_collector_look_at_the_same_folders(box, tmp_path):
-    """plugin_dir is another one: both are done, and the collector finds nothing that the job has left."""
+    """The option files name another one: both are done, and the collector finds nothing that the job has left."""
     other = tmp_path / "other"
     shutil.copytree(box.dir, other, symlinks=True)
-    box.std, box.tell, box.pid = tmp_path / "nothing", str(other), os.getpid()
-    out = box.run()
-    assert out["dir"].rstrip("/") == str(other) and out["left"] == "" and not (other / "dialog.so").exists() and (box.dir / "dialog.so").is_symlink()
-    box.std, box.conf = box.dir, str(other)
+    box.conf = f"{other}/"
     assert "dialog" in box.run(signins.COLLECT)[signins.LEFT].split()
     out = box.run()
-    assert out["left"] == "" and box.run(signins.COLLECT)[signins.LEFT] == ""
+    assert out["dirs"] == f"{other}:{box.dir}:" and out["left"] == "" and not (other / "dialog.so").exists() and not (box.dir / "dialog.so").exists()
+    assert box.run(signins.COLLECT)[signins.LEFT] == ""
     (other / "dialog.so").write_bytes(CLIENT)
     assert box.run(signins.COLLECT)[signins.LEFT].split() == ["dialog"]
 
 
-def test_script_does_not_guess_the_folder_of_a_running_server(box):
-    box.pid, box.tell = os.getpid(), "ERROR"
+def _untouched(box, before):
+    return box.there() == before and (box.adm / "diversions").read_text() == ""
+
+
+def test_looking_changes_nothing(box):
+    before = box.there()
+    out = box.run(signins.LOOK)
+    assert out == {"dirs": f"{box.dir}:", "pid": "0", "done": "look"} and _untouched(box, before)
+
+
+@pytest.mark.parametrize("wrong, says", [
+    ("folder others write", "쓸 수 있음"), ("folder group writes", "쓸 수 있음"), ("folder of another", "root가 아님"), ("folder is a link", "링크"),
+    ("parent others write", "쓸 수 있음"), ("parent of another", "root가 아님"), ("parent is a link", "링크"),
+    ("dots", "경로"), ("a space", "경로"), ("not a folder", "폴더가 아니")])
+def test_script_touches_nothing_when_another_account_could_change_a_folder(box, tmp_path, wrong, says):
+    """One wrong folder is enough: the right one is left alone too."""
+    up, d = tmp_path / "up", tmp_path / "up" / "plug"
+    up.mkdir(mode=0o755)
+    shutil.copytree(box.dir, d, symlinks=True)
+    up.chmod(0o755), d.chmod(0o755)
+    box.conf = d
+    if wrong.endswith("write") or wrong.endswith("writes"):
+        (up if "parent" in wrong else d).chmod(0o757 if "others" in wrong else 0o775)
+    elif wrong.endswith("of another"):
+        box.others.add(up if "parent" in wrong else d)
+    elif wrong == "folder is a link":
+        box.conf = tmp_path / "link"
+        box.conf.symlink_to(d)
+    elif wrong == "parent is a link":
+        (tmp_path / "link").symlink_to(up)
+        box.conf = tmp_path / "link" / "plug"
+    elif wrong == "dots":
+        box.conf = f"{up}/../up/plug"
+    elif wrong == "a space":
+        box.conf = f"{up}/a b"
+    else:
+        box.conf = up / "file"
+        box.conf.write_text("")
+    before, there = box.there(), sorted(p.name for p in d.iterdir())
+    for script in (signins.LOOK, signins.MOVE):
+        out = box.run(script)
+        assert "done" not in out and says in out["error"] and out["todo"], out
+        assert _untouched(box, before) and sorted(p.name for p in d.iterdir()) == there
+
+
+@pytest.mark.parametrize("name", ["dialog.so.dboc-off", "pam_unix.so.dboc-off-1766600000", "dialog.so.dpkg-divert.tmp", "dialog.so.dboc-off.dpkg-divert.tmp", "new.so"])
+def test_what_another_account_has_left_in_the_folder_leads_root_nowhere(box, tmp_path, name):
+    """The folder belonged to mysql once, and what it put there is still there."""
+    victim, system = tmp_path / "shadow", tmp_path / "security"
+    victim.write_text("important\n")
+    system.mkdir()
+    (box.dir / name).symlink_to(system if "off-" in name or name.endswith("off") else victim)
+    box.others.add(box.dir / name)
+    before = box.there()
     out = box.run()
-    assert "done" not in out and "묻지 못함" in out["error"] and (box.dir / "dialog.so").exists()
+    assert "done" not in out and "root가 만들지 않은 파일" in out["error"] and _untouched(box, before)
+    assert victim.read_text() == "important\n" and list(system.iterdir()) == []
+
+
+def test_a_link_where_dpkg_writes_is_never_followed(box, tmp_path):
+    victim = tmp_path / "shadow"
+    victim.write_text("important\n")
+    (box.dir / "dialog.so.dpkg-divert.tmp").symlink_to(victim)
+    assert "done" not in box.run() and victim.read_text() == "important\n"
+
+
+def test_folders_are_looked_at_from_the_top(box):
+    """Only then does what has passed stay true: nobody but root can replace a folder in a folder that only root may change."""
+    box.run(signins.LOOK)
+    looked = (box.tmp / "looked").read_text().splitlines()
+    want = [str(p) for p in reversed((box.dir / "x").parents)]
+    assert looked[:len(want)] == want
+
+
+def test_a_folder_that_is_not_there_is_left_out(box, tmp_path):
+    box.conf = tmp_path / "none" / "plugin"
+    out = box.run()
+    assert out["done"] == "1" and out["left"] == "" and not (box.dir / "dialog.so").exists()
+
+
+def test_an_unknown_plugin_is_registered_when_dpkg_works_again(box):
+    broken = box.bin / "dpkg-divert"
+    broken.write_text("#!/bin/sh\necho broken >&2; exit 2\n")
+    broken.chmod(0o755)
+    box.run()
+    assert not (box.dir / "gssapi_new.so").exists()
+    broken.unlink()
+    out = box.run()
+    assert out["done"] == "1" and "loose" not in out and f"{box.dir}/gssapi_new.so\n" in (box.adm / "diversions").read_text()
 
 
 @pytest.mark.parametrize("how", ["moved back by hand", "stopped before the file was moved"])
@@ -171,15 +267,6 @@ def test_a_file_name_cannot_speak_for_the_script(box):
     assert out["left"] == "" and out["done"] == "1" and [n for n in box.there() if n.endswith(".so")] == ["client_ed25519.so", "parsec.so", "server_audit.so"]
 
 
-def test_the_collector_does_not_call_a_folder_clean_that_it_cannot_read(box, tmp_path):
-    if os.geteuid() == 0:
-        pytest.skip("root")
-    box.dir.chmod(0o311)
-    out = box.run(signins.COLLECT)
-    box.dir.chmod(0o755)
-    assert out == {signins.LEFT: "", signins.UNREAD: "1"} and signins.UNREAD not in box.run(signins.COLLECT)
-
-
 # ---- jobs (stand-in servers) ----------------------------------------------------------------------------
 
 def _before(lab, *names):
@@ -189,12 +276,12 @@ def _before(lab, *names):
 
 
 def _said(lab):
-    return [(a["host"], a["what"], a["action"]) for a in lab.alerts() if "비밀번호 보호" in a["what"]]
+    return [(a["host"], a["why"], a["action"]) for a in lab.alerts() if a["what"] == "복제 비밀번호가 보호되지 않음"]
 
 
 def test_servers_of_an_earlier_version_are_shown_until_the_job_ran(lab):
-    lab.cluster()
-    assert _said(lab) == []                 # not read yet
+    lab.cluster(guarded=False)
+    assert [h for h, *_ in _said(lab)] == ["db-02", "db-03"]        # nobody has looked yet
     _before(lab, "db-01", "db-02", "db-03")
     assert [h for h, *_ in _said(lab)] == ["db-02", "db-03"]
     pids = [n.pid for n in lab.n.values()]
@@ -205,7 +292,7 @@ def test_servers_of_an_earlier_version_are_shown_until_the_job_ran(lab):
 
 
 def test_one_server_that_is_away_or_cannot_be_changed_does_not_keep_the_others(lab):
-    lab.cluster()
+    lab.cluster(guarded=False)
     _before(lab, "db-02", "db-03")
     lab.n["db-01"].ssh_up, lab.n["db-02"].disk_ro = False, True
     j = lab.go("repl-guard", cluster_id=lab.cid)
@@ -215,15 +302,15 @@ def test_one_server_that_is_away_or_cannot_be_changed_does_not_keep_the_others(l
 
 
 def test_a_server_that_has_loaded_one_is_shown_until_it_started_again(lab):
-    lab.cluster()
+    lab.cluster(guarded=False)
     n = lab.n["db-02"]
     n.loaded = ["dialog"]
     j = lab.go("repl-guard", cluster_id=lab.cid)
     assert j["status"] == "failed" and "다시 시작" in str(j["result"]) + j["log"]
     state = lambda: signins.record(lab.svc.db, lab.hid["db-02"], "systemd_mariadb", {"MainPID": str(n.pid), "ActiveEnterTimestamp": f"t{n.pid}"})
     state()
-    [(host, what, todo)] = _said(lab)
-    assert host == "db-02" and "끝나지 않음" in what and "다시 시작" in todo
+    [(host, why, todo)] = _said(lab)
+    assert host == "db-02" and "이미 읽어 들였습니다" in why and "다시 시작" in todo
     n.restart()
     n.channel.update(io="Yes", sql="Yes")
     state()
@@ -232,7 +319,7 @@ def test_a_server_that_has_loaded_one_is_shown_until_it_started_again(lab):
 
 @pytest.mark.parametrize("ssh_up", [True, False])
 def test_switchover_protects_the_servers_it_points_and_is_not_stopped_by_it(lab, ssh_up):
-    lab.cluster()
+    lab.cluster(guarded=False)
     lab.n["db-03"].ssh_up = ssh_up
     j = lab.switchover("db-02")
     assert j["status"] == "succeeded", j
@@ -243,7 +330,7 @@ def test_switchover_protects_the_servers_it_points_and_is_not_stopped_by_it(lab,
 
 
 def test_a_server_that_comes_back_gets_no_password_without_it(lab):
-    lab.cluster()
+    lab.cluster(guarded=False)
     lab.n["db-03"].loaded, lab.n["db-03"].channel = ["dialog"], None
     j = lab.go("rejoin", cluster_id=lab.cid, service_id=lab.sid["db-03"])
     assert j["status"] == "failed" and not [x for x in lab.w.trace if "CHANGE MASTER" in str(x)], j
@@ -260,21 +347,21 @@ def test_only_for_replication_that_dboc_runs(lab):
 
 
 def test_over_http(lab):
-    lab.cluster()
+    lab.cluster(guarded=False)
     r = lab.api("POST", f"/api/clusters/{lab.cid}/repl-guard", {})
     assert r.status_code == 200 and lab.job(r.json()["id"])["status"] == "awaiting-approval"
     assert "dpkg-divert" in str(lab.job(r.json()["id"])["plan"])
 
 
 def test_a_server_that_is_down_is_not_called_protected(lab):
-    lab.cluster()
+    lab.cluster(guarded=False)
     lab.n["db-03"].up = False
     j = lab.go("repl-guard", cluster_id=lab.cid)
-    assert j["status"] == "failed" and "꺼져 있어" in j["log"] + str(j["result"]) and lab.n["db-02"].plugins == []
+    assert j["status"] == "failed" and "꺼져 있어" in j["log"] + str(j["result"]) and lab.n["db-02"].plugins == [] and lab.n["db-03"].plugins
 
 
 def test_a_role_change_goes_on_when_the_finding_cannot_be_stored(lab, monkeypatch):
-    lab.cluster()
+    lab.cluster(guarded=False)
 
     def full(*_):
         raise sqlite3.OperationalError("database is locked")
@@ -284,25 +371,42 @@ def test_a_role_change_goes_on_when_the_finding_cannot_be_stored(lab, monkeypatc
 
 
 def test_files_that_a_package_update_would_bring_back_are_not_called_protected(lab, monkeypatch):
-    lab.cluster()
+    lab.cluster(guarded=False)
     put = fakes.Ssh._put_aside
     monkeypatch.setattr(fakes.Ssh, "_put_aside", lambda self: put(self).replace("done=1", "loose=dialog\ndone=1"))
     j = lab.go("repl-guard", cluster_id=lab.cid)
     assert j["status"] == "failed" and "업데이트하면 돌아옵니다" in j["log"] + str(j["result"])
 
 
-def test_a_folder_that_the_collector_cannot_read_counts_as_open_until_the_job_ran(lab):
-    lab.cluster()
-    look = lambda: signins.seen(lab.svc.db, lab.hid["db-02"], {signins.LEFT: "", signins.UNREAD: "1"})
-    look()
-    assert [h for h, *_ in _said(lab)] == ["db-02"]
-    assert lab.go("repl-guard", cluster_id=lab.cid)["status"] == "succeeded"
-    look()
-    assert _said(lab) == []
+def test_what_the_job_has_found_stays_until_it_runs_again(lab):
+    """The collector is not root. That it sees nothing does not mean that nothing is there."""
+    lab.cluster(guarded=False)
+    n = lab.n["db-02"]
+    n.unsafe = "/srv/plugins: 다른 계정이 쓸 수 있음"
+    j = lab.go("repl-guard", cluster_id=lab.cid)
+    assert j["status"] == "failed" and n.plugins and lab.n["db-03"].plugins == []
+    signins.seen(lab.svc.db, lab.hid["db-02"], {signins.LEFT: ""})
+    [(host, why, todo)] = _said(lab)
+    assert host == "db-02" and "/srv/plugins" in why and "chown" in todo
+    n.unsafe = None
+    assert lab.go("repl-guard", cluster_id=lab.cid)["status"] == "succeeded" and _said(lab) == []
+
+
+@pytest.mark.parametrize("says", ["/tmp/evil/", "/usr/lib/mysql/plugin/../../evil", "plugin", None, "/x\nleft="])
+def test_the_folder_that_the_running_server_names_is_only_compared(lab, says):
+    lab.cluster(guarded=False)
+    n = lab.n["db-02"]
+    n.plugin_dir = says
+    j = lab.go("repl-guard", cluster_id=lab.cid)
+    assert j["status"] == "failed" and n.plugins and lab.n["db-03"].plugins == []        # not touched
+    [(host, why, todo)] = _said(lab)
+    assert host == "db-02" and "답한 폴더" in why and "plugin_dir" in todo and "\n" not in why
+    assert not [x for x in lab.w.trace if "db-02" in str(x) and "put sign-ins aside" in str(x)]
+    assert not [x for x in lab.w.trace if "evil" in str(x)]                              # the script never hears of it
 
 
 def test_an_error_that_nobody_foresaw_stops_no_role_change_and_no_other_server(lab, monkeypatch):
-    lab.cluster()
+    lab.cluster(guarded=False)
     put = signins.put_aside
 
     async def broken(ctx, m):
@@ -314,10 +418,3 @@ def test_an_error_that_nobody_foresaw_stops_no_role_change_and_no_other_server(l
     assert j["status"] == "failed" and "db-03: 예상하지 못한 오류(BrokenPipeError)" in j["log"] + str(j["result"]) and lab.n["db-02"].plugins == []
     j = lab.switchover("db-02")
     assert j["status"] == "succeeded" and "BrokenPipeError" in j["log"] and "geheim" not in j["log"], j
-
-
-def test_the_hint_names_the_login_when_mariadb_could_not_be_asked(lab, monkeypatch):
-    lab.cluster()
-    monkeypatch.setattr(fakes.Ssh, "_put_aside", lambda self: "error=실행 중인 MariaDB에 플러그인 폴더를 묻지 못함\ntodo=이 서버에서 sudo mariadb로 접속되는지 확인하고\n")
-    j = lab.go("repl-guard", cluster_id=lab.cid)
-    assert j["status"] == "failed" and "sudo mariadb로 접속되는지 확인하고 다시 실행하세요" in j["log"] + str(j["result"])

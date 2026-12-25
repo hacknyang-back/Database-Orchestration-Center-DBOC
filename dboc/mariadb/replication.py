@@ -114,6 +114,11 @@ async def admin(ctx: JobContext, m: dict, statements, *, log: bool = True, timeo
 _READS_RE = re.compile(r"\s*(SELECT|SHOW|CHECKSUM|EXPLAIN|DESC|WITH)\b", re.I)
 
 
+# Root's client on the server itself. Whatever its option files say, it talks SQL over the socket, in UTF-8 (names in Korean). The client of 11.4 and later refuses a server without TLS
+# even there, unless told.
+SOCKET = "mariadb --batch --skip-column-names --protocol=socket --skip-ssl --default-character-set=utf8mb4 --binary-mode --local-infile=0"
+
+
 async def _admin_over_ssh(ctx: JobContext, m: dict, sts: list) -> list:
     """Statements with a password for a server whose certificate is not verified (it has no TLS, for example): by way of its own socket. They give no result,
     so whoever asked for one is told, instead of getting an empty answer."""
@@ -123,8 +128,7 @@ async def _admin_over_ssh(ctx: JobContext, m: dict, sts: list) -> list:
     ctx.log("warn", f"{m['host_name']}: DB 접속의 인증서를 확인하지 못해, 비밀번호가 든 문장은 TCP 대신 SSH(호스트 키 고정)로 실행합니다")
     text = "".join((s[0] % tuple(adapter.sql_quote(v) for v in s[1]) if isinstance(s, tuple) else s) + ";\n" for s in sts)
     async with await ctx.engine.ssh.connect(host_row(ctx.db, m["host_id"])) as c:
-        # the socket and nothing else, whatever its option files say; the client of 11.4 and later refuses a server without TLS even there, unless told
-        r = await c.run("mariadb --batch --skip-column-names --protocol=socket --skip-ssl", sudo=True, input=text, log=False, timeout=60)
+        r = await c.run(SOCKET, sudo=True, input=text, log=False, timeout=60)
     if not r.ok:
         raise StepFailed(f"{m['host_name']} SQL 실패(SSH): {ctx._clean(r.stderr.strip()[-400:])}")
     return []
@@ -827,9 +831,10 @@ async def _guard_plan(ctx: JobContext) -> dict:
     ms = members(ctx.db, cl["id"])
     return {"summary": f"{cl['name']}: Primary인 척하는 서버에 복제 계정의 비밀번호를 그대로 보내지 않게 함",
             "changes": [{"kind": "file", "path": f"{signins.PLUGIN_DIR}/<이름>.so", "detail": f"{m['host_name']}: 비밀번호를 그대로 보내는 로그인 플러그인({', '.join(signins.SHOWING)})을 "
-                                                                                          "dpkg-divert로 <이름>.so.dboc-off로 옮김. 패키지를 업데이트해도 유지됨. plugin_dir을 바꿨다면 그 폴더에서도 함"} for m in ms],
+                                                                                          "dpkg-divert로 <이름>.so.dboc-off로 옮김. 패키지를 업데이트해도 유지됨. 설정 파일의 plugin_dir도 함"} for m in ms],
             "data_impact": "없음", "downtime": "없음 (MariaDB를 다시 시작하지 않고 복제도 멈추지 않음)",
-            "notes": ["dboc_repl은 이 방식을 쓰지 않으므로 복제에는 영향이 없습니다. 서버의 mariadb, mariadb-dump 명령은 다른 폴더를 씁니다.",
+            "notes": ["플러그인 폴더와 상위 폴더를 root만 바꿀 수 있을 때만 옮깁니다. 하나라도 아니면 그 서버는 손대지 않고 '보호되지 않음'과 이유, 할 일을 보여 줍니다.",
+                      "dboc_repl은 이 방식을 쓰지 않으므로 복제에는 영향이 없습니다. 서버의 mariadb, mariadb-dump 명령은 다른 폴더를 씁니다.",
                       "이 MariaDB가 FEDERATED나 Spider 테이블로 PAM 계정에 접속한다면 그 접속은 되지 않게 됩니다.",
                       "되돌리려면 서버에서 dpkg-divert --local --rename --remove <파일>을 실행하세요."]}
 

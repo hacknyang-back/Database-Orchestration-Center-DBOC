@@ -376,6 +376,12 @@ def test_a_statement_that_reads_is_never_answered_with_nothing():
             asyncio.run(replication._admin_over_ssh(ctx, {"host_name": "db-01"}, ["SET @a=1", sql]))
 
 
+def test_how_the_client_is_started():
+    """The copy of an account arrives as it was, a name in Korean included. Seen with the client of 11.8.10."""
+    flags = replication.SOCKET.split()
+    assert {"--binary-mode", "--local-infile=0", "--default-character-set=utf8mb4", "--protocol=socket"} <= set(flags)
+
+
 @pytest.mark.parametrize("channel", [True, False])
 def test_without_ssh_only_a_replica_that_has_the_account_already_changes_its_source(monkeypatch, channel):
     sent = []
@@ -417,6 +423,7 @@ def test_hashes_of_passwords_go_over_ssh_too(server, ctl, monkeypatch):  # noqa:
             pass
 
         async def run(self, command, *, input, **_):
+            assert command == (replication.SOCKET if "sql_log_bin" in input else command)
             said.append(input)
             return CommandResult(command, 0, "", "", 0)
 
