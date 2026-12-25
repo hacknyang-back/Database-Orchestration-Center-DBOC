@@ -86,6 +86,27 @@ def test_a_failed_load_can_be_undone_by_following_the_instructions(lab, names, m
     assert all(orders(lab, n) == [1, 2, 3, 4] for n in names) and lab.w.writers() == ["db-01"]
 
 
+def test_a_socket_of_another_server_stops_the_restore_before_the_writes_are(lab):
+    """It stopped at the load: the writes stayed closed, and the message spoke of data that may have changed in part."""
+    lab.cluster()
+    b = verified_backup(lab)
+    lab.n["db-01"].socket_port = 3310
+    j = lab.go("restore", backup_id=b)
+    assert j["status"] == "failed" and "포트 3310의 DB" in j["error"] and "일부만" not in j["log"] and lab.w.writers() == ["db-01"], j
+    assert not lab.svc.db.one("SELECT 1 FROM backups WHERE purpose='pre-restore'") and orders(lab) == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("port", ["3310", "none"])
+def test_a_load_that_was_not_begun_is_not_called_half_done(lab, port):
+    """The option file changed between the check and the load."""
+    lab.cluster()
+    b = verified_backup(lab)
+    lab.w.fault("call", node=lab.n["db-01"], match="read_only=ON", call=lambda: setattr(lab.n["db-01"], "socket_port", port))
+    j = lab.go("restore", backup_id=b)
+    assert j["status"] == "failed" and "보내거나 받지 않았습니다" in j["error"] and "일부만" not in str(j) and "데이터를 바꾸기 전에" in str(j), j
+    assert orders(lab) == [1, 2, 3, 4]
+
+
 def test_a_replica_that_breaks_during_the_load_still_fails_the_restore(lab):
     lab.cluster()
     b = verified_backup(lab)

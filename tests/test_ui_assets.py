@@ -1,5 +1,6 @@
-"""L0 checks for the HADS design pass and the run/install scripts (no network, no DB nodes, nothing started)."""
+"""L0 checks for the shared design files (HSF), the four designs and the run/install scripts (no network, no DB nodes, nothing started)."""
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -17,41 +18,87 @@ def sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def test_vendored_hads_files_are_unmodified():
-    lines = (HN / "SHA256SUMS").read_text().splitlines()
-    assert len(lines) >= 15
-    for line in lines:
-        digest, name = line.split("  ", 1)
-        assert sha(HN / name) == digest, f"HADS file changed: {name} (update from the LAC source, not by hand)"
-    assert (HN / "VERSION").read_text().strip() == "1.0.0"
+def test_shared_foundation_files_are_the_released_ones():
+    """hn/ is a copy of HackNyang Shared Foundation 1.3.0. The lock file is the package's own; the digests of the three files every page
+    loads are written here as well, so that a file and the lock changed together still show."""
+    lock = json.loads((HN / "hn-foundation.lock.json").read_text())
+    assert lock["version"] == "1.3.0" == (HN / "dist/VERSION").read_text().strip()
+    assert lock["commit"] == "750bc0de5e115c7e5000efde52b4ac99fc3c22e4"
+    for name, digest in lock["files"].items():
+        assert sha(HN / name) == digest, f"shared file changed: {name} (take a new release of the foundation, not an edit)"
+    on_disk = {str(p.relative_to(HN)) for p in HN.rglob("*") if p.is_file()}
+    assert on_disk == set(lock["files"]) | {"hn-foundation.lock.json", "PROVENANCE.md"}
+    for name, start in (("dist/hn-boot.js", "4fd1afdf04ceb9e4"), ("dist/hn-foundation.js", "721aa0e20e2a3ddb"), ("dist/hn-foundation.css", "895527c1ac0ded73")):
+        assert lock["files"][name].startswith(start), name
 
 
-def test_hads_licences_and_provenance_present():
-    for f in ("LICENSE", "NOTICE.LAC", "LICENSES.md", "PROVENANCE.md", "fonts/LICENSE.Pretendard.txt", "fonts/LICENSE.JetBrainsMono.txt"):
+def test_shared_foundation_licences_and_provenance_present():
+    for f in ("LICENSE", "NOTICE", "PROVENANCE.md", "fonts/LICENSE.Pretendard.txt", "fonts/LICENSE.JetBrainsMono.txt"):
         assert (HN / f).stat().st_size > 100, f
     assert "SIL OPEN FONT LICENSE" in (HN / "fonts/LICENSE.Pretendard.txt").read_text().upper()
     notice = (ROOT / "NOTICE").read_text()
-    assert "Pretendard" in notice and "JetBrains Mono" in notice and "Apache" in notice
+    assert "Shared Foundation" in notice and "Pretendard" in notice and "JetBrains Mono" in notice and "Apache" in notice
 
 
 def test_dboc_brand_file_only_sets_brand_slots():
-    css = re.sub(r"/\*.*?\*/", "", (HN / "css/brands/dboc.css").read_text(), flags=re.S)
+    css = re.sub(r"/\*.*?\*/", "", (STATIC / "dboc.brand.css").read_text(), flags=re.S)
     names = set(re.findall(r"(--[a-z0-9-]+)\s*:", css))
-    assert names and all(n.startswith(("--hn-brand", "--dboc-")) for n in names), names
-    # the brand never redefines a state colour
-    assert not re.search(r"--hn-(ok|warn|err|info)\b", css)
+    assert names == {"--hn-brand", "--hn-brand-strong", "--hn-brand-soft", "--hn-brand-text", "--hn-brand-ring"}
+
+
+LOOK = {"data-hn-prefix": "dboc", "data-hn-theme-key": "dboc_theme", "data-hn-design": "classic",
+        "data-hn-skins": "/static/hn/dist/skins/{}.css?v=1.3.0 /static/skins/{}.css"}
+
+
+def test_the_pages_open_in_classic_and_keep_the_saved_brightness():
+    """Classic is the design closest to 1.2.x. The brightness stays under the key 1.x used (dboc_theme). The two tags of the console must say
+    the same, or the first paint and the page would not agree."""
+    for page, tags in (("index.html", 2), ("trust.html", 1)):
+        found = re.findall(r"<script[^>]*data-hn-prefix[^>]*>", (STATIC / page).read_text())
+        assert len(found) == tags, page
+        for tag in found:
+            assert {k: v for k, v in re.findall(r'(data-hn-[a-z-]+)="([^"]*)"', tag)} == LOOK, page
+    assert 'localStorage.setItem("dboc_theme", t)' in (STATIC / "trust-public.js").read_text()
+
+
+def test_a_design_is_loaded_only_by_those_who_chose_it():
+    """클래식 and 엠버 need no file of their own; 아레나 and 한 화면 are one shared and one DBOC file each, named nowhere in the page itself."""
+    assert sorted(p.name for p in (STATIC / "skins").iterdir()) == ["arena.css", "dense.css"]
+    for page in ("index.html", "trust.html"):
+        assert not re.search(r'<link[^>]*skins', (STATIC / page).read_text()), page
+    for name in ("arena", "dense"):
+        css = re.sub(r"/\*.*?\*/", "", (STATIC / f"skins/{name}.css").read_text(), flags=re.S)
+        assert len(css) < 6000 and f':root[data-skin="{name}"]' in css and "url(" not in css and "@import" not in css
+        assert css.count("{") == css.count("}")
+        assert not re.search(r"--hn-(ok|warn|err|info)(-[a-z]+)?\s*:", css), "a state means the same in every design"
+    assert "data-skin=\"arena\"" not in (STATIC / "app.css").read_text()
+
+
+def test_the_menu_holds_every_page_and_the_frame_is_the_shared_one():
+    js = (STATIC / "app.js").read_text()
+    nav = js[js.index("const NAV = ["):js.index("\n];", js.index("const NAV = ["))]
+    pages = re.findall(r'\["(\w+)", "[^"]+"\]', nav)
+    table = js[js.index("const routes = {"):js.index("\n};", js.index("const routes = {"))]
+    routes = set(re.findall(r"(\w+): (?:view\w+|explorer|\(v)", table))
+    assert len(pages) == len(set(pages)) and set(pages) == routes - {"hosts"}, "a server's page is reached from 서버"
+    icons = js[js.index("const ICON = {"):js.index("\n};", js.index("const ICON = {"))]
+    assert all(f"\n  {p}: " in icons for p in pages)
+    assert "HN.createShell(" in js and "main: $(\"#page\")" in js
+    assert '<main id="page"><div id="view"' in (STATIC / "index.html").read_text(), "the frame needs an element that stays; route() replaces #view"
 
 
 def test_official_card_unchanged():
     assert sha(STATIC / "brand/hacknyang-dboc-maestro.webp") == OFFICIAL_CARD_SHA256
 
 
+CSS_ORDER = ["hn/dist/hn-fonts.css", "hn/dist/hn-foundation.css", "/static/dboc.brand.css", "/static/app.css"]
+
+
 def test_index_load_order_and_csp_rules():
     html = (STATIC / "index.html").read_text()
-    order = ["hn/css/hn-fonts.css", "hn/css/hn-tokens.css", "hn/css/brands/dboc.css", "hn/css/hn-components.css", "/static/app.css"]
-    pos = [html.index(x) for x in order]
-    assert pos == sorted(pos), "HADS load order: fonts → tokens → brand → components → product CSS"
-    assert html.index("hn/js/hn-theme.js") < html.index("/static/theme.js")
+    pos = [html.index(x) for x in CSS_ORDER]
+    assert pos == sorted(pos), "load order: fonts → foundation → brand → product CSS"
+    assert html.index("hn/dist/hn-boot.js") < pos[0] < html.index("hn/dist/hn-foundation.js") < html.index("/static/app.js")
     assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", html), "inline <script> is blocked by the CSP"
     for f in ("index.html", "trust.html", "app.js", "explorer.js", "proxy.js", "trust.js", "trust-public.js"):
         assert not re.search(r"""\sstyle\s*=\s*["'`$]""", (STATIC / f).read_text()), f"style= attribute in {f} (CSP style-src 'self')"
@@ -59,11 +106,21 @@ def test_index_load_order_and_csp_rules():
         assert (STATIC / ref).is_file(), ref
 
 
-def test_versioned_index_covers_hads_assets():
-    from dboc.app import _versioned_index
-    html = _versioned_index()
-    for n in ("hn/css/hn-tokens.css", "hn/css/brands/dboc.css", "hn/css/hn-components.css", "hn/js/hn-theme.js", "app.css", "app.js"):
+def test_versioned_index_covers_the_design_files(monkeypatch, tmp_path):
+    import shutil
+    from dboc import app
+    html = app._versioned_index()
+    for n in ("hn/dist/hn-boot.js", "hn/dist/hn-foundation.js", "hn/dist/hn-foundation.css", "hn/dist/hn-fonts.css", "dboc.brand.css", "app.css", "app.js"):
         assert re.search(rf'"/static/{re.escape(n)}\?v=[0-9a-f]{{12}}"', html), n
+    # the files of a chosen design are asked for by the browser itself: their address changes with their content too
+    seen = set(re.findall(r'/static/skins/\{\}\.css\?v=([0-9a-f]{12})"', html))
+    assert len(seen) == 1 and html.count("/static/skins/{}.css?v=") == 2
+    shutil.copytree(STATIC, tmp_path / "static", ignore=shutil.ignore_patterns("fonts"))
+    monkeypatch.setattr(app, "STATIC", tmp_path / "static")
+    monkeypatch.setattr(app, "_INDEX_CACHE", {})
+    with open(tmp_path / "static/skins/dense.css", "a") as f:
+        f.write("/* changed */")
+    assert not seen & set(re.findall(r'/static/skins/\{\}\.css\?v=([0-9a-f]{12})"', app._versioned_index()))
 
 
 def test_scripts_parse():
@@ -209,8 +266,7 @@ def test_trust_record_has_nothing_internal():
 
 def test_trust_public_page_is_static_and_csp_safe():
     html = (STATIC / "trust.html").read_text()
-    order = ["hn/css/hn-fonts.css", "hn/css/hn-tokens.css", "hn/css/brands/dboc.css", "hn/css/hn-components.css", "/static/app.css"]
-    pos = [html.index(x) for x in order]
+    pos = [html.index(x) for x in CSS_ORDER]
     assert pos == sorted(pos)
     assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", html)
     for ref in re.findall(r'(?:href|src)="/static/([^"?]+)"', html):
@@ -392,3 +448,43 @@ def test_no_text_sends_the_first_replica_to_a_button_that_is_not_there():
     for path in ("dboc/static/app.js", "README.md", "docs/QUICKSTART.md"):
         assert "아직 화면에서 추가할 수 없" in (ROOT / path).read_text(), path
     assert "/api/clusters/${c.id}/replicas" in app and "/api/clusters/{env['CLUSTER']}/replicas" in (ROOT / "docs/QUICKSTART.md").read_text()
+
+
+def test_a_release_carries_every_file_of_the_screen():
+    """A new folder was easy to forget: the design would be missing only for those who installed the release."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("make_release", ROOT / "scripts/make_release.py")
+    rel = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rel)
+    missing = [p for p in (f.relative_to(ROOT).as_posix() for f in STATIC.rglob("*") if f.is_file()) if not rel.match(p, rel.INCLUDE)]
+    assert not missing
+
+
+def _body(js: str, name: str) -> str:
+    start = js.index(f"function {name}(")
+    return js[start:js.index("\n}", start)]
+
+
+def test_every_way_to_another_page_closes_the_phone_menu():
+    """The page behind an open drawer is inert: after sign-out and sign-in it was still covered."""
+    js = (STATIC / "app.js").read_text()
+    assert "SHELL.setImmersive(false)" in js
+    for name in ("route", "showLogin"):
+        assert "closeFrame();" in _body(js, name), name
+
+
+def test_trouble_with_a_server_is_said_where_a_phone_and_a_screen_reader_find_it():
+    js = (STATIC / "app.js").read_text()
+    assert "fleetTarget(trouble || " in js, "the name of the chip is all that a phone shows"
+    assert '<span class="hn-sr">서버 ${total}대, ${trouble || calm}</span>' in js and 'pulseBar.setAttribute("aria-live", "polite")' in js
+
+
+def test_the_path_is_completed_after_the_frame_has_drawn_it():
+    js = (STATIC / "app.js").read_text()
+    assert js.count('addEventListener("hn:design", paintPlace)') == 1
+    assert js.index("HN.createShell(") < js.index('addEventListener("hn:design", paintPlace)') < js.index("async function logout")
+
+
+def test_a_missing_frame_file_is_told_on_the_page():
+    js = _body((STATIC / "app.js").read_text(), "showShell")
+    assert js.index("if (!window.HN)") < js.index("HN.setLabels") and "화면의 틀을 받지 못했습니다" in js

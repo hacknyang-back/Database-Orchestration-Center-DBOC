@@ -115,8 +115,8 @@ _READS_RE = re.compile(r"\s*(SELECT|SHOW|CHECKSUM|EXPLAIN|DESC|WITH)\b", re.I)
 
 
 # Root's client on the server itself. It is given SQL and nothing else, in UTF-8 (names in Korean). The client of 11.4 and later refuses a server without TLS
-# even there, unless told.
-SOCKET = f"mariadb --batch --skip-column-names {adapter.OWN_SOCKET} --skip-ssl --default-character-set=utf8mb4 --binary-mode --local-infile=0"
+# even there, unless told: own_server() finds out ($t).
+SOCKET = f"mariadb --batch --skip-column-names {adapter.OWN_SOCKET} $t --default-character-set=utf8mb4 {adapter.ONLY_SQL}"
 
 
 async def _admin_over_ssh(ctx: JobContext, m: dict, sts: list) -> list:
@@ -130,6 +130,8 @@ async def _admin_over_ssh(ctx: JobContext, m: dict, sts: list) -> list:
     async with await ctx.engine.ssh.connect(host_row(ctx.db, m["host_id"])) as c:
         r = await c.run(adapter.own_server(m["port"]) + SOCKET, sudo=True, input=text, log=False, timeout=60)
     if not r.ok:
+        if why := adapter.socket_reason(r.stderr, m["port"]):
+            raise StepFailed(f"{m['host_name']}: {why[0]}", why[1])
         raise StepFailed(f"{m['host_name']} SQL 실패(SSH): {ctx._clean(r.stderr.strip()[-400:])}")
     return []
 
@@ -558,11 +560,11 @@ def _add_steps(ctx: JobContext) -> list[Step]:
                 unsafe = [x for x in dbs if not adapter.SAFE_DB_RE.match(x)]
                 if unsafe:
                     raise StepFailed(f"시딩할 수 없는 DB 이름(영문/숫자/_/$ 외 문자): {unsafe}")
-                cmd = (f"set -o pipefail; {adapter.own_server(source['port'])}mariadb-dump {adapter.OWN_SOCKET} --single-transaction --gtid --master-data=2 --routines --events --triggers "
+                cmd = (f"set -o pipefail; {adapter.own_server(source['port'], 'mariadb-dump')}mariadb-dump {adapter.OWN_SOCKET} $t --single-transaction --gtid --master-data=2 --routines --events --triggers "
                        "--hex-blob --default-character-set=utf8mb4 --databases " + " ".join(q(d) for d in dbs) + " | gzip -c")
                 d = await c.download(f"bash -c {q(cmd)}", dump, sudo=True)
             if d["exit"] != 0:
-                raise StepFailed("Primary 덤프 실패", d["stderr"][-800:])
+                raise StepFailed(*(adapter.socket_reason(d["stderr"], source["port"]) or ("Primary 덤프 실패", d["stderr"][-800:])))
             # 11.8 prints the snapshot GTID as a *deferred* comment at the end of the dump: scan it all, keep the last.
             pos = None
             with gzip.open(dump, "rt", errors="replace") as f:
@@ -590,13 +592,13 @@ def _add_steps(ctx: JobContext) -> list[Step]:
             dump.unlink(missing_ok=True)
             raise
         ssh = await ctx.ssh()
-        load = f'set -o pipefail; {adapter.own_server(me()["port"], loading=True)}{{ echo "SET SESSION sql_log_bin=0;"; gunzip -c; }} | mariadb --batch {adapter.OWN_SOCKET}'
+        load = f'set -o pipefail; {adapter.own_server(me()["port"], loading=True)}{{ echo "SET SESSION sql_log_bin=0;"; gunzip -c; }} | mariadb --batch {adapter.OWN_SOCKET} $t {adapter.ONLY_SQL}'
         try:
             r = await ssh.upload(f"bash -c {q(load)}", dump, sudo=True)
         finally:
             dump.unlink(missing_ok=True)
         if not r.ok:
-            raise StepFailed("새 노드에 덤프 적재 실패", r.stderr[-800:])
+            raise StepFailed(*(adapter.socket_reason(r.stderr, me()["port"]) or ("새 노드에 덤프 적재 실패", r.stderr[-800:])))
         st = await node_status(ctx, target)
         if st["gtid_binlog_pos"]:
             raise StepFailed(f"적재 후 새 노드 binlog에 GTID가 생겼습니다({st['gtid_binlog_pos']}) — errant 위험으로 중단")

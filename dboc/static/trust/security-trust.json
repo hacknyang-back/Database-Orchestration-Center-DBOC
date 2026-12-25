@@ -1,16 +1,16 @@
 {
   "schema": "hn-security-assurance/1",
   "product": "HackNyang DBOC Maestro",
-  "version": "1.2.3-maestro",
+  "version": "1.3.0-maestro",
   "record": {
     "date": "2026-12-25",
-    "basis_commit": "76daaffb6924bd4baa19f11cbe8a6bdc34fae8d0",
-    "basis_commit_date": "2026-12-25T13:47:13+09:00",
-    "note": "1.2.3은 1.2.2에 남아 있던 약점(SF-30, SF-33)과 1.2.2의 수정을 다시 검토해 나온 결함(SF-31, SF-32)을 고친 버전입니다. 공통 10개 분야를 모두 기준 커밋 76daaff에서 다시 실행했습니다. 1.2.2에서 '재검사 필요'로 남긴 정적 분석(01)·동적 검사(04)·악성코드(05)·네트워크(06)·행위(07)도 포함합니다. 기준 커밋과 릴리스 커밋의 차이는 버전 표시, 문서, 이 검증 기록뿐입니다. 실제 DB 노드 검증은 하지 않았습니다."
+    "basis_commit": "cd7941e18e64d579d96a9b09054a8bfe23cbab46",
+    "basis_commit_date": "2026-12-25T20:10:51+09:00",
+    "note": "1.3.0은 디자인 네 개를 넣고, 백업·복원·복제 시작에 남아 있던 약점(SF-34, SF-35)과 root로 도는 작업의 작은 약점(SF-36)을 고친 버전입니다. 공통 10개 분야를 모두 기준 커밋 cd7941e에서 다시 실행했습니다. 기준 커밋과 릴리스 커밋의 차이는 버전 표시, 문서, 이 검증 기록뿐입니다. 실제 DB 노드 검증과 systemd 설치는 하지 않았습니다."
   },
   "stage": {
     "status": "ACCEPTED RISK",
-    "text": "공통 10개 분야를 1.2.3에서 모두 다시 실행했습니다. 9개 분야는 정의한 범위에서 PASS이고, 동적 검사(DAST)는 HSTS 헤더를 보내지 않는 Low 경보를 수용해 ACCEPTED RISK입니다(통과가 아님). 검사는 격리된 환경과 합성 데이터에서 했고, 실제 DB 노드를 대상으로 한 보안 검사와 수동 침투 테스트는 하지 않았습니다."
+    "text": "공통 10개 분야를 1.3.0에서 모두 다시 실행했습니다. 9개 분야는 정의한 범위에서 PASS이고, 동적 검사(DAST)는 HSTS 헤더를 보내지 않는 Low 경보를 수용해 ACCEPTED RISK입니다(통과가 아님). 검사는 격리된 환경과 합성 데이터에서 했고, 실제 DB 노드를 대상으로 한 보안 검사와 수동 침투 테스트는 하지 않았습니다."
   },
   "valid_days": 90,
   "repository": {
@@ -19,7 +19,7 @@
     "report": "docs/SECURITY_AND_TRUST.md",
     "data": "dboc/static/trust/security-trust.json",
     "published": false,
-    "note": "1.2.3-maestro 릴리스와 함께 공개합니다. 공개 저장소에는 개발용 차수 보고서 대신 공개 요약(docs/VERIFICATION.md)과 증거 요약(docs/evidence/)을 둡니다."
+    "note": "1.3.0-maestro 릴리스와 함께 공개합니다. 공개 저장소에는 개발용 차수 보고서 대신 공개 요약(docs/VERIFICATION.md)과 증거 요약(docs/evidence/)을 둡니다."
   },
   "scope": "대상은 Controller(FastAPI 서버, 웹 UI, Job Engine, 원격 작업 템플릿), 설치·실행 스크립트, Python 의존성입니다. MariaDB·ProxySQL 자체, 운영체제 패키지, 사용자가 만든 DB 계정·데이터는 대상이 아닙니다. 1.1 보안 검사는 실제 노드 없이 했습니다: 동적 검사는 사용자 네임스페이스의 별도 네트워크(외부 경로 없음)에서 빈 데이터 폴더·임시 마스터 키·합성 데이터(문서용 주소 192.0.2.0/24)로, 설치 시험은 일회용 Ubuntu 22.04 컨테이너로, 화면 회귀는 Controller DB 사본으로 띄운 격리 인스턴스로 했습니다. 실노드 근거(DBOC 특화 검증 D1~D4)는 1~5차(2026-12-07~09) 기록입니다.",
   "statuses": [
@@ -68,7 +68,7 @@
       "name": "정적 소스 분석",
       "status": "PASS",
       "date": "2026-12-25",
-      "commit": "76daaff",
+      "commit": "cd7941e",
       "kind": "소스",
       "tools": [
         {
@@ -81,11 +81,11 @@
         }
       ],
       "scope": "dboc 패키지와 scripts의 Python 전체, 웹 UI JavaScript. Semgrep 규칙: p/python, p/javascript, p/secrets, p/security-audit.",
-      "result": "Bandit 68건(12,249줄): 1.2.2의 66건에 SQL 문자열 조립(B608) 표시 2건이 늘었습니다(상수와 인용 함수를 거친 값). B608은 모두 같은 까닭으로 오탐입니다. SHA1 2건은 mysql_native_password 형식 요구(R9). Semgrep 4건은 1.2.1과 같습니다(같은 SHA1 줄 2건, P-256 키 크기 오탐, 비밀 참조 이름 로그 오탐). 고칠 실제 결함 0.",
+      "result": "Bandit 68건(12,297줄)은 1.2.3과 규칙별 개수가 같습니다. SQL 문자열 조립(B608) 52건은 상수와 인용 함수를 거친 값이라 오탐이고, SHA1 2건은 mysql_native_password 형식 요구(R9)입니다. Semgrep 4건도 1.2.3과 같습니다(같은 SHA1 줄 2건, P-256 키 크기 오탐, 비밀 참조 이름 로그 오탐). 고칠 실제 결함 0.",
       "gap": "ShellCheck는 다시 실행하지 않았습니다. 설치·실행 스크립트는 1.1.0과 같습니다. 정적 분석은 실행 경로의 논리 결함을 찾지 못하므로 독립 검토와 API 시험으로 보완했습니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.2.3/recheck.json"
+          "doc": "docs/evidence/20261225-1.3.0/recheck.json"
         }
       ],
       "related": []
@@ -97,7 +97,7 @@
       "name": "의존성 취약점",
       "status": "PASS",
       "date": "2026-12-25",
-      "commit": "76daaff",
+      "commit": "cd7941e",
       "kind": "의존성",
       "tools": [
         {
@@ -110,7 +110,7 @@
       "gap": "설치 스크립트가 만드는 서비스 가상환경은 다시 만들지 않았습니다(1.1.0 결과 0건). OS 패키지(Python 3.10, OpenSSL, MariaDB, ProxySQL)는 대상 밖이며 설치 환경의 업데이트에 달려 있습니다. 해시 고정(--require-hashes)은 하지 않았습니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.2.3/recheck.json"
+          "doc": "docs/evidence/20261225-1.3.0/recheck.json"
         }
       ]
     },
@@ -121,7 +121,7 @@
       "name": "비밀정보 노출",
       "status": "PASS",
       "date": "2026-12-25",
-      "commit": "76daaff",
+      "commit": "cd7941e",
       "kind": "저장소",
       "tools": [
         {
@@ -134,7 +134,7 @@
       "gap": "패턴 기반 탐지입니다. 사람이 만든 형식이 특이한 비밀은 놓칠 수 있어, 알려진 값 대조(D3)와 릴리스 파일 허용 목록·누출 검사(scripts/make_release.py)를 함께 씁니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.2.3/recheck.json"
+          "doc": "docs/evidence/20261225-1.3.0/recheck.json"
         }
       ]
     },
@@ -145,7 +145,7 @@
       "name": "실행 중 웹·API 검사",
       "status": "ACCEPTED RISK",
       "date": "2026-12-25",
-      "commit": "76daaff",
+      "commit": "cd7941e",
       "kind": "격리 네트워크·합성 데이터",
       "tools": [
         {
@@ -157,12 +157,12 @@
           "version": "21.0.13.1"
         }
       ],
-      "scope": "합성 데이터 Controller(수집기·스케줄러 켬)와 일회용 로컬 MariaDB 11.8.10 세 대를 별도 네트워크에서 실행하고, 관리자 세션으로 OpenAPI 74개 작업 가져오기 → 스파이더 → 수동·능동 스캔(최대 30분으로 두었고 3분 3초에 모두 끝남). SQL 콘솔 입력도 실제 서버에 닿게 했습니다. 로그아웃과 비밀번호 변경은 제외.",
-      "result": "요청 31,218건에서 500 오류 0건, 예외 0건. 남은 경보: SQL 콘솔(/api/sql)의 SQL 주입 High 1건은 관리자가 SQL을 실행하라고 만든 입력이라 오탐, HSTS 미전송 Low는 위험 수용(R8), 타임스탬프 표시 Low는 의도한 값. 감사 로그에 콘솔의 값이 남은 기록 0(python -m dboc.audit_check로 확인).",
+      "scope": "합성 데이터 Controller(수집기·스케줄러 켬)와 일회용 로컬 MariaDB 11.8.10 세 대를 별도 네트워크에서 실행하고, 관리자 세션으로 OpenAPI 74개 작업 가져오기 → 스파이더 → 수동·능동 스캔(최대 30분으로 두었고 3분 23초에 모두 끝남). SQL 콘솔 입력도 실제 서버에 닿게 했습니다. 로그아웃과 비밀번호 변경은 제외.",
+      "result": "요청 30,888건에서 500 오류 0건, 예외 0건. 남은 경보: SQL 콘솔(/api/sql)의 SQL 주입 High 1건은 관리자가 SQL을 실행하라고 만든 입력이라 오탐, HSTS 미전송 Low는 위험 수용(R8), 타임스탬프 표시 Low는 의도한 값. 감사 로그에 콘솔의 값이 남은 기록 0(python -m dboc.audit_check로 확인).",
       "gap": "작업의 승인처럼 대상 이름을 정확히 적어야 하는 흐름은 자동 스캔이 끝까지 가지 못했습니다. 인증 우회·권한 상승 같은 논리 결함은 자동 스캔보다 API 시험(10)이 근거입니다. 수동 침투 테스트는 하지 않았습니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.2.3/recheck.json"
+          "doc": "docs/evidence/20261225-1.3.0/recheck.json"
         }
       ]
     },
@@ -173,7 +173,7 @@
       "name": "악성코드 검사",
       "status": "PASS",
       "date": "2026-12-25",
-      "commit": "76daaff",
+      "commit": "cd7941e",
       "kind": "파일",
       "tools": [
         {
@@ -182,11 +182,11 @@
         }
       ],
       "scope": "릴리스에 들어갈 파일 전체와 개발 가상환경.",
-      "result": "4,393개 파일 감염 0(시그니처 daily 28221). 같은 실행에서 표준 시험 파일(EICAR)은 탐지됐습니다.",
+      "result": "4,456개 파일 감염 0(시그니처 daily 28221). 같은 실행에서 표준 시험 파일(EICAR)은 탐지됐습니다.",
       "gap": "서명 기반 검사입니다. 알려지지 않은 악성코드는 행위 분석(07)과 의존성 검사(02)로 보완합니다. 설치 스크립트가 만드는 서비스 트리(/opt/dboc)는 이번에 만들지 않아 검사하지 않았습니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.2.3/recheck.json"
+          "doc": "docs/evidence/20261225-1.3.0/recheck.json"
         }
       ]
     },
@@ -197,7 +197,7 @@
       "name": "네트워크 통신 분석",
       "status": "PASS",
       "date": "2026-12-25",
-      "commit": "76daaff",
+      "commit": "cd7941e",
       "kind": "격리 네트워크",
       "tools": [
         {
@@ -214,11 +214,11 @@
         }
       ],
       "scope": "별도 네트워크에서 Controller가 실행되는 동안(수집기·스케줄러, 화면 24개 열기, SSH 호스트 키 조회, SQL 콘솔 실행과 취소, 백업·복원 검증·복원, ZAP 능동 스캔) 모든 인터페이스의 패킷과 connect 호출, 브라우저 요청을 기록.",
-      "result": "밖으로 나간 연결은 등록한 합성 서버의 SSH 22번뿐(일부러 실행한 호스트 키 조회). DNS·외부 HTTP·텔레메트리 0. 웹 UI가 다른 출처로 보낸 요청 0(477개 요청 모두 같은 Controller). ZAP 스캔 동안 밖으로 나간 연결 0.",
+      "result": "밖으로 나간 연결은 등록한 합성 서버의 SSH 22번뿐(일부러 실행한 호스트 키 조회). DNS·외부 HTTP·텔레메트리 0. 웹 UI가 다른 출처로 보낸 요청 0(453개 요청 모두 같은 Controller). ZAP 스캔 동안 밖으로 나간 연결 0.",
       "gap": "배포 작업이 노드에서 여는 공식 저장소 연결과 ProxySQL 6032 연결은 이번에 관찰하지 못했습니다(4차 실노드 기록에는 있음).",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.2.3/recheck.json"
+          "doc": "docs/evidence/20261225-1.3.0/recheck.json"
         }
       ]
     },
@@ -229,7 +229,7 @@
       "name": "프로세스·파일 행위 분석",
       "status": "PASS",
       "date": "2026-12-25",
-      "commit": "76daaff",
+      "commit": "cd7941e",
       "kind": "격리 네트워크",
       "tools": [
         {
@@ -242,7 +242,7 @@
       "gap": "SSH로 서버에서 실행되는 원격 명령은 이 기록에 들어 있지 않습니다. 원격 명령은 고정 템플릿과 인용을 단위 테스트로 확인합니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.2.3/recheck.json"
+          "doc": "docs/evidence/20261225-1.3.0/recheck.json"
         }
       ]
     },
@@ -253,7 +253,7 @@
       "name": "무결성 검사",
       "status": "PASS",
       "date": "2026-12-25",
-      "commit": "76daaff",
+      "commit": "cd7941e",
       "kind": "파일",
       "tools": [
         {
@@ -270,7 +270,7 @@
       "gap": "코드 서명(서명된 태그·릴리스)은 하지 않았습니다. SHA-256 목록은 저장소와 같은 곳에서 받으므로 변조 탐지가 아니라 전송·복사 오류 확인용입니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.2.3/recheck.json"
+          "doc": "docs/evidence/20261225-1.3.0/recheck.json"
         }
       ]
     },
@@ -281,7 +281,7 @@
       "name": "입력·명령·경로 검증",
       "status": "PASS",
       "date": "2026-12-25",
-      "commit": "76daaff",
+      "commit": "cd7941e",
       "kind": "API 시험",
       "tools": [
         {
@@ -298,11 +298,11 @@
         }
       ],
       "scope": "API 요청 모델(사용자·비밀번호·서버 등록·포트), SQL 콘솔 문장 검사(다중 문장, 닫히지 않은 따옴표, INTO OUTFILE, 실행형 주석, 읽기 모드 쓰기), 식별자·이름, 정적 파일 경로, 로그인 SQL 페이로드, ZAP 퍼징.",
-      "result": "API 경계 시험, SQL 콘솔 판별 시험, DB 서버의 답을 입력으로 다루는 시험(형식이 틀린 답, 끝없는 답, 다른 인증서) 통과(전체 1,036개에 포함). 콘솔은 MariaDB의 주석·따옴표 규칙으로 문장 수를 세고, 읽기 모드의 쓰기·다중 문장·실행형 주석을 거절합니다. 자동 퍼징(ZAP) 요청 31,218건에서 500 오류와 예외가 없었습니다.",
+      "result": "API 경계 시험, SQL 콘솔 판별 시험, DB 서버의 답을 입력으로 다루는 시험(형식이 틀린 답, 끝없는 답, 다른 인증서), 덤프에 넣은 명령을 따르지 않는 시험 통과(전체 1,077개에 포함). 콘솔은 MariaDB의 주석·따옴표 규칙으로 문장 수를 세고, 읽기 모드의 쓰기·다중 문장·실행형 주석을 거절합니다. 자동 퍼징(ZAP) 요청 30,888건에서 500 오류와 예외가 없었습니다.",
       "gap": "원격 명령 템플릿 인자와 백업 경로는 단위 테스트로만 확인했고 실제 노드에서 주입 시험을 하지 않았습니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.2.3/recheck.json"
+          "doc": "docs/evidence/20261225-1.3.0/recheck.json"
         }
       ]
     },
@@ -313,7 +313,7 @@
       "name": "인증·인가·권한 통제",
       "status": "PASS",
       "date": "2026-12-25",
-      "commit": "76daaff",
+      "commit": "cd7941e",
       "kind": "API 시험",
       "tools": [
         {
@@ -326,11 +326,11 @@
         }
       ],
       "scope": "모든 API 경로를 로그인 없이(401), X-DBOC 헤더 없이(403), 역할별(관리자·운영자·강사·학습자) 호출하는 행렬, 세션 쿠키 속성, 로그아웃·비밀번호 변경 후 세션 폐기, 최초 설정 1회, 로그인 시도 제한, 미등록 계정 해시 비용.",
-      "result": "접근 통제·입력 시험 34개 통과. 1.2.3에서 늘어난 API 경로(복제 비밀번호 보호)를 포함해 모든 경로의 로그인·역할·X-DBOC 헤더 행렬 시험이 통과합니다.",
+      "result": "접근 통제·입력 시험 34개 통과. 모든 API 경로의 로그인·역할·X-DBOC 헤더 행렬 시험이 통과합니다. 1.3.0에서 늘어난 경로는 없습니다.",
       "gap": "시도 제한은 Controller 메모리에 있어 재시작하면 초기화되고, SSH 포워딩으로 접속하면 모든 사용자가 같은 주소로 보입니다(R10). 외부 인증(SSO·MFA)은 없습니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.2.3/recheck.json"
+          "doc": "docs/evidence/20261225-1.3.0/recheck.json"
         }
       ]
     }
@@ -1207,6 +1207,69 @@
           "doc": "docs/LESSONS.md"
         }
       ]
+    },
+    {
+      "found_on": "2026-12-25",
+      "id": "SF-34",
+      "title": "드문 설정에서 복원이 다른 DB에 쓰거나 다른 DB를 백업함",
+      "severity": "High",
+      "found_by": "실제 MariaDB 세 대로 재현 (1.2.3 뒤)",
+      "state": "fixed",
+      "fixed_in": "cd7941e",
+      "risk": "백업·복원 전에 소켓 너머 DB의 포트를 물었지만, 묻는 명령과 일하는 명령의 프로그램과 TLS 옵션이 달랐습니다. 한 서버에 DB가 두 개이고 설정 파일이 다른 DB의 소켓을 가리키면, 다른 DB에 조용히 쓰거나 다른 DB를 백업할 수 있었습니다. TLS가 없는 서버에서는 백업과 복원이 실패했습니다.",
+      "fix": "일할 프로그램이 같은 옵션, 같은 입력 방법으로 묻고, 답이 통한 TLS 방식을 그대로 씁니다. 답이 없으면 진행하지 않고 까닭을 적습니다. 복원은 쓰기를 멈추기 전에 확인합니다.",
+      "retest": "tests/test_own_socket.py, tests/test_restore.py. 일회용 MariaDB 11.8.10 세 대에서 39가지 경우를 고치기 전과 후에 실행해, 고친 뒤 다른 DB에 쓰거나 읽은 것 0.",
+      "residual": "설정을 손으로 바꾼 서버에서는 작업이 멈추고 할 일을 적습니다. 실노드에서는 확인하지 않았습니다.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md"
+        },
+        {
+          "doc": "docs/LESSONS.md"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-25",
+      "id": "SF-35",
+      "title": "덤프에 든 클라이언트 명령을 복원하는 서버에서 root로 실행함",
+      "severity": "High",
+      "found_by": "실제 MariaDB로 재현 (1.2.3 뒤)",
+      "state": "fixed",
+      "fixed_in": "cd7941e",
+      "risk": "덤프를 넣는 프로그램은 SQL 말고 자기 명령도 알아듣습니다. 침입당한 원본에서 뜬 덤프에 그런 줄이 있으면, 새 Replica나 복원하는 서버에서 root로 명령이 실행되거나 그 서버의 파일이 읽힐 수 있었습니다.",
+      "fix": "복제 시작, 복원, 복원 검증이 모두 받은 것을 SQL로만 다룹니다(--binary-mode, --local-infile=0, --skip-force). 복원 검증용 임시 서버는 자기 폴더 밖의 파일을 열지 않습니다(--secure-file-priv).",
+      "retest": "tests/test_own_socket.py, tests/test_root_and_other_accounts.py. 일회용 MariaDB에서 명령 실행과 파일 읽기가 고치기 전에는 되고 고친 뒤에는 되지 않음. 진짜 덤프의 내용, 프로시저, 트리거, 이벤트는 그대로 복원됨.",
+      "residual": "실노드에서는 확인하지 않았습니다.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md"
+        },
+        {
+          "doc": "docs/LESSONS.md"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-25",
+      "id": "SF-36",
+      "title": "root로 도는 작업이 다른 계정의 파일과 설정 파일의 비밀번호를 따름",
+      "severity": "Low",
+      "found_by": "코드 점검 (1.2.3 뒤)",
+      "state": "fixed",
+      "fixed_in": "cd7941e",
+      "risk": "Galera의 상태 파일과 임시 서버의 PID 파일은 mysql 계정이 바꿀 수 있는 곳에 있는데 root가 그대로 읽거나 고쳤습니다. ProxySQL 관리 접속은 root의 설정 파일에 다른 비밀번호가 있으면 그것을 먼저 써서 실패할 수 있었습니다.",
+      "fix": "mysql 계정의 파일은 mysql 계정으로 읽고 고칩니다. ProxySQL 관리 접속은 DBOC가 준 파일 하나만 읽습니다.",
+      "retest": "tests/test_root_and_other_accounts.py. 계정을 바꾸는 명령 자체는 이 검사 환경에서 실행하지 못했습니다(NOT RUN).",
+      "residual": "실노드에서는 확인하지 않았습니다.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md"
+        },
+        {
+          "doc": "docs/LESSONS.md"
+        }
+      ]
     }
   ],
   "residual_risks": [
@@ -1262,7 +1325,7 @@
     },
     {
       "id": "R11",
-      "text": "1.1과 1.2에서 바뀐 코드는 실제 DB 노드에서 검증하지 않았습니다. 1.1은 단위·API 테스트와 격리 환경으로, 1.2(역할 전환, 격리, 예약 백업, 복원, SQL 콘솔, 화면)는 대역 노드로만 확인했습니다. 1.2.1의 SQL 콘솔과 1.2.2의 인증서 확인, 1.2.3의 복제 비밀번호 보호는 일회용 로컬 MariaDB에서도 확인했지만 실노드는 아닙니다. 쓰기 노드가 둘이 될 수 있는 남은 경우와 실노드에서 확인할 것은 docs/TO_VERIFY.md에 있습니다.",
+      "text": "1.1과 1.2에서 바뀐 코드는 실제 DB 노드에서 검증하지 않았습니다. 1.1은 단위·API 테스트와 격리 환경으로, 1.2(역할 전환, 격리, 예약 백업, 복원, SQL 콘솔, 화면)는 대역 노드로만 확인했습니다. 1.2.1의 SQL 콘솔과 1.2.2의 인증서 확인, 1.2.3의 복제 비밀번호 보호, 1.3.0의 백업·복원 명령은 일회용 로컬 MariaDB에서도 확인했지만 실노드는 아닙니다. 쓰기 노드가 둘이 될 수 있는 남은 경우와 실노드에서 확인할 것은 docs/TO_VERIFY.md에 있습니다.",
       "doc": "docs/TO_VERIFY.md"
     },
     {
@@ -1292,9 +1355,9 @@
       "name": "단위·API 테스트 (L0)",
       "kind": "L0",
       "date": "2026-12-25",
-      "commit": "76daaff",
+      "commit": "cd7941e",
       "tools": "pytest 9.2.0, Python 3.10.12",
-      "result": "1036 / 1036 통과. 1.2.2의 915개에서 늘어난 시험은 복제 비밀번호 보호, 확인되지 않은 서버와 콘솔, 인증서 확인의 시간과 오류, 서버 안에서 실행하는 DB 명령의 목적지입니다.",
+      "result": "1077 / 1077 통과. 1.2.3의 1036개에서 늘어난 시험은 백업·복원·복제 시작이 가는 DB, 덤프를 읽는 방법, 전송이 일찍 끝날 때, 디자인 네 개입니다.",
       "scope": "Job Engine, 원격 명령·SQL 인용, SQL 콘솔 판별, 비밀 저장소, 감사 로그, 디자인 자산 무결성, 스크립트 가드, API 접근 통제·입력 검증(23개), 서버·클러스터·접속 계층 등록 해제(35개: 순서, 이력 보존, id 재사용, 취소·재등록, 원격 접속 없음). 실노드와 무관. 1.2에서 더한 시험은 대역 노드(tests/fakes.py)로 Controller의 판단을 확인하며, MariaDB·ProxySQL의 실제 동작은 증명하지 않습니다.",
       "evidence": [
         {
@@ -1449,6 +1512,42 @@
         },
         {
           "doc": "docs/TO_VERIFY.md"
+        }
+      ]
+    },
+    {
+      "id": "T11",
+      "name": "백업·복원·복제 시작이 가는 DB와 덤프에 든 명령 (일회용 로컬 MariaDB)",
+      "kind": "일회용 로컬 MariaDB",
+      "date": "2026-12-25",
+      "commit": "cd7941e",
+      "tools": "MariaDB 11.8.10",
+      "result": "서버 세 대와 39가지 경우에서 고치기 전과 후를 비교. 고친 뒤 다른 DB에 쓰거나 백업한 것 0, TLS가 없는 서버도 성공, 덤프에 넣은 명령은 실행되지 않음. 1.2.3으로 만든 데이터에 새 버전을 올린 뒤 화면 24개, SQL 콘솔, 백업, 복원 검증, 실제 복원까지 성공. 테이블 61개의 체크섬이 두 서버에서 백업 전과 같음",
+      "scope": "한 VM 안에 시험 동안만 띄운 서버. systemd와 sudo는 흉내 낸 것이라 운영 노드의 설정·네트워크·부하는 증명하지 않으며 실노드 검증이 아님.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md"
+        },
+        {
+          "doc": "docs/TO_VERIFY.md"
+        }
+      ]
+    },
+    {
+      "id": "T12",
+      "name": "디자인 네 개 (브라우저)",
+      "kind": "브라우저, 합성 서버",
+      "date": "2026-12-25",
+      "commit": "cd7941e",
+      "tools": "Playwright 1.66.1, Chromium",
+      "result": "화면 21개를 디자인마다 넓은 창과 420px로 열어 넘침과 오류 0. 네 디자인을 밝게, 어둡게 찍어 눈으로 확인",
+      "scope": "Chromium 하나. 다른 브라우저와 화면 낭독기는 확인하지 않음.",
+      "evidence": [
+        {
+          "doc": "docs/VERIFICATION.md"
+        },
+        {
+          "doc": "docs/GALLERY.md"
         }
       ]
     }

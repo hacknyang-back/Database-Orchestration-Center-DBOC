@@ -43,6 +43,7 @@ echo "epoch=$(date +%s.%N)"
 df -Pk / | awk 'NR==2{print "root_fs_total_kb="$2; print "root_fs_used_kb="$3}'
 [ -d /var/lib/mysql ] && df -Pk /var/lib/mysql | awk 'NR==2{print "data_fs_total_kb="$2; print "data_fs_used_kb="$3}'
 systemctl show mariadb -p ActiveState -p SubState -p MainPID -p NRestarts -p ActiveEnterTimestamp 2>/dev/null | sed 's/^/systemd_/'
+TZ=UTC systemctl show mariadb -p ActiveEnterTimestamp 2>/dev/null | sed 's/^/systemd_Utc/'
 read cpu u n s i w x y z rest < /proc/stat; echo "cpu_ticks=$u $n $s $i $w $x $y $z"
 """ + signins.COLLECT
 

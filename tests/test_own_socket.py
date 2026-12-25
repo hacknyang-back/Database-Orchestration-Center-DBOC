@@ -19,7 +19,7 @@ def _field(code, adapter):
     """What stands for a field of an f-string: the socket options as they are, own_server(…) as "<ASKED: port>; " (it ends a command), anything else as «»."""
     if m := re.fullmatch(r"(?:adapter\.)?own_server\((.*)\)", code):
         return f"<ASKED: {m[1]}>; "
-    return adapter.OWN_SOCKET if code.endswith("OWN_SOCKET") else "«»"
+    return adapter.OWN_SOCKET if code.endswith("OWN_SOCKET") else "@SQL" if code.endswith("ONLY_SQL") else "«»"
 
 
 def _commands():
@@ -64,7 +64,7 @@ def _calls():
 
 def test_every_client_on_a_server_is_told_to_stay_on_its_own_socket():
     found = _calls()
-    assert len(found) >= 15 and sum(c[2].startswith("mariadb-dump ") for c in found) == 2, found            # the search itself still finds them, the dumps too
+    assert len(found) >= 15 and sum(c[2].startswith("mariadb-dump ") for c in found) == 3, found            # the search itself still finds them, the dumps too
     assert not _loose(found), "\n".join(map(str, _loose(found)))
 
 
@@ -99,7 +99,7 @@ def test_the_command_that_runs(name):
     else:
         asyncio.run(replication._admin_over_ssh(ctx, {"host_name": "db-01", "host_id": 1, "port": 3307}, ["SET @a=1"]))
     (command, text), = ran
-    assert set(OWN) <= set(command.split("; esac; ")[-1].split()) and text == "SET @a=1;" + ("\n" if name.startswith("rep") else "")
+    assert set(OWN) <= set(command.split("; esac; ")[-1].split()) and (name.startswith("deploy") or " $t " in command.split("; esac; ")[-1]) and text == "SET @a=1;" + ("\n" if name.startswith("rep") else "")
     assert "--no-defaults" not in command      # root's password can stand in its option file
 
 
@@ -115,31 +115,45 @@ PRINTED = {
     "tee": "Logging to file '/root/3306.log'\ndboc-port=@.",
 }
 SH = r"""#!/bin/sh
-# stands in for the client: says which port it has reached, and writes down what it was given
-case "$*" in *@@port*) cat; echo "$*" > "$LOG.asked"; [ -z "$REACHED" ] && { echo "$PRINTED"; echo "ERROR 1045" >&2; exit 1; }; echo "$PRINTED"; exit 0;; esac
-echo "$0 $*" | sed 's#.*/##' >> "$LOG"; cat >> "$LOG"
+# stands in for both programs: signs in as this server allows (TLS: any, required, none), says which port it has reached, and writes down what it was given
+me=$(basename "$0"); in=; [ "$me" = mariadb ] && in=$(cat)
+kind=run; case "$*$in" in *dboc-port=*|*GLOBAL_VARIABLES*) kind=ask;; esac
+echo "$me $*" >> "$LOG.$kind"
+case " $* " in *" --skip-ssl "*) tls=no;; *) tls=yes;; esac
+if [ -z "$REACHED" ] || [ "$TLS$tls" = requiredno ] || [ "$TLS$tls" = noneyes ]; then echo "ERROR 1045 (28000): Access denied" >&2; exit 1; fi
+if [ "$kind" = ask ]; then
+  if [ "$me" = mariadb ]; then echo "$PRINTED"; else echo "INSERT INTO \`GLOBAL_VARIABLES\` VALUES ('REPORT_PORT','1'),('PORT','$REACHED'),('PORT_X','2');"; fi
+elif [ "$me" = mariadb ]; then echo "$in" >> "$LOG"; else echo DUMPED; fi
 """
 
 
 @pytest.fixture
 def client(tmp_path):
-    """Runs a command as SSHConnection does on a server where root's client reaches the DB of port `reached` (none: it cannot sign in)."""
+    """Runs a command as SSHConnection does on a server where root's programs reach the DB of port `reached` (none: they cannot sign in)."""
     from dboc.ssh import q
-    (tmp_path / "mariadb").write_text(SH)
-    (tmp_path / "mariadb").chmod(0o755)
+    for name in ("mariadb", "mariadb-dump"):
+        (tmp_path / name).write_text(SH)
+        (tmp_path / name).chmod(0o755)
     log = tmp_path / "log"
 
-    def run(command, reached, how="none", feed=b"INSERT 1;\n"):
-        log.unlink(missing_ok=True)
-        printed = PRINTED[how].replace("@.", reached + ".") if reached else "Logging to file '/root/3306.log'" if how == "tee" else ""
+    def run(command, reached, how="none", feed=b"INSERT 1;\n", tls="any", close=True):
+        for f in tmp_path.glob("log*"):
+            f.unlink()
+        printed = PRINTED[how].replace("@.", reached + ".")
         p = subprocess.Popen(["sh", "-c", f"bash -c {q(command)}"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             env={"PATH": f"{tmp_path}:/usr/bin:/bin", "LOG": str(log), "REACHED": reached, "PRINTED": printed, "LC_ALL": "C.UTF-8"})
-        p.stdin.write(feed)              # as upload() does: when the other side has gone, this fails and its message is lost
-        p.stdin.close()
-        err = p.stderr.read().decode()
-        p.stdout.close(), p.stderr.close()
-        return p.wait(timeout=30), err, log.read_text() if log.exists() else ""
-    run.asked = lambda: (tmp_path / "log.asked").read_text()
+                             env={"PATH": f"{tmp_path}:/usr/bin:/bin", "LOG": str(log), "REACHED": reached, "PRINTED": printed, "TLS": tls, "LC_ALL": "C.UTF-8"})
+        try:
+            if close:
+                p.stdin.write(feed)      # as upload() does: when the other side has gone, this fails
+                p.stdin.close()
+            code = p.wait(timeout=10)
+            run.out = p.stdout.read()
+            return code, p.stderr.read().decode(), log.read_text() if log.exists() else ""
+        finally:
+            p.kill(), p.stdout.close(), p.stderr.close()
+            if not p.stdin.closed:
+                p.stdin.close()
+    run.said = lambda kind: (tmp_path / f"log.{kind}").read_text().splitlines() if (tmp_path / f"log.{kind}").exists() else []
     return run
 
 
@@ -151,18 +165,23 @@ def _in_code(file, start):
     tree = ast.parse((ROOT / "dboc/mariadb" / file).read_text())
     found = [n.value for n in ast.walk(tree) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == start and "own_server(" in ast.unparse(n.value)]
     assert len(found) == 1
-    return eval(compile(ast.Expression(found[0]), file, "eval"), where)
+    return eval(compile(ast.Expression(found[0]), file, "eval"), where).replace("gunzip -c", "cat").replace("gzip -c", "cat")
 
 
 def _load(file="backup.py"):
-    return _in_code(file, "load").replace("gunzip -c", "cat")
+    return _in_code(file, "load")
+
+
+def _why(err):
+    from dboc.mariadb import adapter
+    return adapter.socket_reason(err, 3307)
 
 
 @pytest.mark.parametrize("how", PRINTED)
 def test_the_right_server_is_not_refused_whatever_the_output_looks_like(client, how):
     """`table`, `verbose` or `tee` in root's option file changed what the client prints, and a good server was taken for another one."""
     code, err, log = client(_load(), "3307", how)
-    assert code == 0 and log.endswith("INSERT 1;\n") and not err, err
+    assert code == 0 and log.endswith("INSERT 1;\n") and not err and _why(err) is None, err
 
 
 @pytest.mark.parametrize("how", PRINTED)
@@ -170,56 +189,95 @@ def test_the_right_server_is_not_refused_whatever_the_output_looks_like(client, 
 def test_nothing_is_sent_to_another_server_of_the_same_machine(client, reached, how):
     """Two servers on one machine: the socket can be the other one's, and a restore went into it."""
     code, err, log = client(_load(), reached, how)
-    assert code == 1 and not log and f"포트 {reached}의 DB" in err and "포트 3307" in err and "socket=" in err, err
+    why, action = _why(err)
+    assert code == 1 and not log and f"포트 {reached}의 DB" in why and "포트 3307" in why and "socket=" in action, err
 
 
-@pytest.mark.parametrize("how", ["none", "tee"])
-def test_a_question_without_an_answer_stops_nothing(client, how):
-    """The password can stand where only the dump program reads it. The command itself says why it fails."""
-    code, _, log = client(_load(), "", how)
-    assert code == 0 and log.endswith("INSERT 1;\n")
+@pytest.mark.parametrize("file", ["backup.py", "replication.py"])
+@pytest.mark.parametrize("name", ["load", "cmd"])
+@pytest.mark.parametrize("tls", ["any", "required", "none"])
+def test_the_question_and_the_command_sign_in_the_same_way(client, file, name, tls):
+    """A root that must use TLS did not answer the question, which was asked without, and the restore went to that server all the same. A server without TLS answered,
+    and then the dump failed. What the answer came with is what the command gets."""
+    command = _in_code(file, name)
+    code, err, _ = client(command, "3307", tls=tls)
+    asked, (ran,) = client.said("ask"), client.said("run")
+    program = "mariadb" if name == "load" else "mariadb-dump"
+    assert code == 0 and not err and {x.split()[0] for x in (*asked, ran)} == {program}, err
+    assert ("--skip-ssl" in ran.split()) == ("--skip-ssl" in asked[-1].split()) == (tls != "required")
+    code, err, log = client(command, "3306", tls=tls)
+    assert code == 1 and not log and not client.said("run") and "포트 3306의 DB" in _why(err)[0], err
+
+
+@pytest.mark.parametrize("name", ["load", "cmd"])
+def test_without_an_answer_nothing_runs_and_the_program_s_own_words_arrive(client, name):
+    code, err, log = client(_in_code("backup.py", name), "")
+    why, action = _why(err)
+    assert code == 1 and not log and not client.said("run") and "확인하지 못해" in why and "ERROR 1045 (28000): Access denied" in action
+
+
+def test_the_question_of_the_dump_locks_nothing(client):
+    """With master-data in root's [mysqldump], a dump without --single-transaction takes a lock on every table and waits for the longest write; the writes that come
+    after it wait as well."""
+    for file in ("backup.py", "replication.py"):
+        client(_in_code(file, "cmd"), "3307")
+        assert all("--single-transaction" in x.split() for x in client.said("ask") + client.said("run"))
+
+
+def test_both_answers_arrive_when_neither_way_goes(client):
+    """On a server without TLS the second try only says that TLS is missing. That the password is wrong was said by the first."""
+    client("true", "")
+    command = _in_code("backup.py", "load")
+    code, err, _ = client(command, "")
+    assert code == 1 and err.count("ERROR 1045") == 2, err
+
+
+def test_the_question_takes_the_way_of_the_input():
+    """execute= or one-database in root's [mysql] makes the client pass over what it is given; asked in the same way, it gives no answer, and the job stops
+    instead of reporting a restore that did not happen."""
+    from dboc.mariadb import adapter
+    text = adapter.own_server(3307)
+    assert " -e " not in text and "--execute" not in text and "USE information_schema;" in text and "| mariadb " in text
 
 
 def test_the_reason_arrives_when_the_file_is_large(client):
     """The Controller is still sending: when the server stopped at once, sending broke off and the reason was lost."""
     code, err, log = client(_load(), "3306", feed=b"INSERT 1;\n" * 500_000)
-    assert code == 1 and not log and "할 일" in err
+    assert code == 1 and not log and _why(err)
 
 
-def test_the_question_itself_stays_on_the_socket(client):
-    client(_load(), "3307")
-    asked = client.asked().split()
-    assert set(OWN) <= set(asked) and "--skip-ssl" in asked        # a server without TLS answers too
-    assert client.asked().strip().endswith("-e " + ECHO)               # with both marks: a table has a border after the number
+@pytest.mark.parametrize("name", ["load", "cmd"])
+def test_the_question_itself_stays_on_the_socket(client, name):
+    client(_in_code("backup.py", name), "3307")
+    assert client.said("ask") and all(set(OWN) <= set(a.split()) for a in client.said("ask"))
 
 
-def test_the_seed_of_a_replica_stops_too(client):
-    assert client(_load("replication.py"), "3306")[0::2] == (1, "")
+def test_the_seed_of_a_replica(client):
     code, _, log = client(_load("replication.py"), "3307")
     assert code == 0 and log.endswith("SET SESSION sql_log_bin=0;\nINSERT 1;\n")
 
 
 @pytest.mark.parametrize("file", ["backup.py", "replication.py"])
-def test_a_dump_stops_at_once_and_does_not_wait_for_input(client, tmp_path, file):
+def test_a_dump_does_not_wait_for_input(client, file):
     """Nothing is sent on standard input during a download, and it stays open: whoever reads it waits for an hour."""
-    from dboc.ssh import q
-    (tmp_path / "mariadb-dump").write_text("#!/bin/sh\necho DUMPED\n")
-    (tmp_path / "mariadb-dump").chmod(0o755)
-    for reached, code in (("3306", 1), ("3307", 0)):
-        p = subprocess.Popen(["sh", "-c", f"bash -c {q(_in_code(file, 'cmd').replace('gzip -c', 'cat'))}"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             env={"PATH": f"{tmp_path}:/usr/bin:/bin", "LOG": str(tmp_path / "log"), "REACHED": reached, "PRINTED": f"dboc-port={reached}.", "LC_ALL": "C.UTF-8"})
-        try:
-            assert p.wait(timeout=10) == code
-            assert (p.stdout.read(), "할 일" in p.stderr.read().decode()) == ((b"", True) if code else (b"DUMPED\n", False))
-        finally:
-            p.kill(), p.stdin.close(), p.stdout.close(), p.stderr.close()
+    assert client(_in_code(file, "cmd"), "3306", close=False)[0] == 1 and client.out == b""
+    assert client(_in_code(file, "cmd"), "3307", close=False)[0] == 0 and client.out == b"DUMPED\n"
+
+
+def test_a_file_is_given_to_the_client_as_sql_and_nothing_else():
+    """The client obeys lines of its own in what it is given: \\! runs a command and LOAD DATA LOCAL reads a file, as root of this server. --skip-force: an error ends it."""
+    only = {"--binary-mode", "--local-infile=0", "--skip-force"}
+    given = [t for _, _, t, before in _calls() if before.rstrip().endswith("|")] + [t for p, _, t, _ in _calls() if p.endswith("replication.py") and "--default-character-set" in t and "dump" not in t]
+    assert len(given) >= 5, given
+    from dboc.mariadb import adapter
+    assert only <= set(adapter.ONLY_SQL.split()) and all("@SQL" in t or only <= set(t.split()) for t in given), given
 
 
 def test_who_asks_first():
     """Every job that reads or writes a server in use asks before it, and for the port of the server that it is about; not the deploy (no other server can be there)
     nor the restore check (its own server, by its own socket)."""
     asked = [(p.split("/")[-1], text.split()[0], re.findall(r"<ASKED: (.*?)>; ", before)) for p, _, text, before in _calls()
-             if p.startswith("dboc/mariadb/") and "--no-defaults" not in text and "@@port" not in text]
-    assert sorted(asked) == [("backup.py", "mariadb", ["prim()['port'], loading=True"]), ("backup.py", "mariadb-dump", ["source['port']"]), ("deploy.py", "mariadb", []),
-                             ("replication.py", "mariadb", []), ("replication.py", "mariadb", ["me()['port'], loading=True"]), ("replication.py", "mariadb-dump", ["source['port']"])]
+             if p.startswith("dboc/mariadb/") and "--no-defaults" not in text and not p.endswith("adapter.py")]
+    assert sorted(asked) == [("backup.py", "mariadb", ["prim()['port'], loading=True"]), ("backup.py", "mariadb-dump", ["source['port'], 'mariadb-dump'"]), ("deploy.py", "mariadb", []),
+                             ("replication.py", "mariadb", []), ("replication.py", "mariadb", ["me()['port'], loading=True"]), ("replication.py", "mariadb-dump", ["source['port'], 'mariadb-dump'"])]
     assert "adapter.own_server(m[\"port\"]) + SOCKET" in (ROOT / "dboc/mariadb/replication.py").read_text()        # the one without a question above

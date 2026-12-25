@@ -9,6 +9,7 @@ Facts verified on 2026-12-07 against the live repository:
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
@@ -170,18 +171,40 @@ def wsrep_status_sql() -> str:
 # For root's client programs on a server. The server's option files are read (root's password can stand there), but host= or protocol= in them, or MYSQL_HOST in
 # the environment, must not send a job's statements to another address. Of --protocol=socket alone the client takes no notice when it is given a host.
 OWN_SOCKET = "--host=localhost --protocol=socket"
+# For files in the folders of the mysql account, and for its processes: root would follow a link that stands there, or signal whatever a pid file names.
+AS_MYSQL = "runuser -u mysql --"
+# The client takes what it is given for SQL and nothing else: no command lines of its own (\\!, source, tee), no file of this server, no going on after an error.
+ONLY_SQL = "--binary-mode --local-infile=0 --skip-force"
+_ASK = {"mariadb": ("dboc-port=", "printf \"USE information_schema;\\nSELECT CONCAT('dboc-port=',@@port,'.');\\n\" | "
+                                  f"mariadb --batch --skip-column-names {OWN_SOCKET} $t {ONLY_SQL}"),
+        "mariadb-dump": ("('PORT','", f"mariadb-dump {OWN_SOCKET} $t --single-transaction --skip-lock-tables --no-create-info --databases information_schema --tables GLOBAL_VARIABLES")}
 
 
-def own_server(port: int, *, loading: bool = False) -> str:
-    """Shell text to put before such a command: go no further when the socket leads to another server of this machine (two servers, or a socket= of root's option
-    file). The answer is marked, because `table`, `verbose` or `tee` in the option file print more around it. When nobody answers the question, the command goes
-    on: as a rule it meets the same obstacle and says so itself. It leaves standard input alone; only when it stops a load (a file is being sent) does it read the rest,
-    or sending would break off and the reason would not arrive."""
-    return (f"p=$(mariadb --batch --skip-column-names {OWN_SOCKET} --skip-ssl -e \"SELECT CONCAT('dboc-port=',@@port,'.')\" </dev/null 2>/dev/null); "
-            f"case \"$p\" in *dboc-port=[0-9]*) p=\"${{p##*dboc-port=}}\"; p=\"${{p%%.*}}\";; *) p={int(port)};; esac; "
-            f"[ \"$p\" = {int(port)} ] || {{ {'cat >/dev/null; ' if loading else ''}echo \"이 서버의 소켓이 DBOC가 관리하는 DB(포트 {int(port)})가 아니라 포트 $p의 DB로 이어집니다. 아무것도 보내지 않았습니다. "
-            "할 일: root가 읽는 MariaDB 설정 파일(/root/.my.cnf, /etc/mysql)의 [client]에 이 DB의 소켓을 socket=으로 적으세요. "
-            "소켓이 맞다면 DBOC에 등록한 포트가 이 DB의 port 값과 다른 것입니다(extra_port 등)\" >&2; exit 1; }; ")
+def own_server(port: int, program: str = "mariadb", *, loading: bool = False) -> str:
+    """Shell text to put before a command of `program`: go no further when its socket leads to another server of this machine (two servers, or a socket= in root's
+    option files), or when that cannot be found out. The question is asked with the same program, in the same way as the command that follows, because each program
+    reads its own groups of the option files. $t is what the command needs as well: the client of 11.4 and later refuses a server without TLS even on its own socket
+    unless told, and a root that must use TLS cannot sign in without. The answer is marked: `table`, `verbose` or `tee` print more around it.
+    `loading`: a file is being sent; the rest is read before stopping, or sending would break off. socket_reason() tells what the last lines mean."""
+    mark, ask = _ASK[program]
+    return (f"ask() {{ {ask}; }}; m=\"{mark}\"; for t in --skip-ssl ''; do p=$(ask 2>/dev/null </dev/null); "
+            "case \"$p\" in *\"$m\"[0-9]*) p=\"${p##*\"$m\"}\"; p=\"${p%%[!0-9]*}\"; break;; *) p=;; esac; done; "
+            f"[ \"$p\" = {int(port)} ] || {{ {'cat >/dev/null; ' if loading else ''}echo \"dboc-socket: ${{p:-none}}\" >&2; "
+            "[ -n \"$p\" ] || for t in --skip-ssl ''; do ask 2>&1 >/dev/null </dev/null | tail -n 2 >&2; done; exit 1; }; ")
+
+
+def socket_reason(stderr: str, port: int) -> tuple[str, str] | None:
+    """What own_server() stopped for: (why, what to do). None when it did not stop."""
+    m = re.search(r"^dboc-socket: (none|\d+)$(.*)", stderr, re.M | re.S)
+    if not m:
+        return None
+    if m[1] != "none":
+        return (f"이 서버의 소켓이 DBOC가 관리하는 DB(포트 {int(port)})가 아니라 포트 {m[1]}의 DB로 이어집니다. 데이터를 보내거나 받지 않았습니다",
+                "root가 읽는 MariaDB 설정 파일(/root/.my.cnf, /etc/mysql)의 [client]에 이 DB의 소켓을 socket=으로 적고, [mysql]이나 [mysqldump]에 다른 socket=이 있으면 지우세요. "
+                "소켓이 맞다면 DBOC에 등록한 포트가 이 DB의 port 값과 다른 것입니다(extra_port 등)")
+    return (f"이 서버의 소켓이 DBOC가 관리하는 DB(포트 {int(port)})로 이어지는지 확인하지 못해 멈췄습니다. 데이터를 보내거나 받지 않았습니다",
+            "root가 소켓으로 이 DB에 로그인할 수 있어야 합니다. MariaDB 설정 파일(/root/.my.cnf, /etc/mysql)의 [client], [mysql], [mysqldump]에 로그인을 막거나 출력을 바꾸는 설정이 있는지 보세요"
+            + (f". 프로그램이 남긴 말: {m[2].strip()[-300:]}" if m[2].strip() else ""))
 
 
 def status_sql() -> str:

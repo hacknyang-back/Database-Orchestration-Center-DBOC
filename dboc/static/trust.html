@@ -5,15 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
-<script src="/static/hn/js/hn-theme.js"></script>
-<script src="/static/theme.js"></script>
+<script src="/static/hn/dist/hn-boot.js" data-hn-prefix="dboc" data-hn-theme-key="dboc_theme" data-hn-design="classic" data-hn-skins="/static/hn/dist/skins/{}.css?v=1.3.0 /static/skins/{}.css"></script>
 <title>보안 검증 현황 — HackNyang DBOC Maestro</title>
 <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
 <link rel="preload" href="/static/hn/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/hn/css/hn-fonts.css">
-<link rel="stylesheet" href="/static/hn/css/hn-tokens.css">
-<link rel="stylesheet" href="/static/hn/css/brands/dboc.css">
-<link rel="stylesheet" href="/static/hn/css/hn-components.css">
+<link rel="stylesheet" href="/static/hn/dist/hn-fonts.css">
+<link rel="stylesheet" href="/static/hn/dist/hn-foundation.css">
+<link rel="stylesheet" href="/static/dboc.brand.css">
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <!-- Public, read-only summary of the Security & Trust record. No session, no API call: it reads the same static
@@ -25,7 +23,7 @@
     <span class="brand-t"><small class="brand-pre">HackNyang <i>DBOC</i></small><b>Maestro</b></span>
   </a>
   <span class="tp-spacer"></span>
-  <button type="button" class="ghost small-btn theme-btn" data-theme-toggle data-hn-theme-toggle></button>
+  <button type="button" class="ghost small-btn theme-btn" data-theme-toggle></button>
   <a class="btn small-btn tp-login" href="/">로그인</a>
 </header>
 <main class="tp-main" id="tp">

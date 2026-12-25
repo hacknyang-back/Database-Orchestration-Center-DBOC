@@ -267,7 +267,7 @@ async def read_position(ctx: JobContext, m: dict, *, recover: bool) -> dict:
     InnoDB crash recovery, no cluster join, no data change beyond recovery)."""
     async with await node_ssh(ctx, m) as c:
         sd = await systemd_state(c)
-        r = await c.run(f"cat {GRASTATE} 2>/dev/null", sudo=True, log=False)
+        r = await c.run(f"{adapter.AS_MYSQL} cat {GRASTATE} 2>/dev/null", sudo=True, log=False)
         g = parse_grastate(r.stdout)
         out = {"systemd": sd, "grastate": g, "recovered": None}
         if recover and sd.get("ActiveState") != "active" and (not g or g.get("seqno") in (None, -1)):
@@ -962,11 +962,11 @@ def _recover_steps(ctx: JobContext) -> list[Step]:
             ctx.result["bootstrap"] = {"mode": "pc_bootstrap", "node": m["host_name"], "size": st.get("wsrep_cluster_size")}
             return f"{m['host_name']}: {stmt.removeprefix('SET GLOBAL ')} → Primary size={st.get('wsrep_cluster_size')}"
         async with await node_ssh(ctx, m) as c:
-            g = parse_grastate((await c.run(f"cat {GRASTATE}", sudo=True, log=False)).stdout) or {}
+            g = parse_grastate((await c.run(f"{adapter.AS_MYSQL} cat {GRASTATE}", sudo=True, log=False)).stdout) or {}
             if g.get("safe_to_bootstrap") != 1:
                 ts = time.strftime("%Y%m%d-%H%M%S")
-                r = await c.run(f"set -e; install -d -m 0700 {adapter.DBOC_BACKUP_DIR}; cp -p {GRASTATE} {adapter.DBOC_BACKUP_DIR}/grastate.dat.{ts}; "
-                                f"sed -i 's/^safe_to_bootstrap: *0/safe_to_bootstrap: 1/' {GRASTATE}; grep safe_to_bootstrap {GRASTATE}", sudo=True)
+                r = await c.run(f"set -e; install -d -m 0700 {adapter.DBOC_BACKUP_DIR}; {adapter.AS_MYSQL} cat {GRASTATE} > {adapter.DBOC_BACKUP_DIR}/grastate.dat.{ts}; "
+                                f"{adapter.AS_MYSQL} sed -i 's/^safe_to_bootstrap: *0/safe_to_bootstrap: 1/' {GRASTATE}; {adapter.AS_MYSQL} grep safe_to_bootstrap {GRASTATE}", sudo=True)
                 if not r.ok or "safe_to_bootstrap: 1" not in r.stdout:
                     raise StepFailed(f"{m['host_name']}: safe_to_bootstrap 설정 실패", r.stderr)
                 ctx.log("warn", f"{m['host_name']}: safe_to_bootstrap 0→1 (가장 앞선 위치로 판정됨, 원본 {adapter.DBOC_BACKUP_DIR}/grastate.dat.{ts})")

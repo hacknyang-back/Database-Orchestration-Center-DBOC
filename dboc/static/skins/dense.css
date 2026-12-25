@@ -1,0 +1,32 @@
+/* 한 화면 for DBOC's own pages: the same content with less air, so that most of a page is seen without scrolling (a nested rule never
+   starts with a tag name: browsers of 2023 would drop it). The frame and the shared parts are
+   drawn by hn/dist/skins/dense.css. Loaded only by a browser that chose this design (data-hn-skins in index.html). */
+:root[data-skin="dense"] {
+  .view { padding: 8px; }
+  :is(.panel, .hero, .rack, .chartcard, .vitals, .stepper > li, .tile, .approval, details.fold) { box-shadow: none; }
+  :is(h1, .hero h1) { font-size: 16px; line-height: 1.35; letter-spacing: -.01em; }
+  :is(h2):not(.signin-claim) { font-size: 13px; font-weight: 700; }
+  .pagehead { gap: 8px; margin-bottom: 8px; align-items: center; }
+  .pagehead p { margin: 1px 0 0; font-size: 12px; }
+  .section { margin-top: 10px; } .section-head { margin-bottom: 6px; }
+  .mt, .actions { margin-top: 8px; }
+  .panel { padding: 8px 10px; } .panel + .panel { margin-top: 8px; } .panel.flush { padding: 0; }
+  .panel:not(.flush) > .section-head:first-child { margin: -8px -10px 8px; padding: 3px 10px; min-height: 30px; }
+  :is(.cols, .grid2, .grid3, .charts, .stepper) { gap: 8px; } .cols { grid-template-columns: minmax(0, 1fr) 320px; } .cols.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .hero { margin-bottom: 8px; } .hero-main { padding: 8px 12px; gap: 10px; } .hero-state { width: 30px; height: 30px; border-radius: 4px; font-size: 14px; } .hero p { margin: 0; font-size: 12px; }
+  .hero .facts { grid-template-columns: repeat(4, auto); } .fact { flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; padding: 4px 14px; } .fact b { font-size: 18px; }
+  .board { gap: 8px; } .rack-head { min-height: 30px; padding: 3px 10px; } .rack-body { gap: 8px; padding: 8px 10px; }
+  .tile { padding: 7px 9px 7px 13px; } .tile-name { font-size: 14px; } .tile-role { margin-top: 4px; } .tile dl { gap: 4px 8px; margin-top: 6px; padding-top: 6px; } .sparks { margin-top: 6px; } .spark svg { height: 20px; }
+  :is(th, td) { padding: 4px 10px; }
+  .vitals { margin-bottom: 8px; } .vital { padding: 6px 10px; } .vital b { font-size: 16px; }
+  .stepper > li { padding: 8px 10px; } .chartcard { padding: 8px 10px 6px; } .chartcard header .v { font-size: 16px; } .chart svg, .chart-empty { height: 96px; }
+  .tabs { margin: 10px 0 8px; } .tabs button { padding: 5px 0 6px; }
+  .callout { padding: 6px 10px; margin: 6px 0; } .empty { padding: 16px 12px; }
+  :is(.attention, .feed) li { padding: 5px 0; } .attention.capped { max-height: 300px; margin: -6px -10px -8px; padding: 0 10px 20px; } .timeline li { padding-bottom: 8px; } .steps li { padding: 5px 0; }
+  .approval { padding: 8px 10px; margin-bottom: 8px; } :is(label) { margin: 6px 0 3px; } :is(input, select) { min-height: 30px; padding: 4px 8px; font-size: 13px; }
+  .topo-canvas { padding: 10px; gap: 10px; } .filters { margin-bottom: 8px; }
+}
+@media (max-width: 1100px) { :root[data-skin="dense"] :is(.cols, .cols.even) { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 860px) { :root[data-skin="dense"] { .stepper { grid-template-columns: minmax(0, 1fr); } .hero .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .panel:not(.flush) > .section-head:first-child { margin: -8px -10px 8px; padding: 3px 10px; } } }
+/* sign-in keeps its own measure: it is one form, not a page to survey */
+:root[data-skin="dense"] .signin-form { :is(label) { margin: 14px 0 5px; } :is(input) { min-height: 40px; padding: 8px 12px; } :is(h1) { font-size: 22px; } .actions { margin-top: 24px; } }

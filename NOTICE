@@ -2,9 +2,9 @@ HackNyang DBOC Maestro
 Copyright 2026 HackNyang
 
 Bundled third-party components keep their own licenses (dboc/static/hn/, see PROVENANCE.md there):
-- HackNyang Admin Design System (HADS) 1.0.0 — CSS and JS from the LAC repository
-  (github.com/hacknyang-back/linux-administration-center, tag v1.1.0), Apache License 2.0
-                                          dboc/static/hn/LICENSE, dboc/static/hn/NOTICE.LAC
+- HackNyang Shared Foundation (HSF) 1.3.0 — CSS and JS for the frame and the four designs
+  (github.com/hacknyang-back/Shared-Foundation-HSF, tag v1.3.0), Apache License 2.0
+                                          dboc/static/hn/LICENSE, dboc/static/hn/NOTICE
 - Pretendard Variable font (SIL OFL 1.1, Reserved Font Name "Pretendard"), Kil Hyung-jin
                                           dboc/static/hn/fonts/LICENSE.Pretendard.txt
 - JetBrains Mono font (SIL OFL 1.1), JetBrains s.r.o.
