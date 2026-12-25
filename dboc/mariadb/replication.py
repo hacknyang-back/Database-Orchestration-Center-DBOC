@@ -114,9 +114,9 @@ async def admin(ctx: JobContext, m: dict, statements, *, log: bool = True, timeo
 _READS_RE = re.compile(r"\s*(SELECT|SHOW|CHECKSUM|EXPLAIN|DESC|WITH)\b", re.I)
 
 
-# Root's client on the server itself. Whatever its option files say, it talks SQL over the socket, in UTF-8 (names in Korean). The client of 11.4 and later refuses a server without TLS
+# Root's client on the server itself. It is given SQL and nothing else, in UTF-8 (names in Korean). The client of 11.4 and later refuses a server without TLS
 # even there, unless told.
-SOCKET = "mariadb --batch --skip-column-names --protocol=socket --skip-ssl --default-character-set=utf8mb4 --binary-mode --local-infile=0"
+SOCKET = f"mariadb --batch --skip-column-names {adapter.OWN_SOCKET} --skip-ssl --default-character-set=utf8mb4 --binary-mode --local-infile=0"
 
 
 async def _admin_over_ssh(ctx: JobContext, m: dict, sts: list) -> list:
@@ -558,7 +558,7 @@ def _add_steps(ctx: JobContext) -> list[Step]:
                 unsafe = [x for x in dbs if not adapter.SAFE_DB_RE.match(x)]
                 if unsafe:
                     raise StepFailed(f"시딩할 수 없는 DB 이름(영문/숫자/_/$ 외 문자): {unsafe}")
-                cmd = ("set -o pipefail; mariadb-dump --single-transaction --gtid --master-data=2 --routines --events --triggers "
+                cmd = (f"set -o pipefail; mariadb-dump {adapter.OWN_SOCKET} --single-transaction --gtid --master-data=2 --routines --events --triggers "
                        "--hex-blob --default-character-set=utf8mb4 --databases " + " ".join(q(d) for d in dbs) + " | gzip -c")
                 d = await c.download(f"bash -c {q(cmd)}", dump, sudo=True)
             if d["exit"] != 0:
@@ -590,7 +590,7 @@ def _add_steps(ctx: JobContext) -> list[Step]:
             dump.unlink(missing_ok=True)
             raise
         ssh = await ctx.ssh()
-        load = 'set -o pipefail; { echo "SET SESSION sql_log_bin=0;"; gunzip -c; } | mariadb --batch'
+        load = f'set -o pipefail; {{ echo "SET SESSION sql_log_bin=0;"; gunzip -c; }} | mariadb --batch {adapter.OWN_SOCKET}'
         try:
             r = await ssh.upload(f"bash -c {q(load)}", dump, sudo=True)
         finally:

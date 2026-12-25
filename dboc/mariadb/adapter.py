@@ -167,6 +167,11 @@ def wsrep_status_sql() -> str:
     return f"SELECT VARIABLE_NAME, VARIABLE_VALUE FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME IN ({names})"
 
 
+# For root's client programs on a server. The server's option files are read (root's password can stand there), but host= or protocol= in them, or MYSQL_HOST in
+# the environment, must not send a job's statements to another address. Of --protocol=socket alone the client takes no notice when it is given a host.
+OWN_SOCKET = "--host=localhost --protocol=socket"
+
+
 def status_sql() -> str:
     names = ",".join(f"'{n}'" for n in STATUS_VARS)
     return f"SELECT VARIABLE_NAME, VARIABLE_VALUE FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME IN ({names.upper()})"
