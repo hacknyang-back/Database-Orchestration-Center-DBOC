@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from dboc import dbcert, sqlexec, sqlwire
+from dboc import dbcert, sqlexec, sqlmask, sqlwire
 from dboc.db import Database
 from dboc.proxysql import jobs as proxy_jobs
 from dboc.ssh import CommandResult, SSHError
@@ -359,6 +359,7 @@ def test_what_the_server_prints_is_only_taken_when_it_is_a_fingerprint(ctl):
 # ---- passwords inside statements ------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("sql", ["CHANGE MASTER TO MASTER_HOST='192.0.2.1', MASTER_PASSWORD='x'",
+                                 "CREATE USER 'a'@'b' IDENTIFIED BY PASSWORD '*0123456789012345678901234567890123456789'",       # the hash and one sign-in are as good as the password
                                  "CREATE USER clerk IDENTIFIED BY 'x'", "alter user clerk identified  by 'x'", "SET PASSWORD FOR clerk = PASSWORD('x')",
                                  "CREATE USER clerk IDENTIFIED VIA ed25519 USING PASSWORD('x')", "CREATE SERVER s FOREIGN DATA WRAPPER mysql OPTIONS (USER 'u', PASSWORD 'x')",
                                  ("UPDATE global_variables SET variable_value=%s WHERE variable_name='mysql-monitor_password'", ("x",))])
@@ -368,29 +369,14 @@ def test_a_statement_with_a_password_is_not_sent_to_an_unverified_server(server,
     with pytest.raises(sqlexec.PasswordKept):
         sqlexec._session(*srv.at, "dboc_admin", PW, ["STOP ALL SLAVES", sql], 3)
     assert not [x for x in srv.heard if b"STOP ALL" in x or b"PASSWORD" in x.upper()[:200] and x[:1] == b"\3"], "none of them, not only the last"
-    text = sql if isinstance(sql, str) else sql[0] % "'x'"
-    for hold in (True, False):
-        with pytest.raises(sqlexec.PasswordKept, match="보내지 않았습니다.*할 일"):         # not ResultUnknown: "it may have been applied"
-            sqlexec._query(*srv.at, "dboc_admin", PW, text, None, None, 3, 10, hold=hold)
-    with pytest.raises(sqlexec.SQLError, match="보내지 않았습니다"):
-        sqlexec.read_only(*srv.at, "dboc_admin", PW, text)
-    assert not [x for x in srv.heard if x[:1] == b"\3" and sqlwire.password_in(x)]
-
-
-@pytest.mark.parametrize("sql", [
-    "CREATE USER c IDENTIFIED BY'pw'", 'CREATE USER c IDENTIFIED BY"pw"', "GRANT SELECT ON *.* TO c IDENTIFIED BY'pw'", "CREATE USER c IDENTIFIED/**/BY 'pw'",
-    "CREATE USER c IDENTIFIED BY/**/'pw'", "CREATE USER c /*!50000 IDENTIFIED BY 'pw' */", "SET PASSWORD FOR c = PASSWORD/**/('pw')", "SELECT OLD_PASSWORD('pw')",
-    "SET PASSWORD FOR c = 'pw'", "SET PASSWORD FOR 'c'@'192.0.2.%' = 'pw'", "SET PASSWORD='pw'", "SET GLOBAL wsrep_sst_auth='u:pw'", "SET GLOBAL wsrep_sst_auth = \"u:pw\"",
-    "CREATE TABLE f (a int) ENGINE=FEDERATED CONNECTION='mysql://u:pw@192.0.2.9/d/t'", "EXECUTE IMMEDIATE 'ALTER USER c IDENTIFIED BY \"pw\"'",
-    "ALTER USER c IDENTIFIED BY 'it\\'s'", "CHANGE MASTER TO master_password = 'pw'", "CHANGE MASTER TO MASTER_PASSWORD=%s", "ALTER USER a IDENTIFIED BY PASSWORD '*0123456789012345678901234567890123456789', b IDENTIFIED BY 'pw'",
-    "UPDATE members SET password='pw'", "SET admin-admin_credentials='a:pw'", "CREATE USER c IDENTIFIED BY PASSWORD 'pw'"])
-def test_a_password_is_found_however_it_is_written(sql):
-    assert sqlwire.password_in(sql) and sqlwire.password_in(sql.encode()) and sqlwire.password_in("  " + sql.lower())
+    with pytest.raises(sqlexec.PasswordKept, match="보내지 않았습니다.*할 일"):
+        sqlexec._query(*srv.at, "dboc_admin", PW, *(sql if isinstance(sql, tuple) else (sql, None)), None, 3, 10)
+    assert not [x for x in srv.heard if x[:1] == b"\3" and sqlmask.own_password(x[1:].decode())]
 
 
 def test_statements_of_dboc_itself_reach_a_server_without_tls_when_they_hold_no_password(server, ctl):
     srv = server()
-    for sql in ("CREATE USER 'a'@'b' IDENTIFIED BY PASSWORD '*0123456789012345678901234567890123456789'", "GRANT SELECT ON *.* TO 'a'@'b'", "SHOW CREATE USER 'password_app'@'%'",
+    for sql in ("GRANT SELECT ON *.* TO 'a'@'b'", "SHOW CREATE USER 'password_app'@'%'",
                 "CHECKSUM TABLE `app`.`password_resets`, `app`.`log#1`", "SELECT COUNT(*) FROM `app`.`passwords`", ("SELECT COUNT(*) FROM mysql.user WHERE User=%s", ("password_app",)),
                 "SHOW VARIABLES LIKE '%password%'", ("INSERT INTO proxysql_servers(hostname, comment) VALUES (%s, %s)", ("192.0.2.1", "dboc:compass-pw-01"))):
         sqlexec._session(*srv.at, "dboc_admin", PW, [sql], 3)

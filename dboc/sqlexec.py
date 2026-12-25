@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import pymysql
 import pymysql.cursors
 
-from . import sqlwire
+from . import sqlmask, sqlwire
 
 
 class SQLError(Exception):
@@ -29,8 +29,12 @@ class StatementError(SQLError):
     """The server answered the statement with an error. What it had done before that can stay (DROP TABLE a, b; CALL)."""
 
 
+class NotVerified(SQLError):
+    """Nothing was sent: a person typed the statement and the certificate of the server is not verified."""
+
+
 class PasswordKept(SQLError):
-    """Nothing was sent: a statement can carry a password and the certificate of the server is not verified."""
+    """Nothing was sent: a statement of DBOC itself sets a password and the certificate of the server is not verified."""
 
 
 class Cancelled(StatementError):
@@ -97,13 +101,17 @@ def _limit_on_the_server(cur, seconds: float):
 
 
 def _keep_passwords(conn, *statements) -> None:
-    """Said before anything is sent, so that nobody has to wonder whether a part of it was run. A statement can be (text, values)."""
-    if conn.pin:
-        return
-    for st in statements:
-        sql, params = st if isinstance(st, tuple) else (st, None)
-        if word := sqlwire.password_in(conn.cursor().mogrify(sql, params), conn.own):
-            raise PasswordKept(sqlwire.PasswordKept(word).args[1], sqlwire.UNTRUSTED)
+    """For statements of DBOC itself, before the first of them is sent. A statement can be (text, values)."""
+    conn.own = True
+    if not conn.pin and any(sqlmask.own_password(conn.cursor().mogrify(*(st if isinstance(st, tuple) else (st, None)))) for st in statements):
+        raise PasswordKept("비밀번호가 든 문장이라 보내지 않았습니다. 접속한 곳이 진짜 이 서버인지 아직 확인하지 못했습니다. "
+                           "할 일: 서버 화면의 'DB 접속 인증서'에 적힌 대로 고친 뒤 다시 실행하세요", sqlwire.UNTRUSTED)
+
+
+def _verified(conn) -> None:
+    """For what a person typed, before anything is sent, so that nobody has to wonder whether a part of it was run."""
+    if not conn.pin:
+        raise NotVerified(sqlwire.NotVerified().args[1], sqlwire.UNTRUSTED)
 
 
 def _query(host, port, user, password, sql, params, database, timeout, max_rows, hold=True, until=None) -> SQLResult:
@@ -119,9 +127,10 @@ def _query(host, port, user, password, sql, params, database, timeout, max_rows,
             over.append(_TOO_LONG.format(timeout))
         return over
     try:
-        conn.own = hold
-        _keep_passwords(conn, (sql, params))
-        if not hold:
+        if hold:
+            _keep_passwords(conn, (sql, params))
+        else:
+            _verified(conn)
             with conn.cursor() as cur:
                 _limit_on_the_server(cur, timeout + GRACE_S)
                 known_as = _identity(cur, "CONNECTION_ID()")
@@ -197,6 +206,7 @@ def _cancelled_past(conn, known_as, login, seconds: float, over: list[str]):
     def kill(what):
         with contextlib.suppress(SQLError, pymysql.err.MySQLError, OSError):
             other = _connect(*login, None, GRACE_S, time.monotonic() + 2 * GRACE_S)
+            other.own = True
             try:
                 with other.cursor() as cur:
                     if not _same(known_as, _identity(cur, conn.thread_id())):
@@ -283,7 +293,7 @@ def read_only(host, port, user, password, sql, max_rows=1000) -> SQLResult:
     t0 = time.monotonic()
     conn = _connect(host, port, user, password, None, 10, t0 + READ_S)
     try:
-        _keep_passwords(conn, sql)
+        _verified(conn)
         _at_most(conn, 2 * _MOST_BYTES)
         with _row_by_row(conn) as cur:
             cur.execute("SET SESSION max_statement_time=30, sql_select_limit=1001")
@@ -326,7 +336,7 @@ async def query_kv(host, port, user, password, sql, **kw) -> dict:
 
 def _session(host, port, user, password, statements, timeout, until=None) -> list[SQLResult]:
     conn = _connect(host, port, user, password, None, timeout, until)
-    conn.together = conn.own = True
+    conn.together = True
     out = []
     try:
         _keep_passwords(conn, *statements)       # before the first of them
@@ -381,7 +391,7 @@ def _guarded_write(host, port, user, password, sql, timeout, max_rows, model_rol
     until = time.monotonic() + CHECK_S
     conn = _connect(host, port, user, password, None, 10, until)
     try:
-        _keep_passwords(conn, sql)
+        _verified(conn)
         with conn.cursor() as cur:
             cur.execute("SELECT @@read_only")
             ro = cur.fetchone()[0]

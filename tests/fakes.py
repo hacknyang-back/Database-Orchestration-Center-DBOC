@@ -357,8 +357,8 @@ class Cursor:
     def execute(self, sql, params=None):
         c = self.conn
         text = self.mogrify(sql, params)
-        if not c.pin and (word := sqlwire.password_in(text, c.own)):
-            raise sqlwire.PasswordKept(word)
+        if not c.pin and not c.own:
+            raise sqlwire.NotVerified()
 
         def apply():
             if getattr(c.target, "pid", None) != c.pid:     # a restart ends every connection

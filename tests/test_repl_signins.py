@@ -104,6 +104,13 @@ def test_script_reports_what_it_could_not_move(box):
     assert out["left"] == "" and out["loose"] and out["done"] == "1"        # a package update would bring them back
 
 
+def test_script_does_not_take_a_broken_dpkg_for_a_registration(box):
+    (box.bin / "dpkg-divert").write_text("#!/bin/sh\necho 'unrecoverable fatal error' >&2; exit 2\n")
+    (box.bin / "dpkg-divert").chmod(0o755)
+    out = box.run()
+    assert out["left"] == "" and out["loose"] and "fatal" in out["note"]
+
+
 def test_collector_sees_the_same_without_root(box):
     seen = lambda: box.run(signins.COLLECT).get(signins.LEFT)
     assert "dialog" in seen().split() and "client_ed25519" not in seen().split()

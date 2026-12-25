@@ -1,6 +1,7 @@
-"""More about the certificate check: connections with little time, which statements carry a password, and jobs on a server that is not verified.
+"""More about the certificate check: connections with little time, what a server that is not verified gets to see, and jobs on such a server.
 The stand-ins are those of test_db_cert.py."""
 import asyncio
+import pathlib
 import re
 import sqlite3
 import threading
@@ -8,15 +9,18 @@ import time
 import unicodedata
 from types import SimpleNamespace
 
+import pymysql
 import pytest
 
-from dboc import dbcert, sqlexec, sqlwire
-from dboc.mariadb import replication
+from dboc import dbcert, sqlexec, sqlmask, sqlwire
+from dboc.mariadb import galera, replication
+from dboc.proxysql import jobs as proxy_jobs
 from dboc.ssh import CommandResult, SSHError
+from fakes import lab  # noqa: F401
 from test_db_cert import PW, certs, ctl, server, sign_in  # noqa: F401
 
-# ---- what a person typed: refused for the word alone ------------------------------------------------------------------------
-# Reviews of this check found, one after the other, what each finer rule let through or held up. All of it stays here.
+# ---- what a person typed: an unverified server gets none of it ---------------------------------------------------------------
+# DBOC used to look for passwords in these statements. Four reviews found, one after the other, what each rule let through or held up. All of it stays here.
 
 FOUND = {
     "a function, a row, a statement within a text (first review)": r"""
@@ -93,57 +97,109 @@ UPDATE t SET passwd='x'
 INSERT INTO t(attributes) VALUES('{"additional_password":"x"}')
 SET @s="SET GLOBAL wsrep_sst_auth='u:x'"
 """,
+    "the word stands only in a comment, the name is spelled in another way, or nothing says that it is a password (fourth review)": r"""
+/* new password for kim */ UPDATE settings SET value='x' WHERE id=7
+-- smtp password{NL}INSERT INTO settings VALUES(7,'x')
+# 비밀번호{NL}SELECT 'x'
+UPDATE t SET 패스코드='x'
+UPDATE t SET psswd='x'
+UPDATE t SET ｐａｓｓｗｏｒｄ='x'
+CALL mysql.add_user('kim','x')
+INSERT INTO users VALUES(1,'kim','x')
+""",
     "written so that the word is not whole": "SET @s='ALTER USER u IDENT\\ified BY \"x\"'\nUPDATE t SET " + unicodedata.normalize("NFD", "비밀번호") + "='x'",
 }
 
 
-@pytest.mark.parametrize("sql", [s for part in FOUND.values() for s in part.strip().split("\n")])
-def test_a_typed_statement_with_a_word_for_a_password_or_an_address_with_a_sign_in_is_refused(sql):
-    assert all(map(sqlwire.password_in, (sql, sql.lower(), sql.upper(), sql.encode())))
+TYPED = [s.replace("{NL}", "\n") for part in FOUND.values() for s in part.strip().split("\n")]
+ORDINARY = ["SELECT 1", "SELECT * FROM t", "SHOW GRANTS", "UPDATE users SET name='kim' WHERE id=3", "SHOW ALL REPLICAS STATUS", "SELECT VERSION(), @@hostname"]
 
 
-@pytest.mark.parametrize("sql", [
-    "SELECT * FROM t", "SELECT User, Host FROM mysql.user", "UPDATE users SET name='kim' WHERE id=3", "INSERT INTO pages(body) VALUES('https://example.com/a')", "SHOW GRANTS",
-    "SELECT * FROM books WHERE author='kim' AND author_id=3", "SELECT * FROM t WHERE mail='a@example.com'", "SELECT 'a@example.com https://example.com'", "SHOW ALL REPLICAS STATUS",
-    "CREATE TABLE credits (id INT)", "INSERT INTO servers VALUES(1,'web-01')", "SELECT VERSION(), @@hostname, @@server_id, @@gtid_binlog_pos, NOW(6)"])
-def test_ordinary_statements_go_through(sql):
-    assert sqlwire.password_in(sql) is None
+def _statements(srv):
+    return [x[1:] for x in srv.heard if x[:1] == b"\3" and not re.match(rb"\x03SET (NAMES|AUTOCOMMIT)", x)]
 
 
-def test_no_statement_holds_the_controller_up():
-    """The third review: SELECT password_at_at_at…x, 20 thousand characters, took seven seconds, and nothing else runs meanwhile."""
-    parts = ("_at", "password", "pas", "cred", "auth", "author", "://", "://a:", ":", "@", "mysql", "mysql ", "mysql . ", "mysql.`", "\\", "'", "/*", "비", "비밀", "\u0301\u0316", "ﷺ", " ", "IDENTIFIED BY ",
-             "IDENTIFIED BY PASSWORD '*", "0", "p", "s")
-    for own in (False, True):
-        for part in parts:
-            for head, tail in (("", ""), ("SELECT ", "x"), ("SELECT password", "x"), ("UPDATE t SET a=", "\n")):
-                sql = head + part * (300_000 // len(part)) + tail
-                t0 = time.process_time()
-                sqlwire.password_in(sql, own)
-                assert time.process_time() - t0 < 1, (own, part, head)
-
-
-@pytest.mark.parametrize("sql", ["SELECT id, password FROM users", "UPDATE t SET dbpass='geheim'"])
-def test_the_console_sends_nothing_of_it_and_says_why_and_what_to_do(server, certs, ctl, sql):  # noqa: F811
+def test_a_server_that_is_not_verified_gets_nothing_that_a_person_typed(server, certs, ctl):  # noqa: F811
     srv = server(certs[0][0])
     ctl.ssh.answer = SSHError("auth", "no")
-    for run in (lambda: sqlexec.read_only(*srv.at, "dboc_admin", PW, sql), lambda: sqlexec._guarded_write(*srv.at, "dboc_admin", PW, sql, 3, 10, None, None)):
-        srv.heard.clear()
-        with pytest.raises(sqlexec.PasswordKept, match="보내지 않았습니다.*걸린 말: pass.*가짜 서버.*할 일: 서버 화면의 'DB 접속 인증서'.*SSH"):
-            run()
-        assert not [x for x in srv.heard if x[:1] == b"\3" and re.search(rb"@@read_only|START TRANS|users|dbpass", x)]
+    at = (*srv.at, "dboc_admin", PW)
+    for sql in TYPED + ORDINARY:
+        for run in (lambda: sqlexec.read_only(*at, sql), lambda: sqlexec._guarded_write(*at, sql, 3, 10, None, None), lambda: sqlexec._query(*at, sql, None, None, 3, 10, hold=False)):
+            with pytest.raises(sqlexec.NotVerified, match="보내지 않았습니다.*가짜 서버.*내용과 상관없이.*할 일: 서버 화면의 'DB 접속 인증서'.*SSH") as e:
+                run()
+            assert e.value.code == sqlwire.UNTRUSTED and not isinstance(e.value, sqlexec.ResultUnknown)
+    assert srv.signed_in and _statements(srv) == []
     ctl.ssh.answer = certs[0][1]
     ctl.later(dbcert.UNREAD_S + 1)
     sign_in(srv)
     assert _becomes(ctl, "ok")
-    sqlexec._query(*srv.at, "dboc_admin", PW, sql, None, None, 3, 10)              # verified: it may
+    sqlexec._query(*at, TYPED[0], None, None, 3, 10, hold=False)                # verified: it may
+    assert TYPED[0].encode() in _statements(srv)
+
+
+def test_a_server_without_tls_gets_nothing_that_a_person_typed(server, ctl):  # noqa: F811
+    srv = server()
+    for sql in ("SELECT 1", "INSERT INTO users VALUES(1,'kim','x')"):
+        with pytest.raises(sqlexec.NotVerified):
+            sqlexec.read_only(*srv.at, "dboc_admin", PW, sql)
+    assert ctl.view()[0]["state"] == "no-tls" and _statements(srv) == []
 
 
 def test_a_connection_that_says_nothing_about_itself_counts_as_typed(server, ctl):  # noqa: F811
-    c = sqlwire.dial(host=server().at[0], port=server().at[1], user="dboc_admin", password=PW, connect_timeout=3, read_timeout=3)
-    with pytest.raises(sqlwire.PasswordKept):
-        c.cursor().execute("SELECT password FROM users")
+    srv = server()
+    c = sqlwire.dial(host=srv.at[0], port=srv.at[1], user="dboc_admin", password=PW, connect_timeout=3, read_timeout=3)
+    for sql in ("SELECT 1", TYPED[0]):
+        with pytest.raises(sqlwire.NotVerified):
+            c.cursor().execute(sql)
+    for command in (lambda: c.select_db("mysql"), lambda: c.ping(reconnect=False), c.begin, c.commit):
+        with pytest.raises(sqlwire.NotVerified):
+            command()
     c.close()
+    assert _statements(srv) == [] and not [x for x in srv.heard if x[:1] in (b"\2", b"\x0e")]
+
+
+def test_only_these_places_may_call_a_statement_their_own():
+    """Whoever adds one has to know that no person's text and no password goes there."""
+    here = pathlib.Path(sqlexec.__file__).parent
+    found = [(f.relative_to(here).as_posix(), line.strip()) for f in sorted(here.rglob("*.py")) for line in f.read_text().splitlines() if re.search(r"\bown\s*=(?!=)", line) and "Wire" not in line]
+    assert [x for x in found if ".own" in x[1]] == [("mariadb/galera.py", "ca.own = cb.own = True"), ("proxysql/jobs.py", "c.own = True"),
+                                                    ("sqlexec.py", "conn.own = True"), ("sqlexec.py", "other.own = True")]
+
+
+@pytest.mark.parametrize("write", [False, True])
+def test_the_console_says_why_and_what_to_do_and_the_audit_log_that_nothing_was_sent(lab, write):  # noqa: F811
+    lab.cluster()
+    lab.n["db-01"].tls = False
+    lab.svc.db.execute("DELETE FROM server_certs")
+    lab.w.trace.clear()
+    sqls = ["-- smtp password\nSELECT 'geheim'", "/* 비밀번호 */ SHOW TABLES", "SELECT 1"] if not write else \
+           ["-- smtp password\nINSERT INTO settings VALUES(7,'geheim')", "/* 비밀번호 */ UPDATE settings SET value='geheim' WHERE id=7", "# pw\nDELETE FROM t", "UPDATE t SET a=1"]
+    for sql in sqls:
+        r = lab.api("POST", "/api/sql", {"service_id": lab.sid["db-01"], "sql": sql, "write": write})
+        d = r.json()["detail"]
+        assert r.status_code == 400 and d["unverified"] == lab.hid["db-01"] and "할 일" in d["message"] and "geheim" not in r.text
+    assert not [t for t in lab.w.trace if "geheim" in str(t) or "SHOW TABLES" in str(t) or "SELECT 1" == t[1] or "@@read_only" in str(t)]
+    rows = lab.svc.db.all("SELECT action, detail FROM audit_log WHERE action LIKE 'sql.%'")
+    assert [x["action"] for x in rows] == ["sql.write-refused" if write else "sql.read-refused"] * len(sqls)
+    assert all("보내지 않음" in x["detail"] and "geheim" not in x["detail"] for x in rows)
+
+
+@pytest.mark.parametrize("name", ["auth-db", "compass", "password-db"])
+def test_a_host_may_be_called_what_it_likes(server, ctl, monkeypatch, name):  # noqa: F811
+    """The conflict test of Galera writes the names of two servers; it ended with an exception for some."""
+    a, b = server(), server()
+    monkeypatch.setattr(pymysql.cursors.Cursor, "fetchone", lambda self: (1,))
+    out = galera._conflict({"address": a.at[0], "port": a.at[1], "host_name": name}, PW, {"address": b.at[0], "port": b.at[1], "host_name": name}, PW)
+    assert out["b_commit"] == "ok" and any(name.encode() in x for x in _statements(a))
+
+
+def test_no_statement_of_dboc_holds_the_controller_up():
+    """The third review: 20 thousand characters took seven seconds, and nothing else runs meanwhile."""
+    for part in ("_at", "password", "pas", "cred", "://", "'", "/*", " ", "IDENTIFIED BY ", "p", "s", "sst_"):
+        for head in ("", "SELECT ", "UPDATE t SET a="):
+            t0 = time.process_time()
+            sqlmask.own_password(head + part * (300_000 // len(part)) + "x")
+            assert time.process_time() - t0 < 1, (part, head)
 
 
 # ---- a question has its own time --------------------------------------------------------------------------------------------
@@ -347,3 +403,30 @@ def test_without_ssh_only_a_replica_that_has_the_account_already_changes_its_sou
         with pytest.raises(replication.StepFailed, match="안전하게 보낼 길이 없습니다") as e:
             asyncio.run(go)
         assert "SSH" in e.value.hint and not sent
+
+
+def test_hashes_of_passwords_go_over_ssh_too(server, ctl, monkeypatch):  # noqa: F811
+    """Whoever has the hash of a native password and sees one sign-in can sign in as that account."""
+    srv, said = server(), []
+
+    class Shell:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def run(self, command, *, input, **_):
+            said.append(input)
+            return CommandResult(command, 0, "", "", 0)
+
+    async def connect(host):
+        return Shell()
+    held = {}
+    secrets = SimpleNamespace(exists=held.__contains__, get=lambda r: held.get(r, PW), put=lambda r, kind, v: held.__setitem__(r, v))
+    ctx = SimpleNamespace(log=lambda *_: None, redact=lambda *_: None, db=ctl.db, secrets=secrets, engine=SimpleNamespace(ssh=SimpleNamespace(connect=connect)))
+    m = {"id": 1, "host_id": 1, "host_name": "db-01", "address": srv.at[0], "port": srv.at[1], "admin_secret_ref": "a", "desired": {}}
+    asyncio.run(replication.ensure_repl_accounts(ctx, 1, [m, {**m, "id": 2, "host_name": "db-02"}]))
+    asyncio.run(proxy_jobs.ensure_backend_accounts(ctx, 1, {}, [m], ["192.0.2.9"]))
+    assert len(said) >= 2 and all("IDENTIFIED BY PASSWORD '*" in x and x.startswith("SET SESSION sql_log_bin=0;") for x in said)
+    assert not [x for x in srv.heard if b"IDENTIFIED" in x or b"'*" in x]

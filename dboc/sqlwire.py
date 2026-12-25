@@ -22,8 +22,6 @@ from pymysql.connections import Connection
 from pymysql.constants import CLIENT
 from pymysql.protocol import FieldDescriptorPacket, MysqlPacket
 
-from . import sqlmask
-
 SIGN_IN_BYTES = 2 ** 20
 # What an answer may cost: each packet, value and column counts for more than its bytes, as it does in memory. Still an estimate: a long text with
 # characters outside the BMP needs six times its bytes for a moment.
@@ -53,18 +51,12 @@ class OtherCertificate(Untrusted):
         self.seen = seen
 
 
-class PasswordKept(Untrusted):
-    """The statement can carry a password and the server is not verified: not sent."""
-    def __init__(self, word: str):
-        super().__init__(f"이 문장을 보내지 않았습니다. 문장에 비밀번호를 뜻하는 말이나 로그인 주소가 있는데(걸린 말: {word}), 접속한 곳이 진짜 이 서버인지 아직 확인하지 못했습니다. "
-                         "가짜 서버라면 비밀번호를 그대로 보게 됩니다. DBOC는 이런 말이 있는지만 보고, 비밀번호가 실제로 들어 있는지는 따지지 않습니다. "
+class NotVerified(Untrusted):
+    """A person typed the statement and the server is not verified: not sent, whatever it says."""
+    def __init__(self):
+        super().__init__("이 문장을 보내지 않았습니다. 접속한 곳이 진짜 이 서버인지 아직 확인하지 못했습니다. 가짜 서버라면 문장에 적은 비밀번호나 데이터를 그대로 보게 되고, 결과도 꾸며 낼 수 있습니다. "
+                         "그래서 확인되지 않은 서버에는 콘솔에 입력한 SQL을 내용과 상관없이 하나도 보내지 않습니다. "
                          "할 일: 서버 화면의 'DB 접속 인증서'에 적힌 대로 고쳐 '확인됨'이 되면 다시 실행하세요. 급하면 그 서버에 SSH로 들어가 직접 실행하세요")
-
-
-def password_in(sql, own: bool = False) -> str | None:
-    """The word for which an unverified server does not get this statement. own: DBOC itself has put it together."""
-    text = sql.decode("utf-8", "replace") if isinstance(sql, (bytes, bytearray)) else sql
-    return sqlmask.own_password(text) if own else sqlmask.password_word(text)
 
 
 def fingerprint(der: bytes) -> str:
@@ -93,7 +85,8 @@ class Wire(Connection):
     most: how much an answer may cost; None when the caller keeps no rows and counts by itself. together: the caller keeps all answers, so they share `most`.
     patience: how long the server may be silent.
     pin: the fingerprint of the certificate the server has to show before it learns anything. seen: the one it showed. met: called when it is that one.
-    own: set by code that sends only statements DBOC has put together. Without it every statement counts as one that a person typed."""
+    own: set by code that sends only statements DBOC has put together. Without it every statement counts as one that a person typed, and a server without
+    a pin gets none of them. Whoever sets it sees to it that no password is among them (sqlexec._keep_passwords)."""
     until = most = pin = seen = None
     together = own = False
     patience = _end = _left = _names = FOREVER
@@ -165,8 +158,8 @@ class Wire(Connection):
         return super()._get_auth_plugin_handler(plugin_name)
 
     def _execute_command(self, command, sql):
-        if not self.pin and (word := password_in(sql, self.own)):
-            raise PasswordKept(word)
+        if self._signed_in and not self.pin and not self.own:       # while it signs in the driver sends its own settings
+            raise NotVerified()
         super()._execute_command(command, sql)      # the rest of an earlier answer is read under the limits of that one
         if self._signed_in:
             self._end = time.monotonic() + 2 * self.patience

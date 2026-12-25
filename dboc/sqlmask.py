@@ -5,7 +5,6 @@ replaced. Text that cannot be split into tokens without a doubt is not kept at a
 from __future__ import annotations
 
 import re
-import unicodedata
 
 _VERBS = ("SELECT SHOW DESC DESCRIBE EXPLAIN WITH INSERT REPLACE UPDATE DELETE TRUNCATE CREATE ALTER DROP RENAME GRANT REVOKE SET CALL DO KILL FLUSH RESET ANALYZE CHECK "
           "OPTIMIZE REPAIR LOCK UNLOCK START STOP BEGIN COMMIT ROLLBACK SAVEPOINT RELEASE USE LOAD PREPARE EXECUTE DEALLOCATE CHANGE PURGE INSTALL UNINSTALL XA BACKUP CHECKSUM")
@@ -53,36 +52,16 @@ def tokens(stmt: str) -> list[tuple[str, str]] | None:
     return out
 
 
-# ---- may a server that nobody vouches for see it? ----------------------------------------------------------------------
-# Nothing here reads SQL. Three attempts to tell a password from a text that only stands near the word each let one through or held the Controller up
-# (docs/LESSONS.md), so what a person typed is refused for the word alone, and each search below goes over the text once.
-_KOREAN = ("비밀", "비번", "암호", "패스워드", "패스와드")
-_WORD_RE = re.compile("|".join((*_KOREAN, *(unicodedata.normalize("NFD", w) for w in _KOREAN)))         # macOS can write them in pieces
-                      + r"|pass|pasw|psw|pw|secret|cred(?!it)|auth(?!ors?(?![a-z]))|identified"
-                      r"|\bimmediate\b|\bprepare\b"                                    # a statement within a text, perhaps in pieces
-                      r"|global_priv|sql_users|mysql[`\"]?\s*\.\s*[`\"]?servers", re.I)     # tables that hold passwords in columns nobody has to name
-_HASHED_RE = re.compile(r"IDENTIFIED BY PASSWORD '\*[0-9A-F]{40}'")
+# ---- statements of DBOC itself, for a server that nobody vouches for ---------------------------------------------------
+# What a person typed never goes there (sqlwire.Wire), whatever it says: three attempts to tell which of it holds a password failed (docs/LESSONS.md).
 _OWN_WORD_RE = re.compile(r"passw|identified|credential|sst_auth", re.I)
 _OWN_READ_RE = re.compile(r"\s*(?:SELECT|SHOW|CHECKSUM)\b")
 
 
-def password_word(stmt: str) -> str | None:
-    """For a statement that a person typed: the word that speaks of a password, or the address with a sign-in (://...@), that keeps it from a server
-    nobody vouches for. A password in a statement without any of these words cannot be known."""
-    text = stmt.replace("\\", "")
-    if m := _WORD_RE.search(text):
-        return m[0]
-    start = text.find("://")
-    return "://…@" if start >= 0 and text.find("@", start) >= 0 else None
-
-
-def own_password(stmt: str) -> str | None:
-    """For a statement that DBOC itself has put together. Those that read never carry a password, and can name an account or a table that is called so.
-    Of the others only the form with a hash goes through; the rest takes the way over SSH."""
-    if _OWN_READ_RE.match(stmt):
-        return None
-    m = _OWN_WORD_RE.search(_HASHED_RE.sub("", stmt))
-    return m and m[0]
+def own_password(stmt: str) -> bool:
+    """Does this statement, which DBOC has put together, set a password or its hash? Then it takes the way over SSH. Those that read never do, and can
+    name an account or a table that is called so."""
+    return not _OWN_READ_RE.match(stmt) and bool(_OWN_WORD_RE.search(stmt))
 
 
 def redact_sql(stmt: str, done: bool = True) -> str:

@@ -80,7 +80,7 @@ while read -r d; do
     fi
     dpkg-divert --quiet --local --rename --add --divert "$p.dboc-off" "$p" 2>&1 </dev/null | sed 's/^/note=/'
     if [ -e "$p" ] || [ -L "$p" ]; then aside "$p"; fi      # known to dpkg already, and moved back by hand or never moved
-    [ "$(dpkg-divert --truename "$p" 2>/dev/null </dev/null)" != "$p" ] || { printf 'loose='; n=${p##*/}; say "${n%.so}"; }
+    now=$(dpkg-divert --truename "$p" 2>/dev/null </dev/null); [ -n "$now" ] && [ "$now" != "$p" ] || { printf 'loose='; n=${p##*/}; say "${n%.so}"; }
   done
 done <<END
 $dirs
