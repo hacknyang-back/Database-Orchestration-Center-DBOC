@@ -30,7 +30,7 @@ INCLUDE = [
     # development captures in docs/screenshots/hads show lab addresses and stay private.
     "docs/screenshots/*.webp", "docs/screenshots/v1.1/*.webp", "docs/screenshots/v1.3/*.webp",
     "scripts/install-controller.sh", "scripts/run-dboc.sh", "scripts/controller_backup.py", "scripts/build_trust_report.py",
-    "scripts/make_release.py",
+    "scripts/make_release.py", "scripts/brand_crop.py", "docs/brand/*",
     "tests/*.py",
     "CLAUDE.md", "memory/*",        # the memory set of the HackNyang Dev Kit; memory/private/ is not in Git
 ]

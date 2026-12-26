@@ -4,8 +4,8 @@
 
 - **이름**: HackNyang, DBOC Maestro(마에스트로)
 - **그림**: HackNyang 고양이 캐릭터와 로고. 이 저장소에서는 아래 파일과, 같은 고양이가 나오는 화면 캡처입니다.
-  - `dboc/static/brand/hacknyang-dboc-maestro.webp`
-  - `dboc/static/mark.svg`
+  - `dboc/static/brand/`
+  - `docs/brand/`
   - `docs/screenshots/`
 
 ## 묻지 않고 해도 되는 것

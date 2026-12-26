@@ -72,9 +72,8 @@ h1, h2, h3, .pagehead p, .hero p, .lead, .signin-claim, .login-note, .callout, .
 .pulse a:hover { color: var(--hn-text); }
 .pulse b { color: var(--hn-text); font-weight: 650; }
 .hn-side a:hover, .hn-topbar a:hover, .hn-brand:hover { text-decoration: none; }
-/* the mascot: the delivered card through a window on the cat (source rectangle x 192–478, y 40–307), so it fits the box of every design */
-.hn-mascot.m-win { position: relative; display: block; overflow: hidden; background: var(--dboc-navy); }
-.hn-shell .hn-brand .m-win img { position: absolute; max-width: none; width: 664.4%; height: auto; left: -72%; top: -15%; border-radius: 0; box-shadow: none; }
+/* the mascot picture is round and carries its own ring: no ground, corner or shadow of ours */
+.hn-brand img { border-radius: 50%; box-shadow: none; }
 .hn-topbar .hn-target b { font-family: inherit; }
 @media (max-width: 860px) { .hn-topbar .hn-target[data-state] { flex: none; } }      /* trouble is never cut short: the page's name gives way */
 .hn-side .hn-server-card { display: none; }      /* the same fleet state stands in the top bar, in every design; the menu needs the room */
@@ -648,8 +647,7 @@ fieldset legend { color: var(--muted); padding: 0 4px; }
 .about-band-link { color: var(--dboc-stage-text); font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: var(--r-m); border: 1px solid var(--dboc-stage-line);
   white-space: nowrap; }
 .about-band-link:hover { background: rgba(255, 255, 255, .08); text-decoration: none; }
-.m-ava.lg { width: 87px; height: 63px; border-radius: 14px; box-shadow: 0 0 0 1px var(--dboc-stage-line); }
-.m-ava.lg img { width: 414.9px; left: -35.1px; top: -9.3px; }
+.m-ava.lg { width: 63px; height: 63px; }
 
 /* flow: two groups that read as one numbered sequence — simulation (dashed edge) then real servers (solid edge) */
 .mf-groups { display: grid; grid-template-columns: 4fr 3fr; gap: 12px; }
@@ -858,11 +856,9 @@ body.tp { min-height: 100vh; background: var(--ink); }
 /* ---- Maestro identity: the user's product card, shown through a CSS window on the cat + DB mark.
    The image file is the original (1774×887, unmodified); only the visible region is chosen here:
    source rectangle x 150–522, y 40–307 (372×267). Scale = box width / 372. Ground = the card's own header navy. ---- */
-.m-ava { position: relative; flex: none; width: 58px; height: 42px; overflow: hidden; border-radius: 10px; background: var(--dboc-navy);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, var(--line-soft)); }
-.m-ava img { position: absolute; max-width: none; width: 276.6px; height: auto; left: -23.4px; top: -6.2px; }
-.m-ava.sm { width: 39px; height: 28px; border-radius: 7px; }
-.m-ava.sm img { width: 186px; left: -15.7px; top: -4.2px; }
+.m-ava { flex: none; width: 42px; height: 42px; }
+.m-ava img { display: block; width: 100%; height: 100%; }
+.m-ava.sm { width: 28px; height: 28px; }
 /* wordmark (.hn-wordmark): product family in text colour, product point in the brand text colour */
 .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; row-gap: 6px; color: var(--text); padding: 4px 6px 10px; border-radius: var(--r-m); }
 .brand:hover { text-decoration: none; }

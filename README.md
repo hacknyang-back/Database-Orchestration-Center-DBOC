@@ -2,7 +2,7 @@
 
 <div align="center">
   <p><strong>Database Operations Controller</strong><br>DB 중앙통제 · 오케스트레이션</p>
-  <img src="dboc/static/brand/hacknyang-dboc-maestro.webp" width="920" alt="HackNyang DBOC Maestro 공식 제품 이미지. DB 아키텍처 학습·설계, 중앙통제·오케스트레이션, 장애 대응·복구·운영 검증.">
+  <img src="dboc/static/brand/dboc-maestro-banner.webp" width="920" alt="HackNyang DBOC Maestro 공식 제품 이미지. DB 아키텍처 학습·설계, 중앙통제·오케스트레이션, 장애 대응·복구·운영 검증.">
   <p>여러 Linux 서버의 MariaDB를 웹 Controller 하나에서 구축하고, 복제부터 장애 대응까지 계획·승인·기록이 남는 작업으로 운영합니다.</p>
   <p>
     <a href="docs/INSTALL.md"><img alt="Controller Ubuntu 22.04 LTS" src="https://img.shields.io/badge/Controller-Ubuntu_22.04_LTS-E95420?style=flat-square"></a>
@@ -16,7 +16,7 @@
 
 Maestro는 별도로 준비한 Ubuntu 서버를 SSH로 등록하고, **Preflight → 변경 계획 → 승인 → 실행 → 검증** 순서로 MariaDB Standalone, GTID Replication, Galera Cluster, ProxySQL 접속 계층을 구성합니다. 노드에는 에이전트를 설치하지 않습니다. Architecture Explorer에서는 실제 DB를 건드리기 전에 11개 아키텍처의 구성과 장애 대응을 브라우저 시뮬레이션으로 비교할 수 있습니다.
 
-현재 버전은 **1.3.1-maestro**입니다. 배포의 SQL이 다른 DB로 가지 않게 하고, 테이블이 빠진 백업을 성공으로 적지 않게 한 작은 버전이며, 라이선스를 Apache-2.0으로 정했습니다. 1.3.0부터 화면의 디자인을 네 개 가운데 고를 수 있고, 백업·복원·복제 시작은 맞는 DB인지 실제로 일할 방법 그대로 먼저 확인합니다([바뀐 것](CHANGELOG.md)). 1~5차 개발에서 실습 VM 3대로 실노드 검증을 했고, 1.1에서는 공통 10개 분야 보안 검사를 격리 환경에서 실행했습니다. 1.2는 새 기능 없이 역할 전환·백업·복원·화면의 안전성을 고친 버전이며, **바뀐 부분은 대역 노드로만 확인했고 실노드에서는 아직 확인하지 않았습니다**([확인할 것과 한계](docs/TO_VERIFY.md)). 1.2.1은 SQL 콘솔의 약점 두 개를 고쳤고 10개 분야 보안 검사를 모두 다시 실행했습니다. 1.2.2는 약점 네 개를 더 고쳤고, 이제 DB 서버의 인증서를 확인하고 접속합니다. 1.2.3은 Replica가 가짜 Primary에 복제 비밀번호를 보내지 않게 하고, 확인되지 않은 서버에는 SQL 콘솔의 문장을 보내지 않으며, 서버 안에서 실행하는 DB 명령이 다른 서버로 가지 않게 합니다. 10개 분야 보안 검사는 1.3.0으로 모두 다시 실행했습니다([고친 약점에서 배우기](docs/LESSONS.md), [변경 이력](CHANGELOG.md)). 기능은 5차 이후 동결 상태이며 오류·안전성 수정만 합니다.
+현재 버전은 **1.3.2-maestro**입니다. Maestro의 그림만 바꾼 판이며, 기능은 1.3.1과 같습니다. 1.3.1은 배포의 SQL이 다른 DB로 가지 않게 하고, 테이블이 빠진 백업을 성공으로 적지 않게 한 작은 버전이며, 라이선스를 Apache-2.0으로 정했습니다. 1.3.0부터 화면의 디자인을 네 개 가운데 고를 수 있고, 백업·복원·복제 시작은 맞는 DB인지 실제로 일할 방법 그대로 먼저 확인합니다([바뀐 것](CHANGELOG.md)). 1~5차 개발에서 실습 VM 3대로 실노드 검증을 했고, 1.1에서는 공통 10개 분야 보안 검사를 격리 환경에서 실행했습니다. 1.2는 새 기능 없이 역할 전환·백업·복원·화면의 안전성을 고친 버전이며, **바뀐 부분은 대역 노드로만 확인했고 실노드에서는 아직 확인하지 않았습니다**([확인할 것과 한계](docs/TO_VERIFY.md)). 1.2.1은 SQL 콘솔의 약점 두 개를 고쳤고 10개 분야 보안 검사를 모두 다시 실행했습니다. 1.2.2는 약점 네 개를 더 고쳤고, 이제 DB 서버의 인증서를 확인하고 접속합니다. 1.2.3은 Replica가 가짜 Primary에 복제 비밀번호를 보내지 않게 하고, 확인되지 않은 서버에는 SQL 콘솔의 문장을 보내지 않으며, 서버 안에서 실행하는 DB 명령이 다른 서버로 가지 않게 합니다. 10개 분야 보안 검사는 1.3.0으로 모두 다시 실행했습니다([고친 약점에서 배우기](docs/LESSONS.md), [변경 이력](CHANGELOG.md)). 기능은 5차 이후 동결 상태이며 오류·안전성 수정만 합니다.
 
 ## 무엇이 다른가
 
@@ -58,6 +58,8 @@ Maestro는 별도로 준비한 Ubuntu 서버를 SSH로 등록하고, **Preflight
 <td width="50%" valign="top"><strong>한 화면</strong><br><img src="docs/screenshots/v1.3/dense-light.webp" alt="한 화면 디자인의 개요. 여백을 줄여 한 화면에 모두 보임"></td>
 </tr>
 </table>
+
+아래와 위의 화면 사진은 찍은 뒤에 마스코트 자리만 새 그림으로 바꿨습니다(1.3.2).
 
 **1.1 화면 (합성 데이터).** 실제 노드 없이 문서용 주소(192.0.2.0/24)의 합성 서버 3대로 띄운 Controller입니다. 노드에 연결하지 않았으므로 지표는 모두 '미측정'으로 보입니다.
 
@@ -144,6 +146,7 @@ flowchart LR
 | 1.2.3 · 보안 보완 | 복제 비밀번호 보호, 확인되지 않은 서버에는 콘솔의 SQL을 보내지 않음, 서버 안에서 실행하는 DB 명령의 목적지 고정, 인증서 확인의 결함 수정 ([고친 약점에서 배우기](docs/LESSONS.md)) | 가짜 서버, 일회용 로컬 MariaDB |
 | 1.3.0 · 디자인·백업과 복원 | 디자인 네 개(클래식, 엠버, 아레나, 한 화면), 백업·복원·복제 시작이 맞는 DB인지 같은 길로 확인, TLS가 없는 서버의 백업과 복원, 덤프를 SQL로만 읽기 ([개발 일지](docs/DEVLOG.md)) | 일회용 로컬 MariaDB, 브라우저 |
 | 1.3.1 · 약점 두 개·라이선스 | 배포의 SQL이 가는 DB를 쓰기 전에 확인, 백업에서 빠진 테이블을 찾아 실패로 적고 이름을 알려 줌, Apache-2.0 ([고친 약점에서 배우기](docs/LESSONS.md)) | 일회용 로컬 MariaDB |
+| 1.3.2 · 그림 | Maestro의 그림을 홈페이지 카드의 둥근 고양이로 ([출처](docs/brand/PROVENANCE.md)) | 브라우저, 합성 화면 |
 
 세부 수치와 등급은 [검증 이력](docs/VERIFICATION.md)에 있습니다.
 
@@ -207,7 +210,7 @@ sudo apt-get update
 sudo apt-get install -y git ca-certificates python3 python3-venv curl
 git clone https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC.git dboc-maestro
 cd dboc-maestro
-git switch --detach v1.3.1-maestro        # 이 릴리스로 고정 (선택)
+git switch --detach v1.3.2-maestro        # 이 릴리스로 고정 (선택)
 ```
 
 ### 2-A. 소스 체크아웃에서 실행 (개발·실습)

@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "dboc" / "static"
 HN = STATIC / "hn"
-OFFICIAL_CARD_SHA256 = "d937fe5908a377a15163f726b870f3eb3fe5c35f216804cdf2f93d0feec554fe"
+OFFICIAL_CARD_SHA256 = "e9a668d3a5104d7d031f969e379e4f9b2d9908a046cccd787c2098f40b8a394b"
 
 
 def sha(p: Path) -> str:
@@ -108,7 +108,7 @@ def test_the_menu_holds_every_page_and_the_frame_is_the_shared_one():
 
 
 def test_official_card_unchanged():
-    assert sha(STATIC / "brand/hacknyang-dboc-maestro.webp") == OFFICIAL_CARD_SHA256
+    assert sha(STATIC / "brand/dboc-maestro-banner.webp") == OFFICIAL_CARD_SHA256
 
 
 CSS_ORDER = ["hn/dist/hn-fonts.css", "hn/dist/hn-foundation.css", "/static/dboc.brand.css", "/static/app.css"]

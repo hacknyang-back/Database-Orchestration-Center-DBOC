@@ -1,9 +1,9 @@
 /* HackNyang DBOC Maestro — brand file for the HackNyang Shared Foundation (HSF). Made from its brands/_template.css; the package itself
    (static/hn/) is not changed.
-   Brand point: Maestro blue, taken from the official product card (static/brand/hacknyang-dboc-maestro.webp):
+   Brand point: Maestro blue, taken from the official product card (static/brand/dboc-maestro-banner.webp):
      "DBOC" wordmark ≈ #0083FA, card frame ≈ #0277FC, heading royal ≈ #0105CD, header navy ≈ #000B19.
    The light text variant is darkened so it keeps ≥ 4.5:1 on --hn-bg-panel and --hn-bg-surface, in all four designs.
-   Mascot: the official card only, shown through a CSS window (app.css .m-ava) — never redrawn, cropped in a file, or generated.
+   Mascot: the round cat picture of the HackNyang home page, made by scripts/brand_crop.py — never redrawn or generated.
    Use the brand point for: wordmark accent, focus ring, active nav icon, links, selected tab, chart series.
    Never for state: OK / warning / failure always use --hn-ok / --hn-warn / --hn-err.
    DBOC's own tokens (prefix --dboc-*) are in app.css. */

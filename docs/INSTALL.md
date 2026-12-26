@@ -18,7 +18,7 @@ git clone https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC.g
 cd dboc-maestro
 ```
 
-`git switch --detach v1.3.1-maestro`로 이 릴리스를 고정할 수 있습니다. 이전 릴리스 `v1.3.0-maestro`, `v1.2.3-maestro`, `v1.2.2-maestro`, `v1.2.1-maestro`, `v1.2.0-maestro`, `v1.1.0-maestro`, `v1.0.1-maestro` 태그도 그대로 있습니다.
+`git switch --detach v1.3.2-maestro`로 이 릴리스를 고정할 수 있습니다. 이전 릴리스 `v1.3.1-maestro`, `v1.3.0-maestro`, `v1.2.3-maestro`, `v1.2.2-maestro`, `v1.2.1-maestro`, `v1.2.0-maestro`, `v1.1.0-maestro`, `v1.0.1-maestro` 태그도 그대로 있습니다.
 
 ## 2. Controller 실행
 

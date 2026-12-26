@@ -195,7 +195,7 @@ let SHELL = null;
 const navIcon = (k) => () => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "hn-i"); s.setAttribute("aria-hidden", "true"); s.innerHTML = ICON[k]; return s; };
 const shellConfig = () => ({
-  brand: { family: "HackNyang DBOC", name: "Maestro", href: "#/overview", mascot: { src: MAESTRO_IMG, alt: "" } },
+  brand: { family: "HackNyang DBOC", name: "Maestro", href: "#/overview", mascot: { src: MAESTRO_CAT, alt: "" } },
   nav: NAV.map(([label, ic, items], i) => ({ id: `g${i}`, label, icon: navIcon(ic), items: items.map(([id, l]) => ({ id, label: l, href: `#/${id}`, icon: navIcon(id) })) })),
   storagePrefix: "dboc", main: $("#page"), status: [pulseBar], actions: [passwordLink()], user: { name: `${ME.username} (${ME.role})`, onLogout: logout },
 });
@@ -215,9 +215,6 @@ function showShell() {
   }
   HN.setLabels({ ember: "엠버", target: "서버 상태: {n}" });
   SHELL = HN.createShell($("#shell"), shellConfig());
-  /* the mascot stays the delivered card, seen through a window on the cat (.m-ava): the frame's own box becomes that window */
-  const img = $(".hn-mascot", SHELL.el), box = document.createElement("span");
-  box.className = "hn-mascot m-win"; img.replaceWith(box); img.removeAttribute("class"); box.append(img);
   const at = $(".hn-crumb", SHELL.el); at.setAttribute("role", "navigation"); at.setAttribute("aria-label", "현재 위치");
   window.addEventListener("hn:design", paintPlace);      /* after the frame's own listener, which draws the path again without our part */
 }
@@ -281,9 +278,10 @@ async function boot() {
   route();
 }
 
-const BRAND = `<div class="brand"><span class="m-ava" aria-hidden="true"><img src="/static/brand/hacknyang-dboc-maestro.webp" alt="" width="1774" height="887" decoding="async"></span><span class="brand-t"><small class="brand-pre">HackNyang <i>DBOC</i></small><b>Maestro</b><small class="brand-ko">마에스트로 · Database Operations Controller</small></span></div>`;
-/* The product card the user chose (HackNyang DBOC Maestro). Shown as delivered: original 1774×887, never cropped or redrawn. */
-const MAESTRO_IMG = "/static/brand/hacknyang-dboc-maestro.webp";
+const BRAND = `<div class="brand"><span class="m-ava" aria-hidden="true"><img src="/static/brand/maestro-176.png" alt="" width="176" height="176" decoding="async"></span><span class="brand-t"><small class="brand-pre">HackNyang <i>DBOC</i></small><b>Maestro</b><small class="brand-ko">마에스트로 · Database Operations Controller</small></span></div>`;
+/* The product card of HackNyang DBOC Maestro (1774×887) and the round cat picture alone; scripts/brand_crop.py makes both. */
+const MAESTRO_IMG = "/static/brand/dboc-maestro-banner.webp";
+const MAESTRO_CAT = "/static/brand/maestro-176.png";
 const MAESTRO_ALT = "HackNyang DBOC Maestro(마에스트로) — Database Operations Controller. DB 중앙통제·오케스트레이션. ① DB 아키텍처 학습·설계: Standalone·Replication·Galera 구조 비교와 선택. ② DB 중앙통제·오케스트레이션: 다중 MariaDB 노드의 자동 구축·구성·클러스터 통합 제어. ③ 장애 대응·복구·운영 검증: SQL 라우팅·장애 전환·백업·복원 실습.";
 const maestroCard = (cls) => `<figure class="maestro ${cls}"><img src="${MAESTRO_IMG}" width="1774" height="887" alt="${esc(MAESTRO_ALT)}" decoding="async"></figure>`;
 
@@ -1381,7 +1379,7 @@ async function viewAbout(v) {
   const step = ([en, ko, h], i) => `<li><a href="${h}"><span class="mf-n num">${i + 1}</span><b>${en}</b><span>${ko}</span></a></li>`;
   v.innerHTML = `${page("제품 소개", "")}
     <section class="about-band">
-      <span class="m-ava lg" aria-hidden="true"><img src="${MAESTRO_IMG}" alt="" width="1774" height="887" decoding="async"></span>
+      <span class="m-ava lg" aria-hidden="true"><img src="${MAESTRO_CAT}" alt="" width="176" height="176" decoding="async"></span>
       <div class="about-band-t"><h2>HackNyang DBOC Maestro <small>마에스트로</small></h2>
         <p>MariaDB 구성을 배우고 설계한 뒤, 같은 화면에서 실제 서버에 구축하고 운영하는 자체 호스팅 Controller입니다.</p></div>
       <a class="about-band-link" href="/trust" target="_blank" rel="noopener">로그인 전 공개 요약 열기</a>
