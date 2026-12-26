@@ -400,9 +400,10 @@ class Lab:
         return round(max((b - a for a, b in zip(ts, ts[1:])), default=0), 2)
 
     def missing(self, on):
+        acked = self.acked()                # first: what is acknowledged while the rows are read is no loss
         have = set(self.sql(on, "SELECT id FROM shop.orders").split())
         gone: dict[str, int] = {}
-        for i, n, _, _ in self.acked():
+        for i, n, _, _ in acked:
             if i not in have:
                 gone[n] = gone.get(n, 0) + 1
         return gone
