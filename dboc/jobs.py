@@ -295,8 +295,9 @@ class JobEngine:
             host = self.db.one("SELECT name FROM hosts WHERE id=?", (job["host_id"],))
             if (confirm or "").strip() != host["name"]:
                 raise PlanBlocked("확인을 위해 대상 호스트 이름을 정확히 입력해야 합니다.")
-        self.db.execute("UPDATE jobs SET status='queued', approved_by=?, approved_at=? WHERE id=? AND status='awaiting-approval'",
-                        (actor, time.time(), job_id))
+        if not self.db.execute("UPDATE jobs SET status='queued', approved_by=?, approved_at=? WHERE id=? AND status='awaiting-approval'",
+                               (actor, time.time(), job_id)).rowcount:
+            raise PlanBlocked("이 작업은 방금 다른 곳에서 승인되었거나 취소되었습니다.")
         self.db.audit(actor, "job.approve", f"job#{job_id}", {"type": job["type"]})
         self._start(job_id, self._params(job_id))
 

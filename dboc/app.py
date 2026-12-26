@@ -2,8 +2,11 @@
 
 import asyncio
 import collections
+import errno
+import fcntl
 import logging
 import mimetypes
+import os
 import re
 import time
 import traceback
@@ -82,12 +85,36 @@ def build_services(s: Settings) -> Services:
     return Services(s, db, secrets, auth, ssh, jobs, collector, Scheduler(db, jobs), trust)
 
 
+LOCK_WAIT_S = 10        # a restart: the one before may still be closing
+
+
+async def _only_one(s: Settings):
+    """Holds <data>/controller.lock while this Controller runs (the kernel lets go of it when the process ends, however that happens). A second one on the same data
+    would mark the jobs that the first one is running as cut off, and both could run the same approval."""
+    s.data_dir.mkdir(parents=True, exist_ok=True)
+    f = os.open(s.data_dir / "controller.lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    end = time.monotonic() + LOCK_WAIT_S
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError as e:
+            if e.errno not in (errno.EWOULDBLOCK, errno.EACCES):        # a file system without locks: say so and go on, as every version before did
+                log.warning("no lock on %s (%s): make sure that only one Controller uses this data", s.data_dir, e)
+                return f
+            if time.monotonic() > end:
+                os.close(f)
+                raise RuntimeError(f"이 데이터 폴더를 쓰는 DBOC가 이미 실행 중입니다: {s.data_dir}. 둘이 함께 쓰면 같은 작업이 두 번 실행될 수 있어 시작하지 않습니다. 먼저 실행한 것을 멈춘 뒤 다시 시작하세요.") from None
+        await asyncio.sleep(0.1)
+
+
 def create_app(s: Settings | None = None, start_background: bool = True) -> FastAPI:
     s = s or default_settings
     svc = build_services(s)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        app.state.lock = await _only_one(s)
         n = svc.jobs.recover_after_restart()
         if n:
             log.warning("%d job(s) marked interrupted after restart", n)
@@ -98,6 +125,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         if start_background:
             await svc.collector.stop()
             await svc.scheduler.stop()
+        os.close(app.state.lock)
 
     app = FastAPI(title="HackNyang DBOC", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.svc = svc

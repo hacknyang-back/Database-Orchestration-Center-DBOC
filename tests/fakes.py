@@ -18,6 +18,7 @@ import asyncio
 import gzip
 import hashlib
 import json
+import os
 import re
 import shlex
 import sqlite3
@@ -793,6 +794,9 @@ class Lab:
         if self.light:
             self.svc = app_mod.build_services(self.settings)
         else:
+            if getattr(self, "app", None) and (held := getattr(self.app.state, "lock", None)) is not None:
+                os.close(held)          # the one before is a dead process: the kernel has let go of its lock
+                self.app.state.lock = None
             self.app = app_mod.create_app(self.settings, start_background=False)
             self.svc = self.app.state.svc
         self.svc.ssh.connect = self._ssh_connect
