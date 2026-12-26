@@ -61,6 +61,8 @@ LEAK_ALLOW = {  # reviewed matches that are not leaks: (path pattern, regex labe
     ("scripts/build_trust_report.py", "home directory path"),
     ("scripts/make_release.py", "private key header"), ("scripts/build_trust_report.py", "private key header"),
     ("dboc/static/app.js", "private key header"),    # placeholder text of the key import field (no key body)
+    ("scripts/bench.py", "credential assignment"), ("scripts/real_nodes.py", "credential assignment"),    # synthetic passwords of servers that are thrown away
+    ("dboc/assets/*.gpg", "personal e-mail address"),    # user IDs in the public signing keys of MariaDB
 }
 
 
