@@ -34,8 +34,7 @@ React용 묶음, 형 선언, `tokens.json`, 예제는 쓰지 않아서 가져오
 
 ## 마스코트·브랜드 자산
 
-DBOC Maestro의 공식 이미지는 `static/brand/hacknyang-dboc-maestro.webp`(1774×887, 사용자 제공 원본) 하나입니다.
-파일을 수정·재생성·잘라 저장하지 않고, 메뉴와 로그인의 작은 로고는 CSS 창(`.m-win`, `.m-ava`)으로 고양이 부분만 보여 줍니다.
+DBOC Maestro의 마스코트는 HackNyang 홈페이지의 Maestro 카드에 있는 둥근 고양이 그림입니다. 원본, 만드는 법, SHA-256은 저장소의 `docs/brand/PROVENANCE.md`에 있습니다(1.3.2부터).
 
 ## 라이선스
 

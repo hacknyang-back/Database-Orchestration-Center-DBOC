@@ -1300,7 +1300,7 @@ _INDEX_CACHE: dict = {}
 
 def _versioned_index(page: str = "index.html") -> str:
     import hashlib
-    names = ("app.css", "app.js", "dboc.brand.css", "mark.svg", "hn/dist/hn-boot.js", "hn/dist/hn-foundation.js", "hn/dist/hn-fonts.css",
+    names = ("app.css", "app.js", "dboc.brand.css", "brand/maestro-tab.png", "hn/dist/hn-boot.js", "hn/dist/hn-foundation.js", "hn/dist/hn-fonts.css",
              "hn/dist/hn-foundation.css", "trust-public.js")
     looks = tuple(sorted((STATIC / "skins").glob("*.css")))          # DBOC's rules for a chosen design: {} in the page is its name
     key = tuple((STATIC / n).stat().st_mtime_ns for n in names + (page,)) + tuple(p.stat().st_mtime_ns for p in looks)
