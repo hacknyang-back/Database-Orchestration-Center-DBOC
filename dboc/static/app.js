@@ -730,7 +730,7 @@ async function viewImport(v) {
       <div><label>비밀번호</label><input name="db_password" type="password" required autocomplete="new-password"></div>
       <div><label>클러스터 이름</label><input name="cluster_name" placeholder="비우면 <서버>-imported"></div>
     </div>
-    <p class="small muted mt">권장 권한: PROCESS, REPLICA MONITOR, BINLOG MONITOR, SHOW DATABASES, 스키마 통계용 SELECT. 비밀번호는 암호화해 저장하며 수집기만 사용합니다.</p>
+    <p class="small muted mt">권장 권한: PROCESS, REPLICA MONITOR, BINLOG MONITOR, SHOW DATABASES, 스키마 통계용 SELECT. 비밀번호는 암호화해 저장하며, 수집기와 관리자·운영자가 SQL 콘솔에서 실행하는 읽기가 이 계정을 사용합니다.</p>
     <div class="actions"><button class="primary" ${cands.length ? "" : "disabled"}>가져오기 실행</button>${cands.length ? "" : '<span class="muted">가져올 수 있는 서버가 없습니다. 서버를 등록하고 호스트 키를 신뢰하세요. DB 서비스가 이미 등록된 서버는 대상에서 빠집니다.</span>'}</div></form><div id="out"></div>`;
   $("#f", v).addEventListener("submit", async (ev) => {
     ev.preventDefault(); const f = Object.fromEntries(new FormData(ev.target)); f.host_id = +f.host_id; f.port = +f.port; if (!f.cluster_name) delete f.cluster_name;
@@ -1198,7 +1198,7 @@ async function viewJob(v, id) {
       <div class="cols even">
         <section class="panel"><div class="section-head"><h2>단계</h2><span class="muted small num">${done}/${j.steps.length} 완료</span></div>${progressBar(j.steps)}
           <ol class="steps mt">${j.steps.map((s) => `<li class="${esc(s.status)}"><span class="ico" aria-hidden="true">${STEP_GLYPH[s.status] ?? ""}</span><div>${esc(s.title)}${s.outcome ? `<div class="outcome">${esc(s.outcome)}</div>` : ""}${s.detail ? `<pre class="box">${esc(s.detail)}</pre>` : ""}</div><span class="dur">${STEP_WORD[s.status] || esc(s.status)}${s.finished_at && s.started_at ? ` · ${(s.finished_at - s.started_at).toFixed(1)}초` : ""}</span></li>`).join("")}</ol>
-          <div class="actions">${active && canChange() ? `<button id="cancel">중단 요청 (현재 단계 후)</button>` : ""}${["failed", "interrupted", "cancelled"].includes(j.status) && j.type !== "import-observe" && canChange() ? `<button class="primary" id="retry">다시 계획하기</button><span class="small muted">지금 상태를 다시 확인해 새 계획을 만듭니다.</span>` : ""}</div></section>
+          <div class="actions">${active && mayDecide(j) ? `<button id="cancel">중단 요청 (현재 단계 후)</button>` : ""}${["failed", "interrupted", "cancelled"].includes(j.status) && j.type !== "import-observe" && mayDecide(j) ? `<button class="primary" id="retry">다시 계획하기</button><span class="small muted">지금 상태를 다시 확인해 새 계획을 만듭니다.</span>` : ""}</div></section>
         <section class="panel plan"><h2>계획</h2><div class="mt">${planView(p)}</div></section>
       </div>
       ${Object.keys(j.result || {}).length ? `<details class="fold section"><summary>결과 데이터</summary><div class="body"><pre class="box">${esc(JSON.stringify(j.result, null, 2))}</pre></div></details>` : ""}
@@ -1233,9 +1233,10 @@ async function viewJob(v, id) {
   }, 1500);
 }
 
+const mayDecide = (j) => (j.admin_only ? ME.role === "admin" : canChange());   /* the server asks for the same */
 function approvalBox(j) {
   const needName = ["medium", "high"].includes(j.risk);
-  if (!canChange()) return `<div class="approval"><h2>승인 대기</h2><p>관리자 또는 운영자의 승인을 기다리고 있습니다.</p></div>`;
+  if (!mayDecide(j)) return `<div class="approval"><h2>승인 대기</h2><p>${j.admin_only ? "관리자" : "관리자 또는 운영자"}의 승인을 기다리고 있습니다.</p></div>`;
   return `<div class="approval"><h2>승인이 필요합니다</h2><p>대상 <b>${esc(j.host_name)}</b>, 위험도 ${esc(RISK[j.risk] || j.risk)}. 계획에서 실제 변경, 데이터 영향, 중단 가능성을 확인한 뒤 실행하세요.</p>
     ${needName ? `<label for="confirm">확인하려면 대상 서버 이름 <b>${esc(j.host_name)}</b>을(를) 입력하세요</label><input id="confirm" autocomplete="off" spellcheck="false">` : ""}
     <div class="actions"><button class="primary" id="approve">승인하고 실행</button><button id="reject">거부</button></div></div>`;

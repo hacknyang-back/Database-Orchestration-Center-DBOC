@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+import re
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -31,7 +32,11 @@ log = logging.getLogger("dboc.jobs")
 
 ACTIVE = ("queued", "running", "verifying")
 FINISH_RETRY_S = 30.0
-_HASH_RE = __import__("re").compile(r"(PASSWORD\s+)'\*?[0-9A-Fa-f]{40}'")
+# Password hashes are as good as passwords for whoever guesses offline: the 41 characters of mysql_native_password anywhere in quotes, and whatever text follows
+# IDENTIFIED BY / VIA ... USING / WITH ... AS (SHOW GRANTS says it so), whichever plugin it is for.
+_NATIVE_RE = re.compile(r"""(['"])\*?[0-9A-Fa-f]{40}\1""")
+_IDENTIFIED_RE = re.compile(r"IDENTIFIED\s+(?:BY|VIA|WITH)\b[^\n;]*", re.I)
+_SECRET_TEXT_RE = re.compile(r"""\b(BY|USING|AS|PASSWORD)(\s*\(?\s*)(?:'[^']*'|"[^"]*")""", re.I)
 FINAL = ("succeeded", "failed", "cancelled", "interrupted")
 
 
@@ -109,7 +114,8 @@ class JobContext:
         for s in self._secrets:
             msg = msg.replace(s, "******")
         # Password hashes (e.g. SHOW GRANTS output) are secret-equivalent for offline cracking.
-        return _HASH_RE.sub(r"\1'******'", msg)
+        msg = _IDENTIFIED_RE.sub(lambda m: _SECRET_TEXT_RE.sub(r"\1\2'******'", m[0]), msg)
+        return _NATIVE_RE.sub("'******'", msg)
 
     def log(self, level: str, message: str) -> None:
         """Never raises: a log line that cannot be stored (full disk) must not stop the remote command that follows it,

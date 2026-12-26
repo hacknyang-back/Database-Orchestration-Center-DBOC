@@ -157,6 +157,11 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
     ADMIN_JOB_TYPES = {"galera-create", "galera-recover", "galera-resync", "galera-revert", "proxy-configure", "proxy-deploy",
                        "proxy-user", "restore"}
 
+    def own_kind(job_id: int, u: dict) -> None:
+        j = svc.db.one("SELECT type FROM jobs WHERE id=?", (job_id,))
+        if j and j["type"] in ADMIN_JOB_TYPES and u["role"] != "admin":
+            raise HTTPException(403, "이 작업 유형은 관리자만 승인·취소할 수 있습니다")
+
     async def create_job(job_type: str, params: dict, actor: str) -> dict:
         try:
             jid = await svc.jobs.create(job_type, params, actor)
@@ -174,6 +179,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         j = svc.db.one("SELECT j.*, h.name AS host_name FROM jobs j LEFT JOIN hosts h ON h.id=j.host_id WHERE j.id=?", (jid,))
         if not j:
             raise HTTPException(404, "작업 없음")
+        j["admin_only"] = j["type"] in ADMIN_JOB_TYPES
         j["params"] = jloads(j.pop("params_json"), {})
         j["plan"] = jloads(j.pop("plan_json"), {})
         j["result"] = jloads(j.pop("result_json"), {})
@@ -246,8 +252,13 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
     def change_password(b: PwChange, u: dict = Depends(user)):
         from .auth import hash_password, verify_password
         row = svc.db.one("SELECT pw_hash FROM users WHERE id=?", (u["id"],))
+        mine = f"signed in #{u['id']}"         # counted apart from the sign-ins: a borrowed session must not guess on, nor lock the sign-in
+        if wait := svc.auth.throttle.begin(mine, u["username"]):
+            raise HTTPException(429, f"현재 비밀번호가 여러 번 틀려 잠시 막았습니다. {wait}초 뒤에 다시 시도하세요.", headers={"Retry-After": str(wait)})
         if not verify_password(b.current_password, row["pw_hash"]):
+            svc.db.audit(u["username"], "user.password-change-failed", u["username"])
             raise HTTPException(403, "현재 비밀번호가 올바르지 않습니다")
+        svc.auth.throttle.succeeded(mine, u["username"])
         err = validate_new_password(b.new_password)
         if err:
             raise HTTPException(400, err)
@@ -444,7 +455,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         svc.db.execute("UPDATE hosts SET hostkey_type=?, hostkey_fingerprint=?, hostkey_public=?, hostkey_trusted_at=? WHERE id=?",
                        (k["type"], k["fingerprint"], k["public"], time.time(), host_id))
         if h["state"] == "fenced":
-            set_host_state(svc.db, host_id, "registered", "호스트 키 재신뢰 (관리자)")
+            set_host_state(svc.db, host_id, "registered", f"호스트 키 재신뢰 ({u['username']})")
         svc.db.audit(u["username"], "host.hostkey-trust", h["name"], {"fingerprint": k["fingerprint"], "type": k["type"]})
         return public_host(host_or_404(host_id))
 
@@ -549,6 +560,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
 
     @app.post("/api/jobs/{job_id}/approve")
     async def approve(job_id: int, b: Approve, u: dict = Depends(changer)):
+        own_kind(job_id, u)
         try:
             svc.jobs.approve(job_id, u["username"], b.confirm)
         except KeyError:
@@ -559,6 +571,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
 
     @app.post("/api/jobs/{job_id}/cancel")
     async def cancel(job_id: int, u: dict = Depends(changer)):
+        own_kind(job_id, u)
         try:
             return {"result": svc.jobs.cancel(job_id, u["username"])}
         except KeyError:
@@ -881,6 +894,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             # observe: the operator-supplied import account only.
             if x["mode"] == "managed" and x["admin_secret_ref"] and u["role"] in CHANGE_ROLES:
                 user_, ref = x["admin_user"], x["admin_secret_ref"]
+            elif x["mode"] != "managed" and u["role"] not in CHANGE_ROLES:      # an account of somebody's own database, often one that reads every table
+                raise HTTPException(403, "가져온(관찰) 서비스의 SQL은 관리자/운영자만 실행할 수 있습니다 — 가져올 때 받은 DB 계정으로 실행하기 때문입니다")
             else:
                 user_, ref = x["monitor_user"], x["monitor_secret_ref"]
         if running[u["username"]] >= 2:

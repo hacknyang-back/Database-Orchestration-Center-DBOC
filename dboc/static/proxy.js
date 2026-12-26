@@ -142,8 +142,8 @@ function policyPanel(d) {
         그 SELECT에 <span class="mono">/* ${e(d.writer_hint)} */</span> 주석을 붙이면 writer로 갑니다. 트랜잭션(BEGIN…COMMIT) 안의 쿼리는 모두 writer에 머뭅니다(transaction_persistent).
         ProxySQL 3.0.12부터는 DB 노드마다 binlog reader를 두면 MariaDB에서도 GTID 기반 인과 읽기를 쓸 수 있지만, DBOC는 이를 구성하지 않으므로 자동 보장은 없습니다.</div></div>
     <div><h3>쿼리 규칙 (DBOC 소유 100–299)</h3>
-      ${rules.length ? `<div class="tablewrap"><table><thead><tr><th>#</th><th>규칙</th><th>대상</th><th>적중</th></tr></thead><tbody>${rules.map((r) => `<tr><td class="num">${r.id}</td><td class="small">${e(String(r.comment || "").replace(/^dboc: /, ""))}${String(r.active) === "0" ? ' <span class="tag">꺼짐</span>' : ""}</td>
-        <td class="small">${r.dest == null || r.dest === "" ? "경로 변경 없음" : e({ 10: "writer", 20: "reader" }[r.dest] || r.dest)}</td><td class="num">${r.hits ?? "-"}</td></tr>`).join("")}</tbody></table></div>
+      ${rules.length ? `<div class="tablewrap"><table><thead><tr><th>#</th><th>규칙</th><th>대상</th><th>적중</th></tr></thead><tbody>${rules.map((r) => `<tr><td class="num">${e(r.id)}</td><td class="small">${e(String(r.comment || "").replace(/^dboc: /, ""))}${String(r.active) === "0" ? ' <span class="tag">꺼짐</span>' : ""}</td>
+        <td class="small">${r.dest == null || r.dest === "" ? "경로 변경 없음" : e({ 10: "writer", 20: "reader" }[r.dest] || r.dest)}</td><td class="num">${e(r.hits ?? "-")}</td></tr>`).join("")}</tbody></table></div>
         <p class="small muted">적중 수는 ProxySQL 재시작·규칙 재적용 때 0으로 돌아갑니다. 규칙에 걸리지 않은 쿼리(INSERT/UPDATE 등)는 사용자 기본 hostgroup인 writer로 갑니다.</p>` : '<p class="small muted">규칙 관측 없음</p>'}</div>
   </div>`;
 }
@@ -195,7 +195,7 @@ function testsPanel(d) {
 function usersPanel(d) {
   const adm = H.me().role === "admin";
   return `<div class="tablewrap"><table><thead><tr><th>사용자</th><th>DB</th><th>권한</th><th>추가</th>${adm ? "<th></th>" : ""}</tr></thead><tbody>
-    ${d.users.map((u) => `<tr><td class="mono">${e(u.name)}</td><td class="mono">${e(u.database)}</td><td>${u.privileges === "rw" ? "읽기·쓰기" : "읽기 전용"}</td><td class="small">${H.fmtTs(u.created)} <a href="#/jobs/${u.job}">#${u.job}</a></td>
+    ${d.users.map((u) => `<tr><td class="mono">${e(u.name)}${u.removing ? ` <span class="tag">제거가 끝나지 않음 <a href="#/jobs/${+u.removing}">#${+u.removing}</a></span>` : ""}</td><td class="mono">${e(u.database)}</td><td>${u.privileges === "rw" ? "읽기·쓰기" : "읽기 전용"}</td><td class="small">${H.fmtTs(u.created)} <a href="#/jobs/${u.job}">#${u.job}</a></td>
       ${adm ? `<td><button class="small-btn danger" data-urm="${e(u.name)}">제거 계획</button></td>` : ""}</tr>`).join("") || `<tr><td colspan="5" class="muted small">DBOC로 만든 앱 사용자가 없습니다. (내부 프로브 계정 ${e(d.probe_user)}만 있음)</td></tr>`}
   </tbody></table></div>
   ${adm ? `<form id="uaf" class="row wrap mt" autocomplete="off"><label class="inl">사용자 <input name="username" required pattern="[a-z][a-z0-9_]{2,31}" maxlength="32"></label>

@@ -110,6 +110,8 @@ class Node:
         self.socket_port = None                                  # root's socket leads to the DB of this port instead ("none": nobody answers)
         self.plugin_dir, self.unsafe = signins.PLUGIN_DIR + "/", None       # as the running server says it; what is wrong with the folder
         self.leaves_out, self.without_rows, self.breaks_off, self.engine, self.select_limit, self.as_of = set(), set(), False, {}, 2**64 - 1, False    # what root's [mysqldump] does to a dump; engines but InnoDB
+        self.accounts: set = set()                       # application accounts: (user, host)
+        self.sessions: list[tuple] = []                  # open connections of applications: (user, host)
         self.waiting: dict[int, tuple] = {}              # connection id -> statement the client gave up on, still pending here
 
     @property
@@ -187,7 +189,8 @@ class Proxy:
         self.cert = sqlwire.fingerprint(name.encode())   # kept in a file
         self.memory: list[dict] = []                     # mysql_servers: {hg, host, port, status}
         self.loaded: list[dict] = []
-        self.users: dict = {}
+        self.users: dict = {}                            # mysql_users in MEMORY: name -> comment (a "dboc" one is ours)
+        self.live_users: set = set()                     # the same at RUNTIME
         self.seen, self.polled = {}, -9e9
 
     def runtime(self) -> list[tuple]:
@@ -416,6 +419,16 @@ def _idents(text):
 
 def mariadb(w, n, sql, params, text, conn):
     w.links()
+    if m := re.match(r"CREATE USER IF NOT EXISTS '(\w+)'@'([^']+)'", sql):
+        n.accounts.add(m.groups())
+    if m := re.match(r"DROP USER IF EXISTS '(\w+)'@'([^']+)'$", sql):         # an open connection stays
+        n.accounts.discard(m.groups())
+        return None
+    if m := re.match(r"KILL USER '(\w+)'@'([^']+)'$", sql):
+        n.sessions = [x for x in n.sessions if x != m.groups()]
+        return None
+    if sql.startswith("SELECT COUNT(*) FROM mysql.user WHERE User="):
+        return ["n"], [[sum(u == params[0] for u, _ in n.accounts)]]
     if sql.startswith("SET SESSION") or sql.startswith(("CREATE USER", "ALTER USER", "GRANT ", "CREATE DATABASE IF NOT EXISTS dboc_meta", "CREATE TABLE IF NOT EXISTS dboc_meta.")):
         return None
     if sql in ("SET GLOBAL read_only=ON", "SET GLOBAL read_only=OFF"):
@@ -531,6 +544,21 @@ def proxysql(w, p, sql, params, text, conn):
         d = dict(zip([c.strip() for c in m.group(1).split(",")], [v.strip().strip("'") for v in m.group(2).split(",")]))
         p.memory.append({"hg": int(d["hostgroup_id"]), "host": d["hostname"], "port": int(d["port"]), "status": d.get("status", "ONLINE")})
         return None
+    if sql == "DELETE FROM mysql_users WHERE username=%s":
+        p.users.pop(params[0], None)
+        return None
+    if sql == "DELETE FROM mysql_users WHERE comment='dboc'":
+        p.users = {u: c for u, c in p.users.items() if c != "dboc"}
+        return None
+    if sql.startswith("INSERT INTO mysql_users("):
+        p.users[params[0]] = "dboc"
+        return None
+    if sql == "LOAD MYSQL USERS TO RUNTIME":
+        p.live_users = set(p.users)
+        return None
+    if sql.startswith("SELECT COUNT(*) FROM runtime_mysql_users WHERE username="):
+        name = params[0] if params else re.search(r"username='(\w+)'", sql)[1]
+        return ["n"], [[int(name in p.live_users)]]
     if re.match(r"UPDATE global_variables|LOAD |SAVE |DELETE FROM |INSERT INTO (mysql_replication_hostgroups|mysql_galera_hostgroups|mysql_query_rules|proxysql_servers|mysql_users)\(", sql):
         return None
     return w.missing(p, text)
