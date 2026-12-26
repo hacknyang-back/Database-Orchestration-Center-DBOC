@@ -1,0 +1,16 @@
+{
+ "broke": "1.3.2: DBOC opened db-02 while db-03 accepted writes",
+ "story": [
+  [
+   "by-hand",
+   "db-03",
+   "off"
+  ],
+  [
+   "job",
+   "switchover",
+   "db-02",
+   []
+  ]
+ ]
+}

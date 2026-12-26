@@ -95,6 +95,7 @@ class Node:
     def __init__(self, world, name, addr, sid):
         self.w, self.name, self.addr, self.sid = world, name, addr, sid
         self.up = self.reach = self.ssh_up = True        # mariadbd runs / Controller reaches SQL / Controller reaches SSH
+        self.island = False                              # no other server reaches it, and it reaches none
         self.tls = True
         self.disk_ro = False                             # its file system is read-only (or full): nothing can be written
         self.read_only = 0
@@ -151,7 +152,7 @@ class Node:
         """Apply what the source has after our gtid_slave_pos. Own events are skipped (replicate_same_server_id=0); an
         out-of-order GTID stops the SQL thread (gtid_strict_mode=ON); an unknown position stops the IO thread (1236)."""
         ch, src = self.channel, self.w.nodes.get(self.channel["master"])
-        if not (self.up and src and src.up and ch["io"] == "Yes"):
+        if not (self.up and src and src.up and ch["io"] == "Yes") or self.island or src.island:
             return
         start = 0
         if self.slave.get(0):
@@ -232,6 +233,9 @@ class World:
         self.lock = threading.RLock()
         self._conn = 100
         self.during_dump = None
+        self.by = None                                   # (statement, step) of the Controller that is being applied right now; None: nobody asked the Controller
+        self.looks: dict[str, int] = {}                  # node -> length of the trace when the Controller last turned to it, with or without an answer
+        self.on_change = None                            # called after every change of who is writable
 
     # ---- state ------------------------------------------------------------------------------------------
     def writers(self) -> list[str]:
@@ -240,6 +244,8 @@ class World:
     def changed(self, node, what):
         self.history.append(f"{node.name}: {what} -> writable {self.writers()}")
         self.max_writers = max(self.max_writers, len(self.writers()))
+        if self.on_change:
+            self.on_change(node)
 
     def set_read_only(self, node, on):
         node.read_only = int(on)
@@ -255,7 +261,7 @@ class World:
         for n in self.nodes.values():
             if n.channel and n.channel["io"] in ("Yes", "Connecting"):
                 src = self.nodes.get(n.channel["master"])
-                n.channel["io"] = "Yes" if src and src.up and not n.channel.get("blocked") else "Connecting"     # blocked: only this link fails
+                n.channel["io"] = "Yes" if src and src.up and not n.channel.get("blocked") and not n.island and not src.island else "Connecting"     # blocked: only this link fails
         self.replicate()
 
     def app_write(self, node, row=None):
@@ -288,6 +294,15 @@ class World:
             if self.dead:
                 raise ControllerDied()
             self.trace.append((target.name, text, self.step()))
+            self.looks[target.name] = len(self.trace)
+            real, asked = apply, (text, self.trace[-1][2])
+
+            def apply():
+                self.by = asked
+                try:
+                    return real()
+                finally:
+                    self.by = None
             f = self._pick(target, text)
             mode = f["mode"] if f else None
             if mode == "call":
@@ -335,6 +350,7 @@ class World:
                     pass                    # it failed on the server; nobody is left to hear about it
             n.waiting = {}
             n.reach = n.ssh_up = True
+            n.island = False
             if not n.up and n.name not in stay_down:
                 n.restart()
         for p in self.proxies.values():
@@ -808,6 +824,7 @@ class Lab:
             raise ControllerDied()
         if t is None:
             w.missing(f"{host}:{port}", "connect")
+        w.looks[t.name] = len(w.trace)
         if not (t.up and t.reach):
             w.clock.offset += (connect_timeout or 0) if not t.reach else 0
             raise pymysql.err.OperationalError(2003, f"Can't connect to MySQL server on '{host}'")

@@ -1,0 +1,189 @@
+"""A server that accepts writes next to the primary: found before a role change, closed when DBOC had isolated it, never called verified.
+
+The stories came out of the role model (role_model.py) in this or a longer form. Stand-in servers (fakes.py)."""
+import pytest
+
+from dboc.jobs import PlanBlocked
+
+from fakes import CNF, Lab
+
+
+@pytest.fixture
+def lab(tmp_path, monkeypatch):
+    x = Lab(tmp_path, monkeypatch, light=True)
+    x.cluster(proxies=1)
+    x.w.traffic = True
+    yield x
+    assert x.w.unscripted == []
+    x.close()
+
+
+def opened_by_hand(lab, name):
+    lab.w.set_read_only(lab.n[name], False)
+
+
+@pytest.mark.parametrize("name", ["db-03", "db-02"], ids=["another replica", "the candidate"])
+def test_no_switchover_is_planned_while_another_server_accepts_writes(lab, name):
+    opened_by_hand(lab, name)
+    with pytest.raises(PlanBlocked) as e:
+        lab.plan("switchover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])
+    assert name in str(e.value.reasons) and "쓰기 가능" in str(e.value.reasons)
+
+
+def test_a_server_opened_after_the_plan_stops_the_switchover_before_writes_stop(lab):
+    jid = lab.plan("switchover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])
+    opened_by_hand(lab, "db-03")
+    j = lab.finish(jid)
+    assert j["status"] == "failed" and j["steps"]["precheck"] == "failed" and "db-03" in j["error"]
+    assert not lab.n["db-01"].read_only and lab.n["db-02"].read_only
+
+
+def test_a_server_opened_during_the_switchover_stops_the_promotion_and_the_old_primary_goes_on(lab):
+    jid = lab.plan("switchover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])
+    lab.w.fault("call", node=lab.n["db-02"], match="MASTER_GTID_WAIT", call=lambda: opened_by_hand(lab, "db-03"))
+    j = lab.finish(jid)
+    assert j["status"] == "failed" and j["steps"]["promote"] == "failed" and "db-03" in j["error"]
+    assert not lab.n["db-01"].read_only and lab.n["db-02"].read_only and lab.primary() == "db-01"
+
+
+def failed_over(lab):
+    """db-01 is cut off, alive and unchanged: its config file cannot be reached. db-03 does not find it again (or it would take its writes over)."""
+    old = lab.n["db-01"]
+    lab.n["db-03"].channel["blocked"] = True
+    old.reach = old.ssh_up = False
+    old.island = True
+    lab.w.links()
+    return lab.plan("failover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])
+
+
+def back(lab):
+    n = lab.n["db-01"]
+    n.reach = n.ssh_up = True
+    n.island = False
+    lab.w.links()
+
+
+@pytest.mark.parametrize("when", ["SET GLOBAL read_only=OFF", "INSERT INTO dboc_meta.deploy_check"], ids=["with the promotion", "during the verification"])
+def test_the_old_primary_that_returns_during_the_failover_is_closed(lab, when):
+    jid = failed_over(lab)
+    lab.w.fault("call", node=lab.n["db-02"], match=when, call=lambda: back(lab))
+    j = lab.finish(jid)
+    assert lab.w.writers() == ["db-02"] and j["status"] == "succeeded"
+    assert "db-01" in j["log"] and "쓰기를 닫" in j["log"]
+
+
+def test_a_failover_is_not_verified_while_the_old_primary_cannot_be_closed(lab):
+    jid = failed_over(lab)
+    lab.w.fault("call", node=lab.n["db-02"], match="SET GLOBAL read_only=OFF", call=lambda: back(lab))
+    lab.w.fault("refused", node=lab.n["db-01"], match="SET GLOBAL read_only=ON", times=99)
+    j = lab.finish(jid)
+    assert j["status"] == "failed" and "db-01" in j["error"] and "쓰기" in j["error"]
+    assert lab.primary() == "db-02" and lab.role("db-01") == "fenced"
+
+
+def isolated(lab):
+    assert lab.finish(failed_over(lab))["status"] == "succeeded"
+    assert lab.role("db-01") == "fenced" and lab.n["db-01"].writable
+
+
+def test_an_isolated_server_that_returns_writable_is_closed_by_the_next_round(lab):
+    isolated(lab)
+    back(lab)
+    assert lab.w.writers() == ["db-01", "db-02"]
+    lab.collect()
+    assert lab.w.writers() == ["db-02"]
+    ev = lab.svc.db.one("SELECT * FROM events WHERE title LIKE '%격리%' AND title LIKE '%닫%'")
+    assert "db-01" in ev["title"] + ev["detail"] and "재합류" in ev["detail"]
+    lab.collect()
+    assert lab.svc.db.one("SELECT COUNT(*) AS n FROM events WHERE title LIKE '%격리%' AND title LIKE '%닫%'")["n"] == 1
+
+
+def test_it_stays_an_alert_while_it_cannot_be_closed(lab):
+    isolated(lab)
+    back(lab)
+    lab.w.fault("refused", node=lab.n["db-01"], match="SET GLOBAL read_only=ON", times=99)
+    lab.collect()
+    assert [a["host"] for a in lab.alerts() if a["level"] == "bad"] == ["db-01"]
+
+
+def test_the_only_open_server_is_left_alone(lab):
+    """The recorded primary takes no writes: closing the isolated one would leave nobody, and a person has to look anyway."""
+    isolated(lab)
+    lab.n["db-02"].up = False
+    back(lab)
+    lab.collect()
+    assert lab.w.writers() == ["db-01"]
+
+
+def test_a_replica_that_a_person_opened_is_reported_and_not_touched(lab):
+    opened_by_hand(lab, "db-03")
+    lab.collect()
+    assert lab.w.writers() == ["db-01", "db-03"] and "db-03" in [a["host"] for a in lab.alerts() if a["level"] == "bad"]
+
+
+def test_a_plan_from_before_two_switchovers_is_out_of_date_even_when_the_roles_look_the_same(lab):
+    stop = lab.plan("service-control", host_id=lab.hid["db-01"], action="stop")
+    assert lab.switchover("db-02")["status"] == lab.switchover("db-01")["status"] == "succeeded"
+    with pytest.raises(PlanBlocked) as e:
+        lab.svc.jobs.approve(stop, "admin1", "db-01")
+    assert "역할" in str(e.value) and lab.n["db-01"].up
+
+
+def test_a_plan_of_the_version_before_is_still_accepted(lab):
+    """1.3 stored no generation: the roles alone decide, as they did."""
+    jid = lab.plan("service-control", host_id=lab.hid["db-03"], action="stop")
+    lab.svc.db.execute("UPDATE jobs SET plan_json=json_remove(plan_json, '$._roles.changes') WHERE id=?", (jid,))
+    assert lab.finish(jid)["status"] == "succeeded"
+
+
+def test_a_failover_plan_names_the_replica_that_could_not_be_asked(lab):
+    """It may hold writes that nobody else received, and those are lost when another one is promoted: the plan has to say so."""
+    lab.n["db-01"].up = False
+    lab.w.links()
+    lab.n["db-02"].reach = lab.n["db-02"].ssh_up = False
+    plan = lab.job(lab.plan("failover", cluster_id=lab.cid))["plan"]
+    assert "db-02" in plan["warning"] and "잃" in plan["warning"] and "db-03" in plan["summary"]
+
+
+def test_and_says_nothing_of_the_kind_when_all_of_them_answered(lab):
+    lab.n["db-01"].up = False
+    lab.w.links()
+    assert not lab.job(lab.plan("failover", cluster_id=lab.cid))["plan"]["warning"]
+
+
+def in_doubt(lab):
+    """The promotion of db-02 was applied, its reply lost, and the operator went on with db-01: db-02 comes back accepting writes."""
+    jid = lab.plan("switchover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])
+    lab.w.fault("cut-lost", node=lab.n["db-02"], match="SET GLOBAL read_only=OFF")
+    assert lab.finish(jid)["result"]["promotion"] == "unknown"
+    lab.collect()
+    lab.n["db-01"].files[CNF] = lab.n["db-01"].files[CNF].replace("read_only = ON\n", "")
+    assert lab.go("service-control", host_id=lab.hid["db-01"], action="restart")["status"] == "succeeded"
+    lab.collect()
+    lab.n["db-02"].reach = lab.n["db-02"].ssh_up = True
+    assert lab.w.writers() == ["db-01", "db-02"]
+
+
+def test_a_candidate_in_doubt_is_reported_with_the_question_and_not_touched(lab):
+    """Closing it would be an answer to the question whose data counts. (Tried for 1.4 and dropped: it made the way back longer for those who choose it.)"""
+    in_doubt(lab)
+    lab.collect()
+    assert lab.w.writers() == ["db-01", "db-02"]
+    assert any("db-02" in a["action"] and "어느 쪽을 쓸지" in a["action"] for a in lab.alerts()), [a["action"] for a in lab.alerts()]
+
+
+def test_a_switchover_to_a_third_server_closes_the_candidate_in_doubt_before_writes_stop(lab):
+    in_doubt(lab)
+    lab.collect()
+    jid, n = lab.plan("switchover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-03"]), len(lab.w.history)
+    lab.finish(jid)
+    first = lab.w.history[n]
+    assert first.startswith("db-02: read_only=ON") and lab.w.writers() == ["db-03"], lab.w.history[n:]
+
+
+def test_a_close_that_still_waits_on_the_server_does_not_undo_a_promotion(lab):
+    n = lab.n["db-02"]
+    n.waiting[9999] = ("SET GLOBAL read_only=ON", lambda: lab.w.set_read_only(n, True))
+    assert lab.switchover("db-02")["status"] == "succeeded"
+    lab.w.aftermath()
+    assert lab.w.writers() == ["db-02"]

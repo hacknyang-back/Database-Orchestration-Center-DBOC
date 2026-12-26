@@ -64,7 +64,7 @@ def _calls():
 
 def test_every_client_on_a_server_is_told_to_stay_on_its_own_socket():
     found = _calls()
-    assert len(found) >= 15 and sum(c[2].startswith("mariadb-dump ") for c in found) == 3, found            # the search itself still finds them, the dumps too
+    assert len(found) == 14 and sum(c[2].startswith("mariadb-dump ") for c in found) == 3, found            # the search itself finds every one, the dumps too (16 until 1.3.2: three calls of backup.compare became one)
     assert not _loose(found), "\n".join(map(str, _loose(found)))
 
 
