@@ -330,3 +330,14 @@ def test_a_rejoin_that_closed_a_server_and_cannot_ask_the_primary_says_that_nobo
     j = lab.finish(jid)
     assert j["status"] == "failed" and lab.w.writers() == []
     assert "db-03" in j["result"]["attention"]["why"] and "Failover" in j["result"]["attention"]["action"]
+
+
+def test_a_rejoin_that_could_not_close_the_server_does_not_say_that_it_did(lab):
+    jid = lab.plan("rejoin", cluster_id=lab.cid, service_id=lab.sid["db-03"])
+    lab.w.set_read_only(lab.n["db-03"], False)
+    lab.n["db-01"].up = False
+    lab.w.links()
+    lab.w.fault("refused", node=lab.n["db-03"], match="SET GLOBAL read_only=ON", times=9)
+    j = lab.finish(jid)
+    assert j["status"] == "failed" and lab.w.writers() == ["db-03"]
+    assert "닫았고" not in j["log"] + str(j["result"])

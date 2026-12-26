@@ -1211,7 +1211,7 @@ async def _verify_cluster(ctx: JobContext, cid: int, only: int | None = None) ->
         pf = {"error": str(e)}
     if pf:
         ctx.result["proxy_follow"] = pf
-        if lost := [n for n, v in pf.items() if isinstance(v, dict) and not n.startswith("status:") and not v.get("followed")]:
+        if lost := [n.removeprefix("layer:") for n, v in pf.items() if isinstance(v, dict) and not n.startswith("status:") and not v.get("followed")]:
             ctx.attention(f"DB의 역할 변경은 끝났지만, 접속 계층 {', '.join(lost)}가 쓰기를 {prim['host_name']}로 보내는 것을 확인하지 못했습니다. ProxySQL로 접속하는 앱은 쓰지 못하거나 다른 서버로 갈 수 있습니다.",
                           "접속 계층 화면에서 지금 쓰기가 가는 곳을 보고, 맞지 않으면 '재구성'을 실행하세요.")
         msg += "; 접속 계층 " + ", ".join(
@@ -2258,6 +2258,7 @@ def _rejoin_steps(ctx: JobContext) -> list[Step]:
         try:                    # first: a file that cannot be written must not leave a returned server accepting writes
             await set_writable(ctx, node, False, tries=1)
         except StepFailed as e:
+            ctx.data["shut_blind"] = False
             ctx.log("info", f"지금은 쓰기를 막지 못했습니다({e}) — 기동 뒤에 다시 확인합니다.")
         return await set_cnf_role(ctx, node, "replica")
 
