@@ -2010,10 +2010,18 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
                                          f"그 서버를 끄고 다시 켜지지 않게 한 뒤 후보를 직접 지정해(API의 candidate_service_id) 다시 계획하세요") from e
                     ctx.log("warn", f"{m['host_name']}의 설정 파일을 바꾸지 못했습니다({e}) — 다시 켜지면 쓰기 가능으로 시작할 수 있습니다. 켜지 마세요.")
         await aside_is_off(ctx, ms)         # still off after its file was closed: from here on it can only come back read-only
+        ctx.data["old_cnf"] = True
         try:
-            ctx.data["old_cnf"] = True
-            msg = f"{await set_cnf_role(ctx, old, 'replica', f', failover #{ctx.job_id}')} (재기동되어도 read_only로 시작)"
+            try:
+                msg = await set_cnf_role(ctx, old, "replica", f", failover #{ctx.job_id}")
+            except Exception as e:  # noqa: BLE001 — once more if its server can be reached: a dropped channel is no reason to leave it open
+                if ctx.result["evidence"]["ssh"] != "ok":
+                    raise
+                ctx.log("info", f"{old['host_name']}의 설정 파일을 바꾸지 못해 한 번 더 합니다: {e}")
+                msg = await set_cnf_role(ctx, old, "replica", f", failover #{ctx.job_id}")
+            msg += " (재기동되어도 read_only로 시작)"
         except Exception as e:  # noqa: BLE001
+            ctx.data["starts_open"] = ctx.result["evidence"]["ssh"] == "ok"
             msg = f"노드 설정 변경 불가({e}) — 노드가 돌아오면 쓰기 가능 상태로 시작할 수 있으니 재합류 전 확인 필요"
         if p.get("said_stopped") and not await _stopped(ctx, old):    # somebody started it before its file was closed
             raise StepFailed(f"멈춰 있던 {old['host_name']}의 MariaDB가 멈춰 있는 것을 다시 확인하지 못했습니다 — 쓰기 노드가 둘이 될 수 있어 승격하지 않습니다. 다시 계획하세요")
@@ -2057,6 +2065,8 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
         if conn:
             ctx.data["linked"] = conn
             raise StepFailed(f"Replica {conn}가 Primary {old['host_name']}와 다시 연결되었습니다 — 승격하지 않습니다")
+        if ctx.data.get("starts_open") and p.get("said_stopped") and not await _stopped(ctx, old):        # with its file open, a start since the last look opened it
+            raise StepFailed(f"멈춰 있던 {old['host_name']}의 MariaDB가 멈춰 있는 것을 다시 확인하지 못했습니다 — 쓰기 노드가 둘이 될 수 있어 승격하지 않습니다. 다시 계획하세요")
         ctx.data["own_before"] = _own_writes(st)
         st = await _send_promotion(ctx, cand)
         msg = await set_cnf_role(ctx, cand, "primary")
@@ -2082,6 +2092,9 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
         ms, old, cand = ms_()
         _set_primary_model(ctx.db, ctx.job_id, int(p["cluster_id"]), cand["id"], [m["id"] for m in ms if m["id"] != cand["id"]], fenced={old["id"], p.get("set_aside_service_id")}, closed=ctx.data.get("closed"))
         _recorded(ctx)
+        if ctx.data.get("starts_open"):         # the plan did not say so: its server could be reached
+            ctx.attention(f"{old['host_name']}의 MariaDB는 멈춰 있지만 설정 파일을 읽기 전용으로 바꾸지 못했습니다. 다시 켜지면 쓰기 가능한 상태로 시작합니다.",
+                          f"재합류하기 전에는 {old['host_name']}의 MariaDB를 켜지 마세요. 서버의 디스크와 {adapter.DBOC_CNF}를 확인하세요.")
         return f"Desired: Primary={cand['host_name']}, {old['host_name']}=fenced"
 
     async def verify(ctx: JobContext):
@@ -2234,10 +2247,12 @@ def _rejoin_steps(ctx: JobContext) -> list[Step]:
 
     async def config(ctx: JobContext):
         ms, prim, node = ms_()
+        is_open = only = False
         try:                    # as the plan did: closing the only writer would hide a promotion that did happen. A primary that cannot be asked may be accepting writes
-            only = str((await node_status(ctx, node))["read_only"]) in ("0", "OFF") and str((await node_status(ctx, prim))["read_only"]) not in ("0", "OFF")
+            is_open = str((await node_status(ctx, node))["read_only"]) in ("0", "OFF")
+            only = is_open and str((await node_status(ctx, prim))["read_only"]) not in ("0", "OFF")
         except StepFailed:
-            only = False
+            ctx.data["shut_blind"] = is_open
         if only:
             raise StepFailed(f"계획 뒤에 {node['host_name']}가 쓰기 가능으로 바뀌었고 Primary {prim['host_name']}는 읽기 전용입니다 — {node['host_name']}를 닫으면 쓰기 가능한 노드가 없어져 실행하지 않습니다. 다시 계획하세요")
         try:                    # first: a file that cannot be written must not leave a returned server accepting writes
@@ -2302,8 +2317,18 @@ def _rejoin_steps(ctx: JobContext) -> list[Step]:
             Step("model", "모델 갱신·격리 해제", model), Step("verify", "검증", verify, verify=True)]
 
 
+async def _rejoin_failed(ctx: JobContext) -> None:
+    if not ctx.data.get("shut_blind"):
+        return
+    cid = int(ctx.params["cluster_id"])
+    ms = members(ctx.db, cid)
+    prim, node = primary_of(ctx.db, cluster_row(ctx.db, cid), ms), next(m for m in ms if m["id"] == int(ctx.params["service_id"]))
+    ctx.attention(f"쓰기를 받던 {node['host_name']}를 닫았고, 그때 Primary {prim['host_name']}에는 물어보지 못했습니다. 지금 쓰기를 받는 서버가 없을 수 있습니다.",
+                  f"{prim['host_name']}를 살린 뒤 재합류를 다시 계획하세요. 살릴 수 없으면 'Failover'를 계획하세요.")
+
+
 REJOIN = JobDefinition(
-    type="rejoin", plan=_rejoin_plan, steps=_rejoin_steps,
+    type="rejoin", plan=_rejoin_plan, steps=_rejoin_steps, on_failure=_rejoin_failed,
     title=lambda ctx: f"재합류: {ctx.host['name'] if ctx.host else ''} → {ctx.params.get('cluster_name')}",
     risk="high", requires_approval=True, changes_remote=True,
 )

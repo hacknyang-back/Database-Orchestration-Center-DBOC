@@ -280,3 +280,53 @@ def test_a_switchover_that_proxysql_does_not_follow_says_what_to_do(lab):
     px.loaded = [dict(r) for r in px.memory]
     j = lab.go("switchover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])
     assert j["status"] == "succeeded" and "px-01" in j["log"] and "재구성" in j["log"].split("다음 행동")[1]
+
+
+# ---- found by the long hunt before the release
+
+def dead_primary(lab):
+    lab.n["db-01"].up = False
+    lab.w.links()
+    return lab.plan("failover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])
+
+
+def test_the_file_of_a_stopped_primary_is_closed_at_the_second_try(lab):
+    """One dropped SSH channel was enough to promote beside a server that starts open."""
+    jid = dead_primary(lab)
+    lab.w.fault("refused", node=lab.n["db-01"], match="60-dboc.cnf")
+    j = lab.finish(jid)
+    assert j["status"] == "succeeded", j["error"]
+    lab.n["db-01"].restart()
+    assert lab.w.writers() == ["db-02"]
+
+
+def test_a_stopped_primary_whose_file_stays_open_is_looked_at_again_and_said(lab):
+    """A disk that takes no writes: the failover goes on (that may be why the server died), and says what is left to do."""
+    jid = dead_primary(lab)
+    lab.w.fault("refused", node=lab.n["db-01"], match="60-dboc.cnf", times=9)
+    j = lab.finish(jid)
+    assert j["status"] == "succeeded", j["error"]
+    assert "db-01" in j["result"]["attention"]["why"] and "켜지 마세요" in j["result"]["attention"]["action"]
+
+
+def test_a_stopped_primary_whose_file_stays_open_and_that_starts_meanwhile_is_not_passed_over(lab):
+    old, cand = lab.n["db-01"], lab.n["db-02"]
+    jid = dead_primary(lab)
+    lab.w.fault("refused", node=old, match="60-dboc.cnf", times=9)
+
+    def hung_start():                                   # it runs again and answers nobody yet
+        old.up, old.read_only, old.reach, old.island = True, 0, False, True
+    lab.w.fault("call", node=cand, match="MASTER_GTID_WAIT", call=hung_start)
+    j = lab.finish(jid)
+    assert j["status"] == "failed" and not cand.writable
+    assert "멈춰 있는 것을 다시 확인하지 못했습니다" in j["error"]
+
+
+def test_a_rejoin_that_closed_a_server_and_cannot_ask_the_primary_says_that_nobody_may_take_writes(lab):
+    jid = lab.plan("rejoin", cluster_id=lab.cid, service_id=lab.sid["db-03"])
+    lab.w.set_read_only(lab.n["db-03"], False)
+    lab.n["db-01"].up = False
+    lab.w.links()
+    j = lab.finish(jid)
+    assert j["status"] == "failed" and lab.w.writers() == []
+    assert "db-03" in j["result"]["attention"]["why"] and "Failover" in j["result"]["attention"]["action"]

@@ -1,0 +1,24 @@
+{
+ "broke": "작업 #1(rejoin, failed) 뒤에 쓰기 노드가 없는데 다음 행동이 없음",
+ "story": [
+  [
+   "hold",
+   "rejoin",
+   "db-03"
+  ],
+  [
+   "crash",
+   "db-01"
+  ],
+  [
+   "by-hand",
+   "db-03",
+   "off"
+  ],
+  [
+   "run-held",
+   2,
+   []
+  ]
+ ]
+}

@@ -503,7 +503,7 @@ def mariadb(w, n, sql, params, text, conn):
     if sql.startswith("SELECT VERSION(), (SELECT VARIABLE_VALUE"):
         return ["v", "u"], [["11.8.10-MariaDB-log", "5"]]
     if sql.startswith("SELECT ID FROM information_schema.PROCESSLIST"):
-        return ["ID"], [[i] for i in n.waiting if i != conn]
+        return ["ID"], [[i] for i, (what, _) in n.waiting.items() if i != conn and what.startswith("SET GLOBAL read_only=")]
     if re.fullmatch(r"KILL \d+", sql):
         n.waiting.pop(int(sql.split()[1]), None)
         return None
