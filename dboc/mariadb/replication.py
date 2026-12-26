@@ -153,9 +153,10 @@ async def _still_there(ctx: JobContext, m: dict, missed: list) -> dict:
     return out
 
 
-async def whole_dump(ctx: JobContext, m: dict, dbs: list[str], listed: dict, path) -> None:
-    """Raises StepFailed, with the names, when the dump at `path` lacks something of `listed` that is still there."""
+async def whole_dump(ctx: JobContext, m: dict, dbs: list[str], listed: dict, path) -> list[str]:
+    """The tables with rows of their own that the dump at `path` holds. Raises StepFailed, with the names, when it lacks something of `listed` that is still there."""
     gone, bare, whole = await asyncio.to_thread(dumpfile.lacks, path, dbs, listed)
+    held = sorted(f"{d}.{t}" for (d, t), own in listed.items() if own and (d, t) not in gone)
     look = ("덤프한 서버의 MariaDB 설정 파일(/root/.my.cnf, /etc/mysql)에서 [client], [mysqldump], [mariadb-dump]의 ignore-table, ignore-table-data, no-data, no-create-info, where, "
             "result-file 같은 설정을 지우고 다시 실행하세요")
     if not whole:
@@ -176,6 +177,7 @@ async def whole_dump(ctx: JobContext, m: dict, dbs: list[str], listed: dict, pat
     if said:
         raise StepFailed(f"{m['host_name']}: 덤프에서 빠진 것이 있어 이 사본을 쓰지 않습니다. " + " / ".join(said),
                          look + ". 설정이 없다면 덤프하는 동안 테이블을 지웠다 다시 만든 것일 수 있으니 한 번 더 실행하세요. S3 엔진의 테이블은 mariadb-dump가 옮기지 않습니다")
+    return held
 
 
 async def _admin_over_ssh(ctx: JobContext, m: dict, sts: list) -> list:
@@ -439,7 +441,7 @@ async def consistency(ctx: JobContext, primary: dict, replicas: list[dict], atte
     # names come back from the server: kept as data, quoted with adapter.qualified() wherever they enter SQL
     tables = [f"{s}.{t}" for s, t in tabs[0].rows if not (s == "dboc_meta" and t == "heartbeat") and "." not in s]
     if not tables:
-        return {"tables": [], "verdict": "no-tables"}
+        return {"tables": {}, "verdict": "no-tables", "mismatched": [], "checked": 0}
     ident = ", ".join(adapter.qualified(*t.split(".", 1)) for t in tables)
     pending, result = list(tables), {}
     for attempt in range(1, attempts + 1):
@@ -455,7 +457,7 @@ async def consistency(ctx: JobContext, primary: dict, replicas: list[dict], atte
         for t in pending:
             row = {"primary": cs_p.get(t), "nodes": {n: cs.get(t) for n, (_, cs) in per.items()},
                    "gtid_reached": {n: ok for n, (ok, _) in per.items()}, "attempt": attempt, "primary_pos": pos2}
-            row["match"] = all(v == cs_p.get(t) for v in row["nodes"].values())
+            row["match"] = cs_p.get(t) is not None and all(v == cs_p.get(t) for v in row["nodes"].values())       # NULL: the table could not be read
             result[t] = row
             if not row["match"]:
                 still.append(t)
@@ -466,7 +468,10 @@ async def consistency(ctx: JobContext, primary: dict, replicas: list[dict], atte
             break
         await asyncio.sleep(2)
     verdict = "match" if not pending else "mismatch"
-    return {"tables": result, "verdict": verdict, "mismatched": pending, "checked": len(tables)}
+    unread = [t for t in pending if None in (result[t]["primary"], *result[t]["nodes"].values())]
+    if unread:
+        ctx.log("error", f"체크섬을 읽지 못한 테이블(값이 NULL이거나 없음): {', '.join(unread)}")
+    return {"tables": result, "verdict": verdict, "mismatched": pending, "unread": unread, "checked": len(tables)}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -792,7 +797,7 @@ def _check_steps(ctx: JobContext) -> list[Step]:
         cons = await consistency(ctx, ctx.data["prim"], ok_reps)
         ctx.result["consistency"] = cons
         if cons["verdict"] == "mismatch":
-            raise StepFailed(f"체크섬 불일치(재시도 후에도 지속): {cons['mismatched']}",
+            raise StepFailed(f"체크섬 불일치(재시도 후에도 지속): {cons['mismatched']}" + (f" — 이 가운데 읽지 못한 테이블: {cons['unread']}" if cons["unread"] else ""),
                              "쓰기가 계속되는 테이블이면 쓰기를 멈춘 뒤 다시 검사하세요. 지속되면 Replica 재시딩이 필요합니다.")
         return f"테이블 {cons['checked']}개 모두 CHECKSUM 일치 ({', '.join(m['host_name'] for m in ok_reps)})"
 

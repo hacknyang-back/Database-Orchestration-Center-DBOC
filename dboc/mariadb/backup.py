@@ -13,6 +13,8 @@ Verification ("복원 가능 여부")
   /var/lib/dboc-verify/) is initialised, the dump is loaded, and every table's CHECKSUM/row count is
   compared with the manifest. The scratch instance and directory are removed afterwards (it never had
   any other data). The production instance is not touched.
+- verify_status: 'verified' only when contents were compared. A copy of the primary has no checksums (writes went on):
+  'loaded' says that it loads and that no table is missing, not that the rows are the right ones.
 
 Restore
 - Logical restore of selected databases into the current primary, binlogged, so replicas apply the
@@ -120,7 +122,7 @@ async def _copy(ctx: JobContext, cl: dict, prim: dict | None, source: dict, st: 
         src_label = "Galera 구성원" if cl["topology"] == "galera" else "Primary"
         ctx.log("info", f"백업 기준 GTID {gtid} ({'Replica SQL 스레드 정지 — 모든 DB가 같은 시점' if consistent else src_label + ' 실행 중 — DB별 시점이 다를 수 있음'})")
         facts = await _table_facts(ctx, source, dbs) if consistent else {}
-        files = {}
+        files, names = {}, []
         async with await ctx.engine.ssh.connect(host_row(ctx.db, source["host_id"]), log=ctx.log) as c:
             for d in dbs:
                 cmd = (f"set -o pipefail; {dumpfile.NOW}{adapter.own_server(source['port'], 'mariadb-dump')}mariadb-dump {adapter.OWN_SOCKET} $t {dumpfile.SPEAK} --single-transaction --routines --events --triggers --hex-blob "
@@ -134,7 +136,7 @@ async def _copy(ctx: JobContext, cl: dict, prim: dict | None, source: dict, st: 
                     raise StepFailed(*(adapter.socket_reason(res["stderr"], source["port"]) or dumpfile.stopped(res["stderr"]) or (f"{d} 덤프 실패", res["stderr"][-600:])))
                 if _sha256(f) != res["sha256"]:
                     raise StepFailed(f"{d}: 전송 후 sha256 불일치")
-                await whole_dump(ctx, source, [d], listed, f)
+                names += await whole_dump(ctx, source, [d], listed, f)
                 files[f.name] = {"database": d, "size": res["size"], "sha256": res["sha256"]}
     finally:
         if frozen:
@@ -144,7 +146,7 @@ async def _copy(ctx: JobContext, cl: dict, prim: dict | None, source: dict, st: 
     manifest = {"id": bid, "kind": "logical", "purpose": purpose, "cluster": cl["name"], "source": source["host_name"],
                 "source_role": "replica" if is_replica else ("galera" if cl["topology"] == "galera" else "primary"), "primary_at_backup": prim["host_name"] if prim else None,
                 "gtid": gtid, "consistent_point": consistent, "version": st["version"], "databases": dbs, "files": files,
-                "tables": facts, "created": time.time(),
+                "tables": facts, "table_names": names, "created": time.time(),
                 "tool": "mariadb-dump --single-transaction --routines --events --triggers --hex-blob (DB별 파일, gzip)",
                 "location": f"Controller {out}", "note": "Controller 디스크 1곳 — Controller 장애에 함께 잃을 수 있음 (외부 보관은 확장 지점)"}
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1))
@@ -424,42 +426,49 @@ def _verify_steps(ctx: JobContext) -> list[Step]:
         ssh = await ctx.ssh()
         d, b = ctx.data["dir"], b_()
         man = jloads(b["manifest_json"], {})
-        dbs = man["databases"]
-        sock = q(d + "/s.sock")
-        names = ",".join(adapter.sql_quote(adapter.safe_db_name(x)) for x in dbs)
-        listing = ("SELECT CONCAT(TABLE_SCHEMA,'.',TABLE_NAME) FROM information_schema.TABLES WHERE TABLE_TYPE='BASE TABLE' "
-                   f"AND TABLE_SCHEMA IN ({names}) ORDER BY 1")
-        r = await ssh.run(f"mariadb --no-defaults {adapter.OWN_SOCKET} --skip-ssl --socket={sock} -uroot -BNe {q(listing)}", sudo=True, log=False)
-        got = r.stdout.split()
-        want = sorted(man["tables"]) if man.get("tables") else None
-        detail = {"tables_restored": len(got)}
-        problems = []
-        if want is not None and got != want:
-            problems.append(f"테이블 목록 불일치: 누락 {sorted(set(want) - set(got))}, 추가 {sorted(set(got) - set(want))}")
-        mism = []
-        if man.get("tables") and got:
-            idents = ", ".join(adapter.qualified(*t.split(".", 1)) for t in got)
-            r = await ssh.run(f"mariadb --no-defaults {adapter.OWN_SOCKET} --skip-ssl --socket={sock} -uroot -BNe {q('CHECKSUM TABLE ' + idents)}", sudo=True, log=False)
-            cs = dict(line.split("\t", 1) for line in r.stdout.strip().splitlines() if "\t" in line)
-            for t in got:
-                n = await ssh.run(f"mariadb --no-defaults {adapter.OWN_SOCKET} --skip-ssl --socket={sock} -uroot -BNe {q('SELECT COUNT(*) FROM ' + adapter.qualified(*t.split('.', 1)))}",
-                                  sudo=True, log=False)
-                exp = man["tables"].get(t, {})
-                if str(exp.get("checksum")) != cs.get(t, "").strip() or str(exp.get("rows")) != n.stdout.strip():
-                    mism.append(f"{t}: checksum {cs.get(t)} vs {exp.get('checksum')}, rows {n.stdout.strip()} vs {exp.get('rows')}")
-            detail["checksum_compared"] = len(got)
+        names = ",".join(adapter.sql_quote(adapter.safe_db_name(x)) for x in man["databases"])
+        facts = man.get("tables") or {}
+
+        async def ask(sql: str, what: str) -> list[list[str]]:
+            r = await ssh.run(f"mariadb --no-defaults {adapter.OWN_SOCKET} --skip-ssl --socket={q(d + '/s.sock')} -uroot -BNe {q(sql)}", sudo=True, log=False)
+            if not r.ok:                    # no answer is not an empty answer
+                raise StepFailed(f"격리 인스턴스에서 {what}을 읽지 못했습니다 — 비교하지 못했으므로 검증된 것이 아닙니다", r.stderr[-600:])
+            return [line.split("\t") for line in r.stdout.splitlines()]
+        # hexadecimal: a name may hold a space, a dot or a backslash. As sets: the server sorts by its collation
+        listed = await ask(f"SELECT HEX(TABLE_SCHEMA), HEX(TABLE_NAME), TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_TYPE IN ('BASE TABLE','SYSTEM VERSIONED') AND TABLE_SCHEMA IN ({names})", "테이블 목록")
+        got = {tuple(bytes.fromhex(x).decode() for x in row[:2]): row[2] for row in listed}
+        base = sorted(k for k, kind in got.items() if kind == "BASE TABLE")
+        have = {f"{x}.{t}" for x, t in base}
+        problems, compared, mism = [], 0, []
+        if man.get("consistent_point") and have != set(facts):
+            problems.append(f"테이블 목록 불일치: 누락 {sorted(set(facts) - have)}, 추가 {sorted(have - set(facts))}")
+        elif lost := sorted(set(man.get("table_names") or []) - {f"{x}.{t}" for x, t in got}):       # tables made after the listing may be there as well
+            problems.append(f"테이블 목록 불일치: 누락 {lost}")
+        todo = [k for k in base if ".".join(k) in facts]
+        for i in range(0, len(todo), 50):
+            part = todo[i:i + 50]
+            sums = await ask("CHECKSUM TABLE " + ", ".join(adapter.qualified(*k) for k in part), "체크섬")
+            rows = await ask("; ".join("SELECT COUNT(*) FROM " + adapter.qualified(*k) for k in part), "행 수")
+            if not len(sums) == len(rows) == len(part):
+                raise StepFailed(f"격리 인스턴스의 답이 물은 테이블 수와 다릅니다 ({len(part)}개를 물어 체크섬 {len(sums)}개, 행 수 {len(rows)}개)")
+            for k, c, n in zip(part, sums, rows):         # in the order asked
+                exp = facts[".".join(k)]
+                compared += 1
+                if str(exp["checksum"]) != c[-1] or str(exp["rows"]) != n[0]:
+                    mism.append(f"{'.'.join(k)}: checksum {c[-1]} vs {exp['checksum']}, rows {n[0]} vs {exp['rows']}")
         if mism:
             problems.append("내용 불일치: " + "; ".join(mism))
-        ctx.result["verify"] = {**detail, "problems": problems}
+        ctx.result["verify"] = {"tables_restored": len(got), **({"checksum_compared": compared} if compared else {}), "problems": problems}
         if problems:
             raise StepFailed("; ".join(problems))
-        level = "테이블 목록·CHECKSUM·행 수 모두 일치" if man.get("tables") else "적재 성공·테이블 존재 확인 (원천이 Primary라 체크섬 기준 없음)"
-        return f"{len(got)}개 테이블 — {level}"
+        if compared:
+            return f"{compared}개 테이블 — 테이블 목록·CHECKSUM·행 수 모두 일치"
+        return f"{len(got)}개 테이블 — 적재만 확인, 내용은 비교하지 못함 " + ("(백업에 테이블이 없음)" if man.get("consistent_point") else "(원천이 쓰기를 받고 있던 서버라 체크섬 기준 없음)")
 
     async def record(ctx: JobContext):
         v = ctx.result.get("verify", {})
-        ctx.db.execute("UPDATE backups SET verify_status='verified', verified_at=?, verify_detail=?, verify_job_id=? WHERE id=?",
-                       (time.time(), jdumps({"host": ctx.host["name"], **v}), ctx.job_id, int(p["backup_id"])))
+        ctx.db.execute("UPDATE backups SET verify_status=?, verified_at=?, verify_detail=?, verify_job_id=? WHERE id=?",
+                       ("verified" if v.get("checksum_compared") else "loaded", time.time(), jdumps({"host": ctx.host["name"], **v}), ctx.job_id, int(p["backup_id"])))
         return "카탈로그: 검증됨" if v.get("checksum_compared") else "카탈로그: 적재만 확인 (비교할 체크섬 없음)"
 
     return [Step("prepare", "격리 datadir 초기화", prepare), Step("start", "임시 인스턴스 기동", start),
@@ -501,13 +510,21 @@ BACKUP_VERIFY = JobDefinition(
 
 # ---- restore job ------------------------------------------------------------------------------
 
+def _unfit(b: dict | None) -> str | None:
+    if not b or b["status"] != "ok":
+        return "완료된 백업만 복원할 수 있습니다"
+    if b["pruned_at"]:
+        return f"백업 #{b['id']}의 파일은 보관 정책으로 정리되었습니다"
+    if b["verify_status"] not in ("verified", "loaded"):
+        return "복원 검증이 끝난 백업만 복원합니다 — 먼저 '복원 검증'을 실행하세요"
+    return None
+
+
 async def _restore_plan(ctx: JobContext) -> dict:
     p = ctx.params
     b = ctx.db.one("SELECT * FROM backups WHERE id=?", (int(p.get("backup_id") or 0),))
-    if not b or b["status"] != "ok":
-        raise PlanBlocked("완료된 백업만 복원할 수 있습니다")
-    if b["verify_status"] != "verified":
-        raise PlanBlocked("복원 검증이 끝난 백업만 복원합니다 — 먼저 '복원 검증'을 실행하세요")
+    if why := _unfit(b):
+        raise PlanBlocked(why)
     man = jloads(b["manifest_json"], {})
     dbs = p.get("databases") or [d for d in man["databases"] if d != "dboc_meta"]
     bad = [d for d in dbs if d not in man["databases"] or not adapter.SAFE_DB_RE.match(d)]
@@ -536,7 +553,8 @@ async def _restore_plan(ctx: JobContext) -> dict:
                    "백업 이후 그 테이블에 쓰인 데이터는 사라집니다. 복제로 모든 Replica에도 같은 변경이 적용됩니다.",
         "safety": "실행 직전에 같은 DB의 현재 상태를 'pre-restore' 백업으로 자동 보관합니다 (되돌릴 수 있는 지점). "
                   "사본을 만드는 동안 들어온 쓰기는 사본에 없습니다 — 그 사이 앱의 쓰기를 멈춰 두면 빠지는 쓰기가 없습니다.",
-        "notes": [_stay_stopped(away)] if away else [],
+        "notes": ([f"백업 #{b['id']}은 '적재만 확인'한 백업입니다: 빠진 테이블 없이 적재되는 것은 봤지만 내용이 원본과 같은지는 확인하지 못했습니다 (쓰기를 받고 있던 서버에서 만든 사본)."]
+                  if b["verify_status"] == "loaded" else []) + ([_stay_stopped(away)] if away else []),
         "tables": affected,
         "changes": [{"kind": "backup", "detail": "pre-restore 백업 (Primary를 따라잡은 Replica 원천, 시점 고정 — 없으면 Primary)"},
                     {"kind": "freeze", "detail": f"{prim['host_name']}: read_only=ON (애플리케이션 쓰기 일시 중지)"},
@@ -562,6 +580,14 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
                              "서버가 스스로 다시 시작했는지 확인하세요.")
 
     async def safety(ctx: JobContext):
+        b = ctx.db.one("SELECT * FROM backups WHERE id=?", (int(p["backup_id"]),))
+        if why := _unfit(b):                # verified again, or pruned, since the plan: found out before the writes stop
+            raise StepFailed(f"계획한 뒤에 백업이 바뀌었습니다: {why}")
+        man = jloads(b["manifest_json"], {})
+        for d in p["databases"]:
+            f = Path(b["path"]) / f"{d}.sql.gz"
+            if not f.exists() or _sha256(f) != man["files"][f.name]["sha256"]:
+                raise StepFailed(f"{f.name}: 보관 파일이 없거나 손상되었습니다 (sha256 불일치)")
         if await closed():                  # not closed by this job: its end must not open it
             raise StepFailed(f"Primary {prim()['host_name']}가 이미 read_only입니다 — 이유를 확인한 뒤 다시 계획하세요")
         # before the copy and before the writes stop: the load would refuse to go on
@@ -613,8 +639,13 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
         b = ctx.db.one("SELECT * FROM backups WHERE id=?", (int(p["backup_id"]),))
         man = jloads(b["manifest_json"], {})
         now = await _table_facts(ctx, prim(), list(p["databases"]))
-        mism = [t for t, v in now.items() if man["tables"].get(t) and (str(v["checksum"]) != str(man["tables"][t]["checksum"])
-                                                                         or v["rows"] != man["tables"][t]["rows"])]
+        should = {t: v for t, v in man["tables"].items() if t.split(".", 1)[0] in p["databases"]}
+        if lost := sorted((set(should) or {t for t in man.get("table_names") or [] if t.split(".", 1)[0] in p["databases"]}) - set(now)):
+            r = await admin(ctx, prim(), "SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.TABLES WHERE TABLE_TYPE='SYSTEM VERSIONED'", log=False)
+            lost = [t for t in lost if t not in {f"{x}.{y}" for x, y in r[0].rows}]
+            if lost:
+                raise StepFailed(f"백업에 있는 테이블이 Primary에 없습니다: {lost}")
+        mism = [t for t, v in now.items() if t in should and (v["checksum"] is None or str(v["checksum"]) != str(should[t]["checksum"]) or v["rows"] != should[t]["rows"])]
         if mism:
             raise StepFailed(f"Primary 내용이 백업과 다릅니다: {mism}")
         ctx.data["phase"] = "loaded"

@@ -106,6 +106,7 @@ class Node:
         self.data = {"dboc_meta": {}, "shop": {"orders": []}}
         self.pid = 1000 + sid
         self.plugins, self.loaded = list(signins.SHOWING), []        # sign-ins that show the password: in its plugin folder / in the memory of the running server
+        self.scratch, self.scratch_mute = None, False            # the throwaway instance of a verification; it does not answer when it is asked for its tables
         self.socket_port = None                                  # root's socket leads to the DB of this port instead ("none": nobody answers)
         self.plugin_dir, self.unsafe = signins.PLUGIN_DIR + "/", None       # as the running server says it; what is wrong with the folder
         self.leaves_out, self.without_rows, self.breaks_off, self.engine, self.select_limit, self.as_of = set(), set(), False, {}, 2**64 - 1, False    # what root's [mysqldump] does to a dump; engines but InnoDB
@@ -410,7 +411,7 @@ def _tables(node, dbs=None):
 
 
 def _idents(text):
-    return re.findall(r"`(\w+)`\.`(\w+)`", text)
+    return re.findall(r"`([^`]+)`\.`([^`]+)`", text)
 
 
 def mariadb(w, n, sql, params, text, conn):
@@ -635,13 +636,17 @@ class Ssh:
             return "removed\n"
         if "SELECT VERSION()" in c:
             return "11.8.10-MariaDB\n"
+        tables = [(d, t) for d in sorted(n.scratch or {}) for t in sorted(n.scratch[d], key=str.lower)]          # in the order of the server's collation
+        if "information_schema.TABLES" in c and n.scratch_mute:
+            return CommandResult(c, 1, "", "ERROR 2002 (HY000): Can't connect to local server through socket", 0.0)
         if "CONCAT(TABLE_SCHEMA" in c:
-            return "".join(f"{d}.{t}\n" for d in sorted(n.scratch) for t in sorted(n.scratch[d]))
+            return "".join(f"{d}.{t}\n" for d, t in tables)
+        if "HEX(TABLE_SCHEMA)" in c:
+            return "".join(f"{d.encode().hex().upper()}\t{t.encode().hex().upper()}\tBASE TABLE\n" for d, t in tables)
         if "CHECKSUM TABLE" in c:
             return "".join(f"{d}.{t}\t{_checksum(n.scratch[d][t])}\n" for d, t in _idents(c))
         if "SELECT COUNT(*) FROM" in c:
-            d, t = _idents(c)[0]
-            return f"{len(n.scratch[d][t])}\n"
+            return "".join(f"{len(n.scratch[d][t])}\n" for d, t in _idents(c))
         return w.missing(n, "ssh: " + c)
 
     async def download(self, command, local_path, *, sudo=False, timeout=3600.0):

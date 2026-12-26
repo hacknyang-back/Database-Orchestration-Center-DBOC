@@ -1040,7 +1040,7 @@ async function viewBackups(v) {
         <label class="inl"><input name="verify" type="checkbox" ${!x || x.verify ? "checked" : ""}> 자동 복원 검증</label><label class="inl"><input name="enabled" type="checkbox" ${!x || x.enabled ? "checked" : ""}> 사용</label>
         <button>${x ? "정책 저장" : "정책 만들기"}</button></form>` : ""}
       ${x && can ? `<button class="small-btn" data-polrun="${x.id}">지금 실행</button>` : ""}</div>`; };
-  v.innerHTML = `${page("백업", "논리 백업(mariadb-dump)을 Controller에 보관합니다. '복원 검증'은 격리된 임시 인스턴스에 실제로 복원해 매니페스트의 테이블 체크섬과 비교한 결과입니다 — 검증하지 않은 백업은 복원할 수 없습니다.")}
+  v.innerHTML = `${page("백업", "논리 백업(mariadb-dump)을 Controller에 보관합니다. '복원 검증'은 격리된 임시 인스턴스에 실제로 복원해 매니페스트의 테이블 체크섬과 비교한 결과입니다. 쓰기를 받고 있던 서버의 사본은 비교할 체크섬이 없어 '적재만 확인'으로 표시합니다. 둘 다 아닌 백업은 복원할 수 없습니다.")}
     ${can ? `<section class="panel"><div class="section-head"><h2>새 백업</h2></div>
       ${managed.length ? `<form id="bkf" class="row wrap">
         <label class="inl">클러스터 <select name="cluster" id="bkc">${managed.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>
@@ -1063,7 +1063,7 @@ async function viewBackups(v) {
           <td class="small nowrap">${esc(PURPOSE[b.purpose] || b.purpose)}${b.policy_id ? ` (정책 #${b.policy_id})` : ""}</td><td class="mono small nowrap">${esc(b.gtid || "-")}</td>
           <td class="small">${esc((m.databases || []).join(", "))}</td><td class="num small nowrap">${fmtBytes(b.size)}</td><td>${b.pruned_at ? `${status({ p: ["none", "파일 정리됨"] }, "p")}<div class="small muted">${ago(b.pruned_at)}</div>` : status(BK_STATUS, b.status)}</td>
           <td>${status(BK_VERIFY, b.verify_status === "verified" && !vd.checksum_compared ? "loaded" : b.verify_status)}${b.verified_at ? `<div class="small muted">${ago(b.verified_at)}${vd.host ? ` · ${esc(vd.host)}` : ""}${vd.checksum_compared ? ` · 테이블 ${vd.checksum_compared}개` : ""}</div>` : ""}</td>
-          <td class="nowrap">${can && b.status === "ok" && !b.pruned_at ? `<button class="small-btn" data-verify="${b.id}">복원 검증</button>` : ""}${adm && b.status === "ok" && !b.pruned_at && b.verify_status === "verified" ? ` <button class="small-btn" data-restore="${b.id}">복원…</button>` : ""}</td></tr>
+          <td class="nowrap">${can && b.status === "ok" && !b.pruned_at ? `<button class="small-btn" data-verify="${b.id}">복원 검증</button>` : ""}${adm && b.status === "ok" && !b.pruned_at && ["verified", "loaded"].includes(b.verify_status) ? ` <button class="small-btn" data-restore="${b.id}">복원…</button>` : ""}</td></tr>
           <tr class="hidden rsrow" data-rsrow="${b.id}"><td></td><td colspan="9"><div class="callout bad small"><b>복원은 선택한 DB의 테이블을 이 백업 시점 내용으로 덮어씁니다.</b> 백업 이후 쓰인 데이터는 사라지고, 복제로 모든 Replica에도 반영됩니다. 실행 전 같은 DB의 현재 상태를 자동으로 백업합니다. 다음 화면에서 영향 테이블을 확인하고 서버 이름을 입력해 승인해야 실행됩니다.</div>
             <div class="row wrap">${(m.databases || []).map((d) => `<label class="inl"><input type="checkbox" value="${esc(d)}" ${d === "dboc_meta" ? "disabled" : ""}> ${esc(d)}${d === "dboc_meta" ? " (제외: DBOC 내부)" : ""}</label>`).join("")}
             <button class="danger" data-rsgo="${b.id}">복원 계획 만들기</button></div></td></tr>`; }).join("")}
