@@ -6,14 +6,14 @@
    "what": "A planned switchover with writes going on.",
    "status": "succeeded",
    "error": null,
-   "pause_s": 3.19,
+   "pause_s": 3.18,
    "two_writers_s": 0.0,
    "missing": {},
    "checks": [
     "OK   db-02 is the only writer and DBOC says so",
     "OK   no acknowledged write is missing, never two writers"
    ],
-   "took_s": 15.0
+   "took_s": 14.1
   },
   "open-beside": {
    "what": "Somebody opened db-03 by hand: no switchover.",
@@ -27,7 +27,7 @@
     "OK   db-02 was not opened as a further writer",
     "OK   the screen names db-03"
    ],
-   "took_s": 8.4
+   "took_s": 6.2
   },
   "returns": {
    "what": "The network of the primary is cut, its application writes on. Failover. Later the network is back.",
@@ -43,7 +43,7 @@
     "db-02"
    ],
    "missing": {
-    "db-01": 1947
+    "db-01": 1976
    },
    "alerts": [
     [
@@ -57,8 +57,8 @@
      "복제 비밀번호가 보호되지 않음"
     ]
    ],
-   "rejoin": "refused: 이 노드에는 현재 Primary가 받지 못한 트랜잭션이 있습니다 — 단순 재합류 불가 (재시딩 필요) 0-1001-1988 (Primary는 0-1001-41) 재시딩은 데이터 디렉터리를 보존 이동 후 Primary 스냅샷으로 다시 만드는 고위험 작업입니다.",
-   "took_s": 72.7
+   "rejoin": "refused: 이 노드에는 현재 Primary가 받지 못한 트랜잭션이 있습니다 — 단순 재합류 불가 (재시딩 필요) 0-1001-2019 (Primary는 0-1001-43) 재시딩은 데이터 디렉터리를 보존 이동 후 Primary 스냅샷으로 다시 만드는 고위험 작업입니다.",
+   "took_s": 70.7
   },
   "returns-during": {
    "what": "The same, but the network is back in the moment of the promotion.",
@@ -96,7 +96,7 @@
     "OK   the only writer is the recorded primary",
     "OK   no acknowledged write is missing"
    ],
-   "took_s": 25.3
+   "took_s": 21.8
   },
   "crash-after": {
    "what": "kill -9 of the old primary in the moment in which the candidate has been opened: it has to come back read-only.",
@@ -118,7 +118,7 @@
     "OK   no acknowledged write is missing",
     "OK   the old primary came back read-only next to the new one"
    ],
-   "took_s": 17.8
+   "took_s": 17.1
   },
   "controller-dies": {
    "what": "The Controller is killed (SIGKILL) right after the promotion was applied; a new one starts.",
@@ -163,13 +163,13 @@
     "OK   one writer, and the new Controller found out which",
     "OK   no acknowledged write is missing"
    ],
-   "took_s": 10.4
+   "took_s": 9.5
   },
   "reply-lost": {
    "what": "The network of the candidate goes in the moment of the promotion: applied or not, nobody can tell.",
    "status": "failed",
-   "promotion": "applied",
-   "error": "SSH 오류(timeout): 10.77.0.12:22 SSH 연결 시간 초과",
+   "promotion": "unknown",
+   "error": "db-02 SQL 실패: MariaDB 접속 실패 dboc_admin@10.77.0.12:3306 — Can't connect to MySQL server on '10.77.0.12' (_ssl.c:992: The handshake operation timed out)",
    "writable": [
     "db-02"
    ],
@@ -184,7 +184,7 @@
    ],
    "primary": "db-02",
    "missing": {},
-   "took_s": 26.0
+   "took_s": 62.6
   },
   "frozen": {
    "what": "The primary is not dead, it hangs (SIGSTOP): connections are taken, nothing is answered. Failover. Then it goes on where it was.",
@@ -211,7 +211,7 @@
    "error": "",
    "log": [
     "report_host = db-01",
-    "✔ 구 Primary 격리 — DBOC 격리 표시; db-01: 60-dboc.cnf role=replica (이전 파일 /var/lib/dboc-backup/60-dboc.cnf.20261227-072446-before-replica) (재기동되어도 read_only로 시작)",
+    "✔ 구 Primary 격리 — DBOC 격리 표시; db-01: 60-dboc.cnf role=replica (이전 파일 /var/lib/dboc-backup/60-dboc.cnf.20261227-084830-before-replica) (재기동되어도 read_only로 시작)",
     "✔ 구 Primary의 MariaDB 정지 확인 — db-01의 MariaDB를 멈춤(확인함)",
     "✔ 토폴로지 모델 갱신 — Desired: Primary=db-02, db-01=fenced"
    ],
@@ -243,7 +243,7 @@
    "checks": [
     "OK   after the next round the only writer is the recorded primary"
    ],
-   "took_s": 74.0
+   "took_s": 72.0
   },
   "waiting-close": {
    "what": "SET GLOBAL read_only waits behind a lock after its client has given up: does it still happen? (Why DBOC ends it before a promotion.)",
@@ -255,7 +255,7 @@
    "checks": [
     "INFO the statement went on without its client"
    ],
-   "took_s": 16.2
+   "took_s": 12.5
   }
  },
  "1.3.2": {

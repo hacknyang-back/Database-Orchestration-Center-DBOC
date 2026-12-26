@@ -1,12 +1,12 @@
 {
  "date": "2026-12-27",
  "version": "1.4.0-maestro",
- "commit": "9aea5f62329a183fcf1e7385d56c9e61fc6350f3",
+ "commit": "710f28b4c139e558072a2452a900b954a36ea503",
  "environment": "한 VM, 합성 데이터. 실제 DB 노드 없음",
  "bandit": {
   "version": "1.9.4",
   "scope": "dboc, scripts",
-  "loc": 13742,
+  "loc": 13743,
   "results": 96,
   "by_rule": {
    "B608": 53,
@@ -43,14 +43,14 @@
  },
  "gitleaks": {
   "version": "8.30.1",
-  "target": "저장소 이력 77개 커밋",
+  "target": "저장소 이력 전체",
   "results": 5,
   "real_secrets": 0,
   "triage": "1.3.1과 같은 5건"
  },
  "pytest": {
   "version": "9.2.0",
-  "passed": 1267,
+  "passed": 1268,
   "failed": 0
  },
  "model": [
@@ -77,8 +77,13 @@
    "wrong_stand_in": 1
   },
   {
-   "when": "발행한 제품 코드로 20분, 씨앗 9100000",
+   "when": "고친 뒤 20분, 씨앗 9100000",
    "stories": 35313,
+   "broke": 0
+  },
+  {
+   "when": "발행한 제품 코드로 20분, 씨앗 31000000",
+   "stories": 31591,
    "broke": 0
   }
  ],
