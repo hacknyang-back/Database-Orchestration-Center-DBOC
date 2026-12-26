@@ -48,6 +48,11 @@ def backup_root() -> Path:
     return d
 
 
+def whole(v: dict) -> bool:
+    """The result of a verification that compared every table."""
+    return bool(v.get("checksum_compared")) and not v.get("not_compared")
+
+
 def _sha256(p: Path) -> str:
     h = hashlib.sha256()
     with open(p, "rb") as f:
@@ -134,7 +139,7 @@ async def _copy(ctx: JobContext, cl: dict, prim: dict | None, source: dict, st: 
                 res = await c.download(f"bash -c {q(cmd)}", f, sudo=True)
                 if res["exit"] != 0:
                     raise StepFailed(*(adapter.socket_reason(res["stderr"], source["port"]) or dumpfile.stopped(res["stderr"]) or (f"{d} 덤프 실패", res["stderr"][-600:])))
-                if _sha256(f) != res["sha256"]:
+                if await asyncio.to_thread(_sha256, f) != res["sha256"]:
                     raise StepFailed(f"{d}: 전송 후 sha256 불일치")
                 names += await whole_dump(ctx, source, [d], listed, f)
                 files[f.name] = {"database": d, "size": res["size"], "sha256": res["sha256"]}
@@ -262,7 +267,7 @@ def _backup_steps(ctx: JobContext) -> list[Step]:
         b = ctx.db.one("SELECT * FROM backups WHERE id=?", (ctx.result["backup_id"],))
         man = jloads(b["manifest_json"], {})
         for name, f in man["files"].items():
-            if _sha256(Path(b["path"]) / name) != f["sha256"]:
+            if await asyncio.to_thread(_sha256, Path(b["path"]) / name) != f["sha256"]:
                 raise StepFailed(f"{name}: 저장 파일 sha256 불일치")
         return f"파일 {len(man['files'])}개 sha256 확인, 테이블 {len(man['tables'])}개 체크섬 기록 — 복원 검증 전 상태: '미검증'"
 
@@ -414,7 +419,7 @@ def _verify_steps(ctx: JobContext) -> list[Step]:
         man = jloads(b["manifest_json"], {})
         for name, f in man["files"].items():
             local = Path(b["path"]) / name
-            if _sha256(local) != f["sha256"]:
+            if await asyncio.to_thread(_sha256, local) != f["sha256"]:
                 raise StepFailed(f"{name}: Controller 보관 파일 sha256 불일치 (손상)")
             load = f"set -o pipefail; gunzip -c | mariadb --no-defaults {adapter.OWN_SOCKET} --skip-ssl --socket={q(d + '/s.sock')} -uroot --batch {adapter.ONLY_SQL}"
             r = await ssh.upload(f"bash -c {q(load)}", local, sudo=True)
@@ -458,18 +463,21 @@ def _verify_steps(ctx: JobContext) -> list[Step]:
                     mism.append(f"{'.'.join(k)}: checksum {c[-1]} vs {exp['checksum']}, rows {n[0]} vs {exp['rows']}")
         if mism:
             problems.append("내용 불일치: " + "; ".join(mism))
-        ctx.result["verify"] = {"tables_restored": len(got), **({"checksum_compared": compared} if compared else {}), "problems": problems}
+        apart = sorted(f"{x}.{t}" for (x, t), kind in got.items() if kind != "BASE TABLE")         # the dump holds their rows, but nothing was recorded to compare them with
+        ctx.result["verify"] = {"tables_restored": len(got), **({"checksum_compared": compared} if compared else {}), **({"not_compared": apart[:50]} if apart else {}), "problems": problems}
         if problems:
             raise StepFailed("; ".join(problems))
+        if compared and apart:
+            return (f"{compared}개 테이블은 테이블 목록·CHECKSUM·행 수 모두 일치. 시스템 버전 테이블 {len(apart)}개는 적재만 확인, 내용은 비교하지 못함: {', '.join(apart[:20])}{' 외' if len(apart) > 20 else ''}")
         if compared:
             return f"{compared}개 테이블 — 테이블 목록·CHECKSUM·행 수 모두 일치"
-        return f"{len(got)}개 테이블 — 적재만 확인, 내용은 비교하지 못함 " + ("(백업에 테이블이 없음)" if man.get("consistent_point") else "(원천이 쓰기를 받고 있던 서버라 체크섬 기준 없음)")
+        return f"{len(got)}개 테이블 — 적재만 확인, 내용은 비교하지 못함 " + ("(백업에 테이블이 없음)" if not got else f"(시스템 버전 테이블만 있음: {', '.join(apart[:20])})" if man.get("consistent_point") else "(원천이 쓰기를 받고 있던 서버라 체크섬 기준 없음)")
 
     async def record(ctx: JobContext):
         v = ctx.result.get("verify", {})
         ctx.db.execute("UPDATE backups SET verify_status=?, verified_at=?, verify_detail=?, verify_job_id=? WHERE id=?",
-                       ("verified" if v.get("checksum_compared") else "loaded", time.time(), jdumps({"host": ctx.host["name"], **v}), ctx.job_id, int(p["backup_id"])))
-        return "카탈로그: 검증됨" if v.get("checksum_compared") else "카탈로그: 적재만 확인 (비교할 체크섬 없음)"
+                       ("verified" if whole(v) else "loaded", time.time(), jdumps({"host": ctx.host["name"], **v}), ctx.job_id, int(p["backup_id"])))
+        return "카탈로그: 검증됨" if whole(v) else "카탈로그: 적재만 확인 (내용을 비교하지 못한 테이블이 있음)"
 
     return [Step("prepare", "격리 datadir 초기화", prepare), Step("start", "임시 인스턴스 기동", start),
             Step("load", "백업 적재", load), Step("compare", "매니페스트와 비교", compare, verify=True),
@@ -586,7 +594,7 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
         man = jloads(b["manifest_json"], {})
         for d in p["databases"]:
             f = Path(b["path"]) / f"{d}.sql.gz"
-            if not f.exists() or _sha256(f) != man["files"][f.name]["sha256"]:
+            if not f.exists() or await asyncio.to_thread(_sha256, f) != man["files"][f.name]["sha256"]:
                 raise StepFailed(f"{f.name}: 보관 파일이 없거나 손상되었습니다 (sha256 불일치)")
         if await closed():                  # not closed by this job: its end must not open it
             raise StepFailed(f"Primary {prim()['host_name']}가 이미 read_only입니다 — 이유를 확인한 뒤 다시 계획하세요")
@@ -620,7 +628,7 @@ def _restore_steps(ctx: JobContext) -> list[Step]:
         for d in p["databases"]:
             name = f"{d}.sql.gz"
             local = Path(b["path"]) / name
-            if _sha256(local) != man["files"][name]["sha256"]:
+            if await asyncio.to_thread(_sha256, local) != man["files"][name]["sha256"]:
                 raise StepFailed(f"{name}: 보관 파일 손상 (sha256 불일치)")
             await still_closed()
             before, ctx.data["phase"] = ctx.data.get("phase"), "load"

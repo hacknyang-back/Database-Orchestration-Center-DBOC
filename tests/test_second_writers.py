@@ -235,3 +235,22 @@ def test_it_is_started_when_the_plan_said_so(lab):
     jid = lab.plan("service-control", host_id=lab.hid["db-02"], action="restart")
     assert "쓰기 노드가 둘" in str(lab.job(jid)["plan"]["notes"])
     assert lab.finish(jid)["steps"]["act"] == "succeeded"           # started; that it does not replicate any more is said by the next step
+
+
+def test_a_plan_of_an_earlier_version_is_refused_without_a_false_reason(lab):
+    lab.n["db-02"].files[CNF] = "[mariadb]\nserver_id = 1002\n"
+    jid = lab.plan("service-control", host_id=lab.hid["db-02"], action="restart")
+    lab.svc.db.execute("UPDATE jobs SET params_json=json_remove(params_json, '$.starts_open') WHERE id=?", (jid,))
+    j = lab.finish(jid)
+    assert j["status"] == "failed" and "다시 계획" in j["error"] and "계획 때와 달리" not in j["error"]
+
+
+def test_the_collector_does_not_pile_up_statements_that_wait(lab):
+    """Found in the review: closing an isolated server waits behind a lock, the client gives up, and the next round sent one more."""
+    jid = failed_over(lab)
+    assert lab.finish(jid)["status"] == "succeeded"
+    back(lab)
+    lab.w.fault("late", node=lab.n["db-01"], match="SET GLOBAL read_only=ON", times=9)
+    for _ in range(3):
+        lab.collect()
+    assert len(lab.n["db-01"].waiting) == 1

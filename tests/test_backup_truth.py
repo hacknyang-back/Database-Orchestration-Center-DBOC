@@ -132,3 +132,27 @@ def test_a_backup_that_1_3_called_verified_without_a_comparison_is_called_loaded
     lab.loop = __import__("asyncio").new_event_loop()
     lab.boot()
     assert [row(lab, x)["verify_status"] for x in (a, b)] == ["loaded", "verified"]
+
+
+def test_a_table_that_was_not_compared_is_named_and_the_backup_is_not_called_verified(lab, monkeypatch):
+    """Found in the review: system-versioned tables are loaded but not compared, and the result said that everything matched."""
+    lab.cluster()
+    for n in lab.n.values():
+        n.data["shop"]["hist"] = [1, 2, 3]
+        n.versioned = {"hist"}
+    b = backup(lab)
+    edit(lab, b, lambda shop: shop["hist"].clear())
+    j = lab.go("backup-verify", backup_id=b)
+    assert j["status"] == "succeeded", j["error"]
+    assert row(lab, b)["verify_status"] == "loaded"
+    said = lab.svc.db.one("SELECT outcome FROM job_steps WHERE job_id=? AND key='compare'", (j["id"],))["outcome"]
+    assert "shop.hist" in said and "비교하지 못" in said and "모두 일치. " in said
+
+
+def test_what_1_3_called_verified_next_to_a_table_that_was_not_compared_is_corrected(lab):
+    lab.cluster()
+    b = backup(lab)
+    for detail, now in (({"tables_restored": 2, "checksum_compared": 1}, "loaded"), ({"tables_restored": 2, "checksum_compared": 2}, "verified")):
+        lab.svc.db.execute("UPDATE backups SET verify_status='verified', verify_detail=? WHERE id=?", (json.dumps(detail), b))
+        lab.boot()
+        assert row(lab, b)["verify_status"] == now

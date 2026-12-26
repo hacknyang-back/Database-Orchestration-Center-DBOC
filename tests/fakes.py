@@ -113,6 +113,7 @@ class Node:
         self.socket_port = None                                  # root's socket leads to the DB of this port instead ("none": nobody answers)
         self.plugin_dir, self.unsafe = signins.PLUGIN_DIR + "/", None       # as the running server says it; what is wrong with the folder
         self.leaves_out, self.without_rows, self.breaks_off, self.engine, self.select_limit, self.as_of = set(), set(), False, {}, 2**64 - 1, False    # what root's [mysqldump] does to a dump; engines but InnoDB
+        self.versioned: set = set()                      # names of its system-versioned tables
         self.accounts: set = set()                       # application accounts: (user, host)
         self.sessions: list[tuple] = []                  # open connections of applications: (user, host)
         self.waiting: dict[int, tuple] = {}              # connection id -> statement the client gave up on, still pending here
@@ -509,7 +510,7 @@ def mariadb(w, n, sql, params, text, conn):
     if sql.startswith("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA"):
         return ["s"], [[x] for x in sorted([*n.data] + ([] if "NOT IN" in sql else SYSTEM))]
     if sql.startswith("SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.TABLES"):
-        return ["s", "t"], _tables(n, params or None)
+        return ["s", "t"], [(d, t) for d, t in _tables(n, params or None) if t not in n.versioned]
     if sql.startswith("SELECT TABLE_NAME, TABLE_TYPE IN "):
         d, after, most = params
         return ["t", "own"], [(t, 1) for t in sorted((t for _, t in _tables(n, [d])), key=str.encode) if t.encode() > after.encode()][:most]
@@ -694,7 +695,7 @@ class Ssh:
         if "CONCAT(TABLE_SCHEMA" in c:
             return "".join(f"{d}.{t}\n" for d, t in tables)
         if "HEX(TABLE_SCHEMA)" in c:
-            return "".join(f"{d.encode().hex().upper()}\t{t.encode().hex().upper()}\tBASE TABLE\n" for d, t in tables)
+            return "".join(f"{d.encode().hex().upper()}\t{t.encode().hex().upper()}\t{'SYSTEM VERSIONED' if t in n.versioned else 'BASE TABLE'}\n" for d, t in tables)
         if "CHECKSUM TABLE" in c:
             return "".join(f"{d}.{t}\t{_checksum(n.scratch[d][t])}\n" for d, t in _idents(c))
         if "SELECT COUNT(*) FROM" in c:

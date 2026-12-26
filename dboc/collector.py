@@ -157,6 +157,7 @@ class Collector:
         prevent the two writers, it ends them with the first reading instead of when somebody looks. Everything else is reported, not touched: a server
         that a person opened, a candidate whose promotion is in doubt (whose data counts is the operator's question, and closing it would be an answer),
         and an isolated one while the primary takes no writes (it may be the only one that works)."""
+        from .mariadb.replication import _PENDING_SQL
         for c in self.db.all("SELECT id, desired_json FROM clusters WHERE topology='replication' AND mode='managed'"):
             pid = (jloads(c["desired_json"], {}) or {}).get("primary_service_id")
             svcs = self.db.all("SELECT s.*, h.address, h.name AS host_name FROM services s JOIN hosts h ON h.id=s.host_id WHERE s.cluster_id=?", (c["id"],))
@@ -166,7 +167,11 @@ class Collector:
                         or (jloads(s["desired_json"], {}) or {}).get("role") != "fenced":
                     continue
                 try:
-                    await query(s["address"], s["port"], "dboc_admin", self.secrets.get(s["admin_secret_ref"]), "SET GLOBAL read_only=ON", timeout=5)
+                    pw = self.secrets.get(s["admin_secret_ref"])
+                    if (await query(s["address"], s["port"], "dboc_admin", pw, _PENDING_SQL, timeout=5)).rows:
+                        log.warning("isolated server %s: read_only=ON still waits there behind a lock", s["host_name"])
+                        continue
+                    await query(s["address"], s["port"], "dboc_admin", pw, "SET GLOBAL read_only=ON", timeout=5)
                 except SQLError as e:           # the alert of the replication pass stands
                     log.warning("isolated server %s accepts writes and could not be closed: %s", s["host_name"], e)
                     continue

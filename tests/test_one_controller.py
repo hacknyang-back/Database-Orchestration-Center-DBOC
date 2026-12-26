@@ -50,3 +50,20 @@ def test_two_approvals_of_one_job_start_it_once(tmp_path):
             b.jobs.approve(jid, "admin1", None)
         assert started == [jid]
     asyncio.run(go())
+
+
+def test_the_data_stays_locked_while_a_job_is_still_at_work(tmp_path, monkeypatch):
+    """Found in the review: the lock was let go of at the start of the shutdown, and the next Controller called a job cut off that went on."""
+    monkeypatch.setattr(app_mod, "LOCK_WAIT_S", 0.2)
+
+    async def go():
+        first = make(tmp_path)
+        async with first.router.lifespan_context(first):
+            busy = asyncio.create_task(asyncio.sleep(30))
+            first.state.svc.jobs._tasks[1] = busy
+        second = make(tmp_path)
+        with pytest.raises(RuntimeError, match="이미"):
+            async with second.router.lifespan_context(second):
+                pass
+        busy.cancel()
+    asyncio.run(go())

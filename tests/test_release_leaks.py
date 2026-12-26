@@ -28,5 +28,10 @@ def test_it_is_not_one(monkeypatch, text):
     assert not found(monkeypatch, text)
 
 
+def test_no_file_is_excused_for_every_address(monkeypatch):
+    for p in ("tests/test_core.py", "tests/test_sql_console.py"):
+        assert found(monkeypatch, "192.168." + "111.42", p)
+
+
 def test_the_tree_that_would_be_published_is_clean():
     assert mr.leaks(mr.release_files()) == []

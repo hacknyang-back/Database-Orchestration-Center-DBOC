@@ -125,7 +125,9 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         if start_background:
             await svc.collector.stop()
             await svc.scheduler.stop()
-        os.close(app.state.lock)
+        if not svc.jobs._tasks:             # with one still at work the end of this process lets go of it, not before
+            os.close(app.state.lock)
+            app.state.lock = None
 
     app = FastAPI(title="HackNyang DBOC", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.svc = svc

@@ -285,7 +285,7 @@ _ON = (["on"], ["1"], ["true"])
 async def set_cnf_role(ctx: JobContext, m: dict, role: str, by: str = "") -> str:
     """Persist the role in 60-dboc.cnf (backup first): replica → read_only=ON; primary → no read_only line.
     Takes effect at the next restart; the live value is set separately with SET GLOBAL.
-    by: the switchover that closes a server which is still the primary. Its line follows its own mark, and a file that somebody else closed stays as it is."""
+    by: the switchover or failover that closes a server which is still the primary. Its line follows its own mark, and a file that somebody else closed stays as it is."""
     async with await ctx.engine.ssh.connect(host_row(ctx.db, m["host_id"]), log=ctx.log) as c:
         r = await c.run(f"cat {adapter.DBOC_CNF}", sudo=True, log=False)
         if not r.ok:
@@ -309,12 +309,12 @@ async def set_cnf_role(ctx: JobContext, m: dict, role: str, by: str = "") -> str
 
 
 async def closed_by_switchover(ctx: JobContext, m: dict) -> bool:
-    """A switchover closed this server for its next start and did not take that back. A line that somebody else wrote, before or since, does not count."""
+    """A switchover or failover closed this server for its next start and did not take that back. A line that somebody else wrote, before or since, does not count."""
     async with await ctx.engine.ssh.connect(host_row(ctx.db, m["host_id"]), log=ctx.log) as c:
         r = await c.run(f"cat {adapter.DBOC_CNF}", sudo=True, log=False)
         if not r.ok:
             raise StepFailed(f"{m['host_name']}: {adapter.DBOC_CNF} 읽기 실패", r.stderr)
-        return bool(re.search(r"^# Replication \(role: replica, switchover #\d+\)\nread_only = ON$", r.stdout, re.M)) and len(_READ_ONLY.findall(r.stdout)) == 1
+        return bool(re.search(r"^# Replication \(role: replica, (?:switch|fail)over #\d+\)\nread_only = ON$", r.stdout, re.M)) and len(_READ_ONLY.findall(r.stdout)) == 1
 
 
 def _line_left(old: str, e: Exception) -> tuple[str, str]:
@@ -1909,6 +1909,8 @@ async def _fail_plan(ctx: JobContext) -> dict:
         reasons.append(f"후보 {cand_name}에 errant GTID {err} — 승격 시 다른 노드와 데이터가 갈라집니다."
                        + (f" 그래도 {cand_name}의 데이터를 쓰려면 {cand_name}의 {adapter.DBOC_CNF}에서 read_only = ON 줄을 지우고 MariaDB를 다시 시작한 뒤, {cand_name}를 후보로 직접 지정해 다시 계획하세요."
                           if cand["id"] == loose_candidate(ctx.db, cl["id"]) else ""))
+    if ce["master_host"] and ce["sql"] != "Yes" and ce["gtid_io_pos"] and not adapter.gtid_ahead(ce["slave_pos"], ce["gtid_io_pos"]):
+        reasons.append(f"후보 {cand_name}가 받은 쓰기를 모두 적용하지 않았고 적용(SQL 스레드)이 멈춰 있습니다 — 승격할 수 없습니다. 일부러 멈췄으면 '적용 재개'를, 오류면 '복제·일관성 점검'의 안내를 먼저 따르세요.")
     reasons += _second_writers(ev, cand_name)
     if reasons:
         raise PlanBlocked("후보 검증 실패", reasons)
@@ -1924,7 +1926,7 @@ async def _fail_plan(ctx: JobContext) -> dict:
     return {
         "summary": f"{cl['name']}: Primary {prim['host_name']} 장애 → {cand_name} 승격 (운영자 승인 Failover)",
         "warning": " ".join(filter(None, [risk, (
-            f"옛 Primary {prim['host_name']}의 MariaDB가 응답하지 않지만 실행 중입니다. 다시 움직이면 직접 접속하는 앱의 쓰기를 받을 수 있어, 승격하기 전에 DBOC가 멈춥니다"
+            f"옛 Primary {prim['host_name']}의 MariaDB가 응답하지 않지만 실행 중입니다. 다시 움직이면 직접 접속하는 앱의 쓰기를 받을 수 있습니다. 그래서 승격하기 전에 DBOC가 그 MariaDB를 멈춥니다"
             "(30초 안에 멈추지 않으면 강제로 끝냄). 멈춘 것을 확인하지 못하면 승격하지 않습니다."
             if p["stop_old"] else None)])) or None,
         "evidence": ev,
@@ -1939,8 +1941,8 @@ async def _fail_plan(ctx: JobContext) -> dict:
         "changes": [
             {"kind": "fence", "detail": f"{prim['host_name']}: 접속 계층(ProxySQL)이 있으면 OFFLINE_HARD, DBOC에서 '격리됨' 표시, 자동 재합류 금지. SSH 가능하면 60-dboc.cnf에 read_only=ON 기록(재기동 시 쓰기 차단). "
                                          "승격 뒤에 쓰기 가능한 상태로 돌아오면 DBOC가 read_only=ON으로 닫음(다시 연결된 뒤에야 할 수 있음)"},
-        ] + [{"kind": "stop", "detail": f"{prim['host_name']}: systemctl stop mariadb, 30초 안에 멈추지 않으면 SIGKILL. 멈춘 것을 확인한 뒤에만 승격"}] * p["stop_old"] + [
             {"kind": "drain", "detail": f"{cand_name}: 받은 relay log를 모두 적용(MASTER_GTID_WAIT(Gtid_IO_Pos))"},
+        ] + [{"kind": "stop", "detail": f"{prim['host_name']}: systemctl stop mariadb, 30초 안에 멈추지 않으면 SIGKILL. 멈춘 것을 확인한 뒤에만 승격"}] * p["stop_old"] + [
             {"kind": "promote", "detail": f"{cand_name}: STOP SLAVE, RESET SLAVE ALL, read_only=OFF, cnf role=primary"},
         ] + [{"kind": "repoint", "detail": f"{m['host_name']}: CHANGE MASTER → {cand_name}"} for m in reps if m["id"] != cand["id"]] + [
             {"kind": "verify", "detail": "새 Primary 쓰기 → 남은 Replica 도달 확인"}],
@@ -1973,6 +1975,8 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
             raise StepFailed(f"Replica {conn}가 Primary와 연결되어 있습니다 — 중단")
         if p.get("proven", True) and not _proven_down(ev, _strangers(ctx.db, int(p["cluster_id"]), old, reps, ev)):
             raise StepFailed(f"{old['host_name']}가 멈췄다는 근거가 계획 뒤에 없어졌습니다 — 중단. 다시 계획하세요")
+        if ev["ssh"] == "ok" and ev["systemd"] not in ("inactive", "failed") and not p.get("stop_old"):         # nobody approved to stop it, and beside it there is no promotion
+            raise StepFailed(f"{old['host_name']}의 MariaDB가 응답하지 않지만 실행 중입니다. 이 계획에는 그것을 멈추는 일이 없어 승격하지 않습니다 — 다시 움직이면 쓰기 노드가 둘이 됩니다. 다시 계획하세요")
         if p.get("said_stopped") and ev["systemd"] not in ("inactive", "failed"):       # the plan has no warning because of it
             raise StepFailed(f"계획 때는 {old['host_name']}의 서버가 MariaDB 정지를 알렸지만 지금은 확인되지 않습니다 — 중단. 다시 계획하세요")
         if open_ := _second_writers(ev, cand["host_name"]):
@@ -2005,12 +2009,10 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
         await aside_is_off(ctx, ms)         # still off after its file was closed: from here on it can only come back read-only
         try:
             ctx.data["old_cnf"] = True
-            msg = f"{await set_cnf_role(ctx, old, 'replica')} (재기동되어도 read_only로 시작)"
+            msg = f"{await set_cnf_role(ctx, old, 'replica', f', failover #{ctx.job_id}')} (재기동되어도 read_only로 시작)"
         except Exception as e:  # noqa: BLE001
             msg = f"노드 설정 변경 불가({e}) — 노드가 돌아오면 쓰기 가능 상태로 시작할 수 있으니 재합류 전 확인 필요"
-        if p.get("stop_old"):               # after its file: whoever starts it again finds it closed
-            msg += f"; {await _stop_old(ctx, old)}"
-        elif p.get("said_stopped") and not await _stopped(ctx, old):    # somebody started it before its file was closed
+        if p.get("said_stopped") and not await _stopped(ctx, old):    # somebody started it before its file was closed
             raise StepFailed(f"멈춰 있던 {old['host_name']}의 MariaDB가 멈춰 있는 것을 다시 확인하지 못했습니다 — 쓰기 노드가 둘이 될 수 있어 승격하지 않습니다. 다시 계획하세요")
         return f"DBOC 격리 표시{shut}; {msg}"
 
@@ -2024,6 +2026,10 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
         ctx.result["promotion_point"] = {"gtid_binlog_state": st["gtid_binlog_state"], "gtid_current_pos": st["gtid_current_pos"],
                                          "gtid_slave_pos": st["gtid_slave_pos"]}
         return f"{cand['host_name']} relay 적용 완료: slave_pos {st['gtid_slave_pos']}"
+
+    async def stop_old(ctx: JobContext):
+        """After its file was closed, so whoever starts it again finds it closed; and after the candidate has applied everything, which can fail."""
+        return await _stop_old(ctx, ms_()[1])
 
     async def do_promote(ctx: JobContext):
         ms, old, cand = ms_()
@@ -2081,6 +2087,7 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
     return [Step("recheck", "장애 재확인 (Controller·SSH·Replica IO 교차)", recheck),
             Step("fence", "구 Primary 격리", fence),
             Step("drain", "후보 relay log 적용 완료 대기", drain),
+            *([Step("stop", "구 Primary의 MariaDB 정지 확인", stop_old)] if p.get("stop_old") else []),
             Step("promote", "후보 승격", do_promote),
             Step("repoint", "남은 Replica 재지정", repoint),
             Step("model", "토폴로지 모델 갱신", model),

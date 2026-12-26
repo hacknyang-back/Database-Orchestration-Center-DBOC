@@ -54,7 +54,6 @@ LEAKS = [(_PRIVATE, "lab IPv4 address"), (rb"/home/[a-z_][\w-]*/", "home directo
          (rb"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16}|xox[abpr]-[A-Za-z0-9-]{10,})", "access token"),
          (rb"[A-Za-z0-9._%+-]+@(?!example\.(?:com|org|net)\b|anthropic\.com\b|proxysql\.com\b|mariadb\.org\b)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[a-z]{2,}\b", "personal e-mail address")]
 LEAK_ALLOW = {  # reviewed matches that are not leaks: (path pattern, regex label)
-    ("tests/test_sql_console.py", "lab IPv4 address"), ("tests/test_core.py", "lab IPv4 address"),       # 10.1.1.1, 192.168.1.1
     ("tests/*", "credential assignment"), ("tests/*", "private key header"),  # synthetic test values (key bodies still checked)
     ("scripts/make_release.py", "lab IPv4 address"), ("scripts/make_release.py", "home directory path"),
     ("scripts/make_release.py", "private key"), ("scripts/make_release.py", "SQLite database"),
