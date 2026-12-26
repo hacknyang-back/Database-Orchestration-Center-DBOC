@@ -34,7 +34,7 @@ NODES = ("db-01", "db-02", "db-03")
 ROLE_KINDS = ("switchover", "failover", "failover-named", "rejoin")
 KINDS = (*ROLE_KINDS, "start", "stop", "restart")
 FAULTS = ("refused", "lost", "late", "cut", "cut-lost", "died", "died-lost")        # what happens to the statement itself (World.fault)
-WORLD = ("crash", "boot", "island", "blind", "heal", "late-now")                    # what happens to a server, whoever is talking to it
+WORLD = ("crash", "boot", "island", "blind", "hang", "heal", "late-now")               # what happens to a server, whoever is talking to it
 READS = re.compile(r"^(SELECT|SHOW|ssh: (cat|systemctl (is-active|show)|date|sh -s|ss |look)|connect)")
 TWO = "쓰기 노드가 둘"
 
@@ -96,6 +96,8 @@ class Play:
             n.island, n.reach, n.ssh_up = True, False, False
         elif what == "blind":               # only the Controller does not reach it
             n.reach = n.ssh_up = False
+        elif what == "hang":                # it answers nobody, its server can be reached with SSH; later it goes on where it was
+            n.island, n.reach = True, False
         elif what == "heal":
             n.island, n.reach, n.ssh_up = False, True, True
         elif what == "late-now":
@@ -463,7 +465,7 @@ def machine():
         def hold_role_job(self, kind, i):
             self.go("hold", kind, self.not_primary(i))
 
-        @rule(what=st.sampled_from(("crash", "island", "blind")), i=other, named=st.booleans(), events=events)
+        @rule(what=st.sampled_from(("crash", "island", "blind", "hang")), i=other, named=st.booleans(), events=events)
         def primary_fails(self, what, i, named, events):
             """Failover needs a primary that does not answer."""
             self.go(what, self.play.lab.primary())

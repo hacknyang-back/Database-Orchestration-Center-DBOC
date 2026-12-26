@@ -104,6 +104,7 @@ class Node:
         self.slave: dict = {}                            # gtid_slave_pos
         self.channel: dict | None = None
         self.lagging = False                             # receives events but does not apply them
+        self.stuck = False                               # its process cannot be ended, not even with SIGKILL (it waits for a disk)
         self.files = {CNF: f"[mariadb]\nserver_id = {sid}\n"}
         self.data = {"dboc_meta": {}, "shop": {"orders": []}}
         self.pid = 1000 + sid
@@ -656,6 +657,12 @@ class Ssh:
             n.restart()
             w.links()
             return ""
+        if c.startswith("timeout 30 systemctl stop mariadb ||"):
+            if n.up and not n.stuck:
+                n.up = False
+                w.changed(n, "stop")
+                w.links()
+            return "active\n" if n.up else "inactive\n"
         if c == "systemctl stop mariadb":
             n.up = False
             w.changed(n, "stop")

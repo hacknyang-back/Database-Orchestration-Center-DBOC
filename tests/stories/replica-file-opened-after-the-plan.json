@@ -1,0 +1,20 @@
+{
+ "broke": "DBOC이 db-01가 쓰기 가능한데 db-02를 엶(볼 수 있었음) — ('ssh: systemctl restart mariadb', 'act')",
+ "story": [
+  [
+   "hold",
+   "restart",
+   "db-02"
+  ],
+  [
+   "file-by-hand",
+   "db-02",
+   "off"
+  ],
+  [
+   "run-held",
+   0,
+   []
+  ]
+ ]
+}

@@ -187,3 +187,51 @@ def test_a_close_that_still_waits_on_the_server_does_not_undo_a_promotion(lab):
     assert lab.switchover("db-02")["status"] == "succeeded"
     lab.w.aftermath()
     assert lab.w.writers() == ["db-02"]
+
+
+def test_a_rejoin_does_not_close_the_only_writer(lab):
+    """Found by a thirty-minute hunt of the role model: planned while the candidate of an unknown promotion was closed, run after it had been opened and took writes.
+    The plan refuses that; the job closed it, refused its history, and nobody accepted writes any more."""
+    jid = lab.plan("switchover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])
+    lab.w.fault("died", node=lab.n["db-02"], match="SET GLOBAL read_only=OFF")
+    assert lab.finish(jid)["status"] == "controller-died"
+    lab.boot()
+    rejoin = lab.plan("rejoin", cluster_id=lab.cid, service_id=lab.sid["db-02"])
+    opened_by_hand(lab, "db-02")
+    lab.n["db-02"].write()
+    j = lab.finish(rejoin)
+    assert j["status"] == "failed" and "db-02" in j["error"] and "읽기 전용" in j["error"]
+    assert lab.w.writers() == ["db-02"]
+
+
+def test_a_rejoin_still_closes_first_when_the_primary_cannot_be_asked(lab):
+    """It may be accepting writes: closing the other one is the safe side."""
+    lab.n["db-02"].channel["blocked"] = True
+    rejoin = lab.plan("rejoin", cluster_id=lab.cid, service_id=lab.sid["db-02"])
+    opened_by_hand(lab, "db-02")
+    lab.n["db-01"].reach = False
+    lab.finish(rejoin)
+    assert lab.w.writers() == ["db-01"]
+
+
+def test_a_healthy_replica_is_not_called_diverged_while_writes_go_on(lab):
+    """The primary was read first: what it committed and sent on until the replica was read counted as the replica's own."""
+    lab.w.fault("call", node=lab.n["db-02"], match="gtid_binlog_state", call=lambda: lab.n["db-01"].write())
+    assert lab.plan("rejoin", cluster_id=lab.cid, service_id=lab.sid["db-02"])
+
+
+@pytest.mark.parametrize("line", ["", "read_only = ON\nread_only = OFF\n"], ids=["the line is gone", "a later line says the opposite"])
+def test_a_replica_whose_file_was_opened_after_the_plan_is_not_started(lab, line):
+    """Found by the hunt: the file was looked at for the plan only, and DBOC's own restart opened the second writer."""
+    jid = lab.plan("service-control", host_id=lab.hid["db-02"], action="restart")
+    lab.n["db-02"].files[CNF] = "[mariadb]\nserver_id = 1002\n" + line
+    j = lab.finish(jid)
+    assert j["status"] == "failed" and "read_only" in j["error"] and "다시 계획" in j["error"]
+    assert lab.w.writers() == ["db-01"]
+
+
+def test_it_is_started_when_the_plan_said_so(lab):
+    lab.n["db-02"].files[CNF] = "[mariadb]\nserver_id = 1002\n"
+    jid = lab.plan("service-control", host_id=lab.hid["db-02"], action="restart")
+    assert "쓰기 노드가 둘" in str(lab.job(jid)["plan"]["notes"])
+    assert lab.finish(jid)["steps"]["act"] == "succeeded"           # started; that it does not replicate any more is said by the next step

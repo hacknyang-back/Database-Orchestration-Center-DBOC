@@ -1,0 +1,32 @@
+{
+ "broke": "DBOC이 db-03를 여는 동안 db-01도 쓰기 가능(연결 안 됨), 계획에 db-01에 대한 말이 없음 — ('SET GLOBAL read_only=OFF', 'promote')",
+ "story": [
+  [
+   "hang",
+   "db-01"
+  ],
+  [
+   "job",
+   "failover-named",
+   "db-02",
+   [
+    [
+     15,
+     "lost"
+    ]
+   ]
+  ],
+  [
+   "job",
+   "failover-named",
+   "db-03",
+   [
+    [
+     3,
+     "boot",
+     "db-01"
+    ]
+   ]
+  ]
+ ]
+}

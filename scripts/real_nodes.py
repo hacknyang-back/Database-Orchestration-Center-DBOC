@@ -158,11 +158,11 @@ async def node(a):
     sh("mount", "-t", "tmpfs", "tmpfs", "/run")
     os.makedirs("/run/mysqld")
     Path("/etc/mysql/mariadb.conf.d/50-server.cnf").write_text("[mariadbd]\nuser = root\nsocket = /run/mysqld/mysqld.sock\npid-file = /run/mysqld/mysqld.pid\n"
-                                                              "innodb_flush_log_at_trx_commit = 1\nsync_binlog = 1\nslave_net_timeout = 6\n")
+                                                              "tmpdir = /var/tmp\ninnodb_flush_log_at_trx_commit = 1\nsync_binlog = 1\nslave_net_timeout = 6\n")
     Path(CNF).write_text(Path(a.cnf).read_text())
     Path("/etc/mysql/my.cnf").write_text("!includedir /etc/mysql/mariadb.conf.d/\n")          # what the package sets up when it is installed
     if not os.path.exists("/var/lib/mysql/mysql"):
-        subprocess.run(["/usr/bin/mariadb-install-db", "--user=root", "--skip-test-db", "--basedir=/usr", "--datadir=/var/lib/mysql"], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["/usr/bin/mariadb-install-db", "--user=root", "--skip-test-db", "--basedir=/usr", "--datadir=/var/lib/mysql", "--tmpdir=/var/tmp"], check=True, stdout=subprocess.DEVNULL)
     unit = Unit()
 
     async def ask(r, w):
@@ -553,25 +553,35 @@ def scene_reply_lost(lab, f):
 
 
 def scene_frozen(lab, f):
-    """The primary is not dead, it hangs (SIGSTOP): connections open, nothing is answered."""
+    """The primary is not dead, it hangs (SIGSTOP): connections are taken, nothing is answered. Failover. Then it goes on where it was."""
     lab.collect()
-    pid = lab.on("db-01", "/usr/local/bin/systemctl", "show", "mariadb", "-p", "MainPID", "--value").strip()
-    os.kill(int(pid), signal.SIGSTOP)
+    pid = int(lab.on("db-01", "/usr/local/bin/systemctl", "show", "mariadb", "-p", "MainPID", "--value"))
+    # the unit's number is of the lab's own PID namespace, which is this one
+    os.kill(pid, signal.SIGSTOP)
     try:
         time.sleep(1)
         t0 = time.time()
         lab.collect()
-        f["a_round_took_s"] = round(time.time() - t0, 1)
-        f["alerts"] = lab.alerts()
-        j = lab.go("failover")
-        f.update(status=j["status"], error=(j["error"] or "")[:500], writable_elsewhere=[n for n in ("db-02", "db-03") if lab.sql(n, "SELECT @@read_only") in ("0", "OFF")])
-        check(f, not (j["status"] == "succeeded"), "no failover without a named candidate next to a primary that only hangs")
-        check(f, not f["writable_elsewhere"], "nobody else was opened")
+        f.update(a_round_took_s=round(time.time() - t0, 1), alerts_while_it_hangs=lab.alerts())
+        jid, why = lab.plan("failover", to="db-02")
+        f["plan"] = why or json.loads(lab.job(jid)["plan_json"]).get("warnings")
+        if jid:
+            j = lab.finish(jid)
+            f.update(status=j["status"], error=(j["error"] or "")[:500], log=[x for x in j["log"].splitlines() if "db-01" in x][-8:])
+        opened = [n for n in ("db-02", "db-03") if lab.sql(n, "SELECT @@read_only") in ("0", "OFF")]
+        f["opened_elsewhere"] = opened
     finally:
-        os.kill(int(pid), signal.SIGCONT)
+        try:
+            os.kill(pid, signal.SIGCONT)
+        except ProcessLookupError:
+            f["the_process"] = "was ended by the failover"
+    t = time.time()
     time.sleep(2)
+    f["writable_when_it_goes_on"] = lab.writable()
     lab.collect()
-    check(f, lab.writable() == ["db-01"], "it goes on afterwards")
+    time.sleep(2)
+    f.update(writable=lab.writable(), primary=lab.primary(), two_writers_s=lab.two_writers_s(t), missing=lab.missing(lab.primary()), alerts=lab.alerts())
+    check(f, lab.writable() == [lab.primary()], "after the next round the only writer is the recorded primary")
 
 
 def scene_waiting_close(lab, f):

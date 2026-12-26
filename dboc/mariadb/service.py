@@ -51,6 +51,16 @@ def _fenced(role: str | None, host: dict) -> bool:
     return role == "fenced" or (host.get("state") == "fenced" and not (role == "primary" and (host.get("state_reason") or "").startswith("Failover #")))
 
 
+async def _starts_open(ctx: JobContext) -> str | None:
+    """Why this server would start accepting writes. Not known is not closed; the last line in the file counts, as for MariaDB."""
+    from .replication import _ON, _READ_ONLY
+    try:
+        r = await (await ctx.ssh()).run(f"cat {adapter.DBOC_CNF}", sudo=True, log=False)
+        return None if _READ_ONLY.findall(r.stdout.lower())[-1:] in _ON else "에 read_only = ON이 없어 쓰기 가능으로 시작합니다"
+    except Exception as e:  # noqa: BLE001
+        return f"을 읽지 못해 읽기 전용으로 시작하는지 알 수 없습니다({e})"
+
+
 async def _plan(ctx: JobContext) -> dict:
     action = ctx.params.get("action")
     if action not in ACTIONS:
@@ -82,13 +92,9 @@ async def _plan(ctx: JobContext) -> dict:
         if todo:
             notes.append(f"끝나지 않은 작업이 이 클러스터에 할 일을 남겼습니다. 이 Primary를 다시 시작하면 쓰기가 열릴 수 있으니 그 순서를 먼저 확인하세요: {todo}")
     if role == "replica" and action in ("start", "restart"):
-        try:                        # opened by a promotion that was never recorded: it would start next to the recorded primary
-            r = await (await ctx.ssh()).run(f"cat {adapter.DBOC_CNF}", sudo=True, log=False)
-            closed = bool(re.search(r"^\s*read_only\s*=\s*(ON|1)\b", r.stdout, re.M | re.I))
-            why = "에 read_only = ON이 없어 쓰기 가능으로 시작합니다"
-        except Exception as e:  # noqa: BLE001 — not known is not closed
-            closed, why = False, f"을 읽지 못해 읽기 전용으로 시작하는지 알 수 없습니다({e})"
-        if not closed:
+        why = await _starts_open(ctx)
+        ctx.params["starts_open"] = bool(why)
+        if why:                     # opened by a promotion that was never recorded: it would start next to the recorded primary
             ctx.data["doubt"] = True
             notes.append(f"이 서버의 {adapter.DBOC_CNF}{why} — 지금 Primary가 쓰기를 받고 있으면 쓰기 노드가 둘이 됩니다. Replica로 쓰려면 시작하지 말고 '재합류'를 실행하세요.")
     if role == "replica" and action in ("stop", "crash", "restart"):
@@ -198,6 +204,8 @@ def _steps(ctx: JobContext) -> list[Step]:
             from .replication import before_opening
             if why := await before_opening(ctx, cur["cluster_id"], cur["id"], close=True):
                 raise StepFailed("실행 시점에 다른 서버가 쓰기를 받고 있습니다 — 시작하지 않습니다. " + " ".join(why))
+        if role_now == "replica" and action in ("start", "restart") and not (action == "start" and active) and not ctx.params.get("starts_open") and (why := await _starts_open(ctx)):
+            raise StepFailed(f"계획 때와 달리 이 서버의 {adapter.DBOC_CNF}{why} — 쓰기 노드가 둘이 될 수 있어 실행하지 않습니다. 다시 계획하세요")
         if action == "start" and active:            # after that look: this job counts as going on with the running primary
             return "이미 실행 중 (변경 없음)"
         ssh = await ctx.ssh()
