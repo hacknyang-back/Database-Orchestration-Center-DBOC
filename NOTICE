@@ -29,6 +29,6 @@ memory/gate.sh comes from the HackNyang Dev Kit 0.1.0 (Apache License, Version
 Not part of this repository. Each keeps its own license:
 - installed from PyPI by the scripts: FastAPI, PyMySQL (MIT), Uvicorn
   (BSD-3-Clause), AsyncSSH (EPL-2.0 or GPL-2.0-or-later), cryptography
-  (Apache-2.0 or BSD-3-Clause); for the tests pytest (MIT), HTTPX (BSD-3-Clause)
+  (Apache-2.0 or BSD-3-Clause); for the tests pytest (MIT), HTTPX (BSD-3-Clause), Hypothesis (MPL-2.0)
 - installed by DBOC on the database servers, where they run as separate programs:
   MariaDB Server with Galera (GPL-2.0), ProxySQL (GPL-3.0)
