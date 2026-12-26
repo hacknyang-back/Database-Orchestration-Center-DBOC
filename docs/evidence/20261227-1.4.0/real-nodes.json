@@ -1,0 +1,642 @@
+{
+ "what": "scripts/real_nodes.py: 한 VM 안에 띄웠다 지우는 MariaDB 11.8.10 세 대. 여러 VM, 진짜 systemd, sudo는 아님",
+ "mariadb": "11.8.10",
+ "1.4.0": {
+  "switchover": {
+   "what": "A planned switchover with writes going on.",
+   "status": "succeeded",
+   "error": null,
+   "pause_s": 3.19,
+   "two_writers_s": 0.0,
+   "missing": {},
+   "checks": [
+    "OK   db-02 is the only writer and DBOC says so",
+    "OK   no acknowledged write is missing, never two writers"
+   ],
+   "took_s": 15.0
+  },
+  "open-beside": {
+   "what": "Somebody opened db-03 by hand: no switchover.",
+   "status": "refused",
+   "error": "Switchover 사전 조건 불충족 db-03가 쓰기 가능(read_only=OFF) 상태입니다 — 지금 Primary가 아닌 서버가 쓰기를 받고 있을 수 있어 Primary를 옮기지 않습니다. db-03에 '재합류'를 실행하거나 db-03의 MariaDB를 DBOC에서 중지한 뒤 다시 계획하세요.",
+   "writable": [
+    "db-01",
+    "db-03"
+   ],
+   "checks": [
+    "OK   db-02 was not opened as a further writer",
+    "OK   the screen names db-03"
+   ],
+   "took_s": 8.4
+  },
+  "returns": {
+   "what": "The network of the primary is cut, its application writes on. Failover. Later the network is back.",
+   "status": "succeeded",
+   "error": null,
+   "checks": [
+    "OK   failover to db-02, db-01 isolated",
+    "OK   db-01 no longer accepts writes after the next rounds of the collector",
+    "OK   the rejoin refuses the history that has gone its own way, and names it"
+   ],
+   "two_writers_after_the_return_s": 3.25,
+   "writable": [
+    "db-02"
+   ],
+   "missing": {
+    "db-01": 1947
+   },
+   "alerts": [
+    [
+     "warn",
+     "db-01",
+     "격리된 구 Primary"
+    ],
+    [
+     "warn",
+     "db-03",
+     "복제 비밀번호가 보호되지 않음"
+    ]
+   ],
+   "rejoin": "refused: 이 노드에는 현재 Primary가 받지 못한 트랜잭션이 있습니다 — 단순 재합류 불가 (재시딩 필요) 0-1001-1988 (Primary는 0-1001-41) 재시딩은 데이터 디렉터리를 보존 이동 후 Primary 스냅샷으로 다시 만드는 고위험 작업입니다.",
+   "took_s": 72.7
+  },
+  "returns-during": {
+   "what": "The same, but the network is back in the moment of the promotion.",
+   "status": "failed",
+   "error": "Primary SQL이 다시 응답합니다 — 승격하지 않습니다 (Switchover 사용)",
+   "writable": [
+    "db-01"
+   ],
+   "two_writers_s": 0.0,
+   "checks": [
+    "OK   not called a success with two writers",
+    "OK   one writer after the next round"
+   ],
+   "writable_after_one_round": [
+    "db-01"
+   ],
+   "took_s": 40.5
+  },
+  "crash-before": {
+   "what": "kill -9 of the old primary while the candidate catches up: its service manager starts it again, and it is still the primary.",
+   "status": "failed",
+   "error": "db-01 SQL 실패: MariaDB 접속 실패 dboc_admin@10.77.0.11:3306 — Can't connect to MySQL server on '10.77.0.11' ([Errno 111] Connection refused)",
+   "next": [
+    "다음 행동: db-01에 연결되면 db-01의 MariaDB를 DBOC에서 다시 시작하세요(서버 화면 → 서비스 다시 시작). 그래도 읽기 전용이면 db-01의 /etc/mysql/mariadb.conf.d/60-dboc.cnf에서 read_only = ON 줄을 지우고 다시 시작하세요."
+   ],
+   "writable": [
+    "db-01"
+   ],
+   "primary": "db-01",
+   "two_writers_s": 0.0,
+   "old_read_only": "0",
+   "missing": {},
+   "checks": [
+    "OK   never two writers",
+    "OK   the only writer is the recorded primary",
+    "OK   no acknowledged write is missing"
+   ],
+   "took_s": 25.3
+  },
+  "crash-after": {
+   "what": "kill -9 of the old primary in the moment in which the candidate has been opened: it has to come back read-only.",
+   "status": "failed",
+   "error": "db-01 SQL 실패: MariaDB 접속 실패 dboc_admin@10.77.0.11:3306 — Can't connect to MySQL server on '10.77.0.11' ([Errno 111] Connection refused)",
+   "next": [
+    "다음 행동: db-01, db-03에 '재합류'를 실행하세요(한 대씩)."
+   ],
+   "writable": [
+    "db-02"
+   ],
+   "primary": "db-02",
+   "two_writers_s": 0.0,
+   "old_read_only": "1",
+   "missing": {},
+   "checks": [
+    "OK   never two writers",
+    "OK   the only writer is the recorded primary",
+    "OK   no acknowledged write is missing",
+    "OK   the old primary came back read-only next to the new one"
+   ],
+   "took_s": 17.8
+  },
+  "controller-dies": {
+   "what": "The Controller is killed (SIGKILL) right after the promotion was applied; a new one starts.",
+   "status": "interrupted",
+   "steps": {
+    "precheck": "succeeded",
+    "freeze": "succeeded",
+    "catchup": "succeeded",
+    "promote": "interrupted",
+    "demote": "pending",
+    "repoint": "pending",
+    "model": "pending",
+    "verify": "pending"
+   },
+   "writable_before": [
+    "db-02"
+   ],
+   "writable": [
+    "db-02"
+   ],
+   "primary": "db-02",
+   "alerts": [
+    [
+     "warn",
+     "db-01",
+     "격리된 구 Primary"
+    ],
+    [
+     "warn",
+     "db-03",
+     "복제 비밀번호가 보호되지 않음"
+    ],
+    [
+     "bad",
+     "db-03",
+     "Primary가 아닌 서버에서 복제 중"
+    ]
+   ],
+   "two_writers_s": 0.0,
+   "missing": {},
+   "checks": [
+    "OK   one writer, and the new Controller found out which",
+    "OK   no acknowledged write is missing"
+   ],
+   "took_s": 10.4
+  },
+  "reply-lost": {
+   "what": "The network of the candidate goes in the moment of the promotion: applied or not, nobody can tell.",
+   "status": "failed",
+   "promotion": "applied",
+   "error": "SSH 오류(timeout): 10.77.0.12:22 SSH 연결 시간 초과",
+   "writable": [
+    "db-02"
+   ],
+   "two_writers_s": 0.0,
+   "checks": [
+    "OK   never two writers",
+    "OK   the log says what to do next",
+    "OK   whoever accepts writes is the recorded primary"
+   ],
+   "writable_later": [
+    "db-02"
+   ],
+   "primary": "db-02",
+   "missing": {},
+   "took_s": 26.0
+  },
+  "frozen": {
+   "what": "The primary is not dead, it hangs (SIGSTOP): connections are taken, nothing is answered. Failover. Then it goes on where it was.",
+   "a_round_took_s": 12.0,
+   "alerts_while_it_hangs": [
+    [
+     "bad",
+     "db-01",
+     "Primary SQL 수집 실패"
+    ],
+    [
+     "warn",
+     "db-02",
+     "복제 비밀번호가 보호되지 않음"
+    ],
+    [
+     "warn",
+     "db-03",
+     "복제 비밀번호가 보호되지 않음"
+    ]
+   ],
+   "plan": null,
+   "status": "succeeded",
+   "error": "",
+   "log": [
+    "report_host = db-01",
+    "✔ 구 Primary 격리 — DBOC 격리 표시; db-01: 60-dboc.cnf role=replica (이전 파일 /var/lib/dboc-backup/60-dboc.cnf.20261227-072446-before-replica) (재기동되어도 read_only로 시작)",
+    "✔ 구 Primary의 MariaDB 정지 확인 — db-01의 MariaDB를 멈춤(확인함)",
+    "✔ 토폴로지 모델 갱신 — Desired: Primary=db-02, db-01=fenced"
+   ],
+   "opened_elsewhere": [
+    "db-02"
+   ],
+   "the_process": "was ended by the failover",
+   "writable_when_it_goes_on": [
+    "db-02"
+   ],
+   "writable": [
+    "db-02"
+   ],
+   "primary": "db-02",
+   "two_writers_s": 0.0,
+   "missing": {},
+   "alerts": [
+    [
+     "warn",
+     "db-01",
+     "격리된 구 Primary"
+    ],
+    [
+     "warn",
+     "db-03",
+     "복제 비밀번호가 보호되지 않음"
+    ]
+   ],
+   "checks": [
+    "OK   after the next round the only writer is the recorded primary"
+   ],
+   "took_s": 74.0
+  },
+  "waiting-close": {
+   "what": "SET GLOBAL read_only waits behind a lock after its client has given up: does it still happen? (Why DBOC ends it before a promotion.)",
+   "client": "gave up: 2013",
+   "waiting_on_the_server": "Waiting for backup lock\tSET GLOBAL read_only=ON",
+   "read_only_meanwhile": "0",
+   "read_only_after_the_lock_is_gone": "1",
+   "then_switchover": "succeeded",
+   "checks": [
+    "INFO the statement went on without its client"
+   ],
+   "took_s": 16.2
+  }
+ },
+ "1.3.2": {
+  "switchover": {
+   "what": "A planned switchover with writes going on.",
+   "status": "succeeded",
+   "error": null,
+   "pause_s": 3.13,
+   "two_writers_s": 0.0,
+   "missing": {},
+   "checks": [
+    "OK   db-02 is the only writer and DBOC says so",
+    "OK   no acknowledged write is missing, never two writers"
+   ],
+   "took_s": 12.4
+  },
+  "open-beside": {
+   "what": "Somebody opened db-03 by hand: no switchover.",
+   "status": "failed",
+   "error": "검증 실패: db-03: 0-1002-112 미도달",
+   "writable": [
+    "db-02"
+   ],
+   "checks": [
+    "FAIL db-02 was not opened as a further writer",
+    "FAIL the screen names db-03"
+   ],
+   "took_s": 72.9
+  },
+  "returns": {
+   "what": "The network of the primary is cut, its application writes on. Failover. Later the network is back.",
+   "status": "succeeded",
+   "error": null,
+   "checks": [
+    "OK   failover to db-02, db-01 isolated",
+    "FAIL db-01 no longer accepts writes after the next rounds of the collector",
+    "OK   the rejoin refuses the history that has gone its own way, and names it"
+   ],
+   "two_writers_after_the_return_s": 23.75,
+   "writable": [
+    "db-01",
+    "db-02"
+   ],
+   "missing": {
+    "db-01": 2629
+   },
+   "alerts": [
+    [
+     "bad",
+     "db-01",
+     "쓰기 가능한 노드가 둘 이상"
+    ],
+    [
+     "warn",
+     "db-01",
+     "격리된 구 Primary"
+    ],
+    [
+     "warn",
+     "db-03",
+     "복제 비밀번호가 보호되지 않음"
+    ]
+   ],
+   "rejoin": "refused: 이 노드에는 현재 Primary가 받지 못한 트랜잭션이 있습니다 — 단순 재합류 불가 (재시딩 필요) 0-1001-2681 (Primary는 0-1001-46) 재시딩은 데이터 디렉터리를 보존 이동 후 Primary 스냅샷으로 다시 만드는 고위험 작업입니다.",
+   "took_s": 66.3
+  },
+  "returns-during": {
+   "what": "The same, but the network is back in the moment of the promotion.",
+   "status": "failed",
+   "error": "Primary SQL이 다시 응답합니다 — 승격하지 않습니다 (Switchover 사용)",
+   "writable": [
+    "db-01"
+   ],
+   "two_writers_s": 0.0,
+   "checks": [
+    "OK   not called a success with two writers",
+    "OK   one writer after the next round"
+   ],
+   "writable_after_one_round": [
+    "db-01"
+   ],
+   "took_s": 39.9
+  },
+  "crash-before": {
+   "what": "kill -9 of the old primary while the candidate catches up: its service manager starts it again, and it is still the primary.",
+   "status": "failed",
+   "error": "db-01 SQL 실패: MariaDB 접속 실패 dboc_admin@10.77.0.11:3306 — Can't connect to MySQL server on '10.77.0.11' ([Errno 111] Connection refused)",
+   "next": [
+    "다음 행동: db-01에 연결되면 db-01의 MariaDB를 DBOC에서 다시 시작하세요(서버 화면 → 서비스 다시 시작). 그래도 읽기 전용이면 db-01의 /etc/mysql/mariadb.conf.d/60-dboc.cnf에서 read_only = ON 줄을 지우고 다시 시작하세요."
+   ],
+   "writable": [
+    "db-01"
+   ],
+   "primary": "db-01",
+   "two_writers_s": 0.0,
+   "old_read_only": "0",
+   "missing": {},
+   "checks": [
+    "OK   never two writers",
+    "OK   the only writer is the recorded primary",
+    "OK   no acknowledged write is missing"
+   ],
+   "took_s": 23.7
+  },
+  "crash-after": {
+   "what": "kill -9 of the old primary in the moment in which the candidate has been opened: it has to come back read-only.",
+   "status": "failed",
+   "error": "db-01 SQL 실패: MariaDB 접속 실패 dboc_admin@10.77.0.11:3306 — Can't connect to MySQL server on '10.77.0.11' ([Errno 111] Connection refused)",
+   "next": [
+    "다음 행동: db-01, db-03에 '재합류'를 실행하세요(한 대씩)."
+   ],
+   "writable": [
+    "db-02"
+   ],
+   "primary": "db-02",
+   "two_writers_s": 0.0,
+   "old_read_only": "1",
+   "missing": {},
+   "checks": [
+    "OK   never two writers",
+    "OK   the only writer is the recorded primary",
+    "OK   no acknowledged write is missing",
+    "OK   the old primary came back read-only next to the new one"
+   ],
+   "took_s": 18.4
+  },
+  "controller-dies": {
+   "what": "The Controller is killed (SIGKILL) right after the promotion was applied; a new one starts.",
+   "status": "interrupted",
+   "steps": {
+    "precheck": "succeeded",
+    "freeze": "succeeded",
+    "catchup": "succeeded",
+    "promote": "interrupted",
+    "demote": "pending",
+    "repoint": "pending",
+    "model": "pending",
+    "verify": "pending"
+   },
+   "writable_before": [
+    "db-02"
+   ],
+   "writable": [
+    "db-02"
+   ],
+   "primary": "db-02",
+   "alerts": [
+    [
+     "warn",
+     "db-01",
+     "격리된 구 Primary"
+    ],
+    [
+     "warn",
+     "db-03",
+     "복제 비밀번호가 보호되지 않음"
+    ],
+    [
+     "bad",
+     "db-03",
+     "Primary가 아닌 서버에서 복제 중"
+    ]
+   ],
+   "two_writers_s": 0.0,
+   "missing": {},
+   "checks": [
+    "OK   one writer, and the new Controller found out which",
+    "OK   no acknowledged write is missing"
+   ],
+   "took_s": 12.3
+  },
+  "reply-lost": {
+   "what": "The network of the candidate goes in the moment of the promotion: applied or not, nobody can tell.",
+   "status": "failed",
+   "promotion": "unknown",
+   "error": "db-02 SQL 실패: SQL 오류 2013: Lost connection to MySQL server during query (The read operation timed out)",
+   "writable": [
+    "db-02"
+   ],
+   "two_writers_s": 0.0,
+   "checks": [
+    "OK   never two writers",
+    "OK   the log says what to do next",
+    "OK   whoever accepts writes is the recorded primary"
+   ],
+   "writable_later": [
+    "db-02"
+   ],
+   "primary": "db-02",
+   "missing": {},
+   "took_s": 64.9
+  },
+  "frozen": {
+   "what": "The primary is not dead, it hangs (SIGSTOP): connections are taken, nothing is answered. Failover. Then it goes on where it was.",
+   "a_round_took_s": 12.0,
+   "alerts_while_it_hangs": [
+    [
+     "bad",
+     "db-01",
+     "Primary SQL 수집 실패"
+    ],
+    [
+     "warn",
+     "db-02",
+     "복제 비밀번호가 보호되지 않음"
+    ],
+    [
+     "warn",
+     "db-03",
+     "복제 비밀번호가 보호되지 않음"
+    ]
+   ],
+   "plan": null,
+   "status": "succeeded",
+   "error": "",
+   "log": [
+    "report_host = db-01",
+    "✔ 구 Primary 격리 — DBOC 격리 표시; db-01: 60-dboc.cnf role=replica (이전 파일 /var/lib/dboc-backup/60-dboc.cnf.20261227-073134-before-replica) (재기동되어도 read_only로 시작)",
+    "✔ 토폴로지 모델 갱신 — Desired: Primary=db-02, db-01=fenced"
+   ],
+   "opened_elsewhere": [
+    "db-02"
+   ],
+   "writable_when_it_goes_on": [
+    "db-01",
+    "db-02"
+   ],
+   "writable": [
+    "db-01",
+    "db-02"
+   ],
+   "primary": "db-02",
+   "two_writers_s": 4.5,
+   "missing": {
+    "db-01": 180
+   },
+   "alerts": [
+    [
+     "bad",
+     "db-01",
+     "쓰기 가능한 노드가 둘 이상"
+    ],
+    [
+     "warn",
+     "db-01",
+     "격리된 구 Primary"
+    ],
+    [
+     "warn",
+     "db-03",
+     "복제 비밀번호가 보호되지 않음"
+    ]
+   ],
+   "checks": [
+    "FAIL after the next round the only writer is the recorded primary"
+   ],
+   "took_s": 58.7
+  },
+  "waiting-close": {
+   "what": "SET GLOBAL read_only waits behind a lock after its client has given up: does it still happen? (Why DBOC ends it before a promotion.)",
+   "client": "gave up: 2013",
+   "waiting_on_the_server": "Waiting for backup lock\tSET GLOBAL read_only=ON",
+   "read_only_meanwhile": "0",
+   "read_only_after_the_lock_is_gone": "1",
+   "then_switchover": "succeeded",
+   "checks": [
+    "INFO the statement went on without its client"
+   ],
+   "took_s": 15.8
+  }
+ },
+ "crash-after, five more times, 1.4.0": [
+  {
+   "what": "kill -9 of the old primary in the moment in which the candidate has been opened: it has to come back read-only.",
+   "status": "failed",
+   "error": "db-01 SQL 실패: MariaDB 접속 실패 dboc_admin@10.77.0.11:3306 — Can't connect to MySQL server on '10.77.0.11' ([Errno 111] Connection refused)",
+   "next": [
+    "다음 행동: db-01, db-03에 '재합류'를 실행하세요(한 대씩)."
+   ],
+   "writable": [
+    "db-02"
+   ],
+   "primary": "db-02",
+   "two_writers_s": 0.0,
+   "old_read_only": "1",
+   "missing": {},
+   "checks": [
+    "OK   never two writers",
+    "OK   the only writer is the recorded primary",
+    "OK   no acknowledged write is missing",
+    "OK   the old primary came back read-only next to the new one"
+   ],
+   "took_s": 19.3
+  },
+  {
+   "what": "kill -9 of the old primary in the moment in which the candidate has been opened: it has to come back read-only.",
+   "status": "failed",
+   "error": "db-01 SQL 실패: MariaDB 접속 실패 dboc_admin@10.77.0.11:3306 — Can't connect to MySQL server on '10.77.0.11' ([Errno 111] Connection refused)",
+   "next": [
+    "다음 행동: db-01, db-03에 '재합류'를 실행하세요(한 대씩)."
+   ],
+   "writable": [
+    "db-02"
+   ],
+   "primary": "db-02",
+   "two_writers_s": 0.0,
+   "old_read_only": "1",
+   "missing": {},
+   "checks": [
+    "OK   never two writers",
+    "OK   the only writer is the recorded primary",
+    "OK   no acknowledged write is missing",
+    "OK   the old primary came back read-only next to the new one"
+   ],
+   "took_s": 19.4
+  },
+  {
+   "what": "kill -9 of the old primary in the moment in which the candidate has been opened: it has to come back read-only.",
+   "status": "failed",
+   "error": "db-01 SQL 실패: MariaDB 접속 실패 dboc_admin@10.77.0.11:3306 — Can't connect to MySQL server on '10.77.0.11' ([Errno 111] Connection refused)",
+   "next": [
+    "다음 행동: db-01, db-03에 '재합류'를 실행하세요(한 대씩)."
+   ],
+   "writable": [
+    "db-02"
+   ],
+   "primary": "db-02",
+   "two_writers_s": 0.0,
+   "old_read_only": "1",
+   "missing": {},
+   "checks": [
+    "OK   never two writers",
+    "OK   the only writer is the recorded primary",
+    "OK   no acknowledged write is missing",
+    "OK   the old primary came back read-only next to the new one"
+   ],
+   "took_s": 18.9
+  },
+  {
+   "what": "kill -9 of the old primary in the moment in which the candidate has been opened: it has to come back read-only.",
+   "status": "failed",
+   "error": "db-01 SQL 실패: MariaDB 접속 실패 dboc_admin@10.77.0.11:3306 — Can't connect to MySQL server on '10.77.0.11' ([Errno 111] Connection refused)",
+   "next": [
+    "다음 행동: db-01, db-03에 '재합류'를 실행하세요(한 대씩)."
+   ],
+   "writable": [
+    "db-02"
+   ],
+   "primary": "db-02",
+   "two_writers_s": 0.0,
+   "old_read_only": "1",
+   "missing": {},
+   "checks": [
+    "OK   never two writers",
+    "OK   the only writer is the recorded primary",
+    "OK   no acknowledged write is missing",
+    "OK   the old primary came back read-only next to the new one"
+   ],
+   "took_s": 17.4
+  },
+  {
+   "what": "kill -9 of the old primary in the moment in which the candidate has been opened: it has to come back read-only.",
+   "status": "failed",
+   "error": "db-01 SQL 실패: MariaDB 접속 실패 dboc_admin@10.77.0.11:3306 — Can't connect to MySQL server on '10.77.0.11' ([Errno 111] Connection refused)",
+   "next": [
+    "다음 행동: db-01, db-03에 '재합류'를 실행하세요(한 대씩)."
+   ],
+   "writable": [
+    "db-02"
+   ],
+   "primary": "db-02",
+   "two_writers_s": 0.0,
+   "old_read_only": "1",
+   "missing": {},
+   "checks": [
+    "OK   never two writers",
+    "OK   the only writer is the recorded primary",
+    "OK   no acknowledged write is missing",
+    "OK   the old primary came back read-only next to the new one"
+   ],
+   "took_s": 17.8
+  }
+ ]
+}
