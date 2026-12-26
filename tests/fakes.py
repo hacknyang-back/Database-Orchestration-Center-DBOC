@@ -205,7 +205,8 @@ class Proxy:
         for host, port, st in sorted({(r["host"], r["port"], r["status"]) for r in self.loaded}):
             if st == "ONLINE" and self.seen.get(host):
                 out.append((10, host, port, st))
-            out.append((20, host, port, st))
+            if st != "OFFLINE_HARD":        # as 3.0.9 shows it: loaded, such a server is gone from the RUNTIME table
+                out.append((20, host, port, st))
         return out
 
     def writers(self) -> list[str]:
@@ -539,6 +540,8 @@ def proxysql(w, p, sql, params, text, conn):
         return ["1"], [[1]]
     if sql.startswith("SELECT DISTINCT hostname, port, status FROM mysql_servers"):
         return ["hostname", "port", "status"], sorted({(r["host"], r["port"], r["status"]) for r in p.memory})
+    if sql.startswith("SELECT DISTINCT hostname, port, status FROM runtime_mysql_servers"):
+        return ["hostname", "port", "status"], sorted({r[1:] for r in p.runtime()})
     if sql.startswith("SELECT hostgroup_id, hostname, port, status, weight, max_replication_lag, comment FROM runtime_mysql_servers"):
         return ["hostgroup_id", "hostname", "port", "status", "weight", "max_replication_lag", "comment"], [(*r, 1000, 0, "") for r in p.runtime()]
     if sql.startswith("SELECT hostgroup, srv_host"):

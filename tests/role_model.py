@@ -289,6 +289,8 @@ class Play:
                 n, only = lab.n[name], [g for g in self.w.acked if g in set(lab.n[name].log) and g not in have]
                 if not only or name == new or name in isolated:
                     continue
+                if j["type"] == "rejoin" and lab.sid[name] != json.loads(j["params_json"]).get("service_id"):
+                    continue            # it speaks for the server that it brought back; another one that somebody opened has its alert
                 if lab.role(name) == "replica" and n.channel and n.reach and name not in (j["result"].get("left") or []):
                     self._fail(f"{j['type']} 성공이라는데 Replica {name}에만 있는 확인된 쓰기 {only[:2]}")
                 if j["type"] == "failover" and name != old_primary and name not in said:

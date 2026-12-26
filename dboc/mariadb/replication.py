@@ -1211,9 +1211,12 @@ async def _verify_cluster(ctx: JobContext, cid: int, only: int | None = None) ->
         pf = {"error": str(e)}
     if pf:
         ctx.result["proxy_follow"] = pf
+        if lost := [n for n, v in pf.items() if isinstance(v, dict) and not n.startswith("status:") and not v.get("followed")]:
+            ctx.attention(f"DB의 역할 변경은 끝났지만, 접속 계층 {', '.join(lost)}가 쓰기를 {prim['host_name']}로 보내는 것을 확인하지 못했습니다. ProxySQL로 접속하는 앱은 쓰지 못하거나 다른 서버로 갈 수 있습니다.",
+                          "접속 계층 화면에서 지금 쓰기가 가는 곳을 보고, 맞지 않으면 '재구성'을 실행하세요.")
         msg += "; 접속 계층 " + ", ".join(
             (f"{n[7:]} 백엔드 상태 {v['changed']}" if n.startswith("status:") else
-             f"{n}: {'writer 전환 확인' if v.get('followed') else '미확인 ' + str(v.get('writer') or v.get('error'))} ({v.get('seconds', '-')}초)")
+             f"{n}: {'writer 전환 확인' if v.get('followed') else '미확인 ' + str(v.get('writer') or v.get('error') or '(쓰기를 보내는 곳이 없음)')} ({v.get('seconds', '-')}초)")
             for n, v in pf.items() if isinstance(v, dict))
     return msg
 

@@ -254,3 +254,29 @@ def test_the_collector_does_not_pile_up_statements_that_wait(lab):
     for _ in range(3):
         lab.collect()
     assert len(lab.n["db-01"].waiting) == 1
+
+
+# ---- ProxySQL: MEMORY is what is edited, RUNTIME is what routes
+
+def test_a_fence_that_reached_only_the_memory_of_proxysql_is_loaded_by_the_next_job(lab):
+    """Found by the role model: the Controller died between UPDATE and LOAD. Every later look at MEMORY said 'fenced', while applications were still sent there.
+    A real ProxySQL 3.0.9 shows the same: MEMORY OFFLINE_HARD, RUNTIME ONLINE."""
+    old, px = lab.n["db-01"], next(iter(lab.w.proxies.values()))
+    old.up = False
+    lab.w.links()
+    lab.w.fault("died", node=px, match="LOAD MYSQL SERVERS TO RUNTIME")
+    jid = lab.plan("failover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])
+    assert lab.finish(jid)["status"] == "controller-died"
+    lab.boot()
+    assert {r["status"] for r in px.loaded if r["host"] == old.addr} == {"ONLINE"}, "as it was left"
+    j = lab.go("failover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])
+    assert j["status"] == "succeeded", j["error"]
+    assert px.status(old.addr) == {"OFFLINE_HARD"} and px.writers() == ["db-02"]
+
+
+def test_a_switchover_that_proxysql_does_not_follow_says_what_to_do(lab):
+    px = next(iter(lab.w.proxies.values()))
+    px.memory = [r for r in px.memory if r["host"] != lab.n["db-02"].addr]      # somebody took the candidate out of it
+    px.loaded = [dict(r) for r in px.memory]
+    j = lab.go("switchover", cluster_id=lab.cid, candidate_service_id=lab.sid["db-02"])
+    assert j["status"] == "succeeded" and "px-01" in j["log"] and "재구성" in j["log"].split("다음 행동")[1]

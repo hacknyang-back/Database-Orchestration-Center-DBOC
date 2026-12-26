@@ -1464,17 +1464,27 @@ def wanted_status(db, cluster_id: int, layer: dict) -> dict[tuple[str, int], str
 
 
 async def sync_status(ctx: JobContext, layer: dict, inst: dict, want: dict) -> list[str]:
-    r = await px(ctx, inst, "SELECT DISTINCT hostname, port, status FROM mysql_servers WHERE hostgroup_id IN (10,20,30,40)", log=False)
+    """MEMORY is what is edited, RUNTIME is what routes: a job that ended between the two leaves a server fenced in one and served in the other, so both are read."""
+    r = await px(ctx, inst, ["SELECT DISTINCT hostname, port, status FROM mysql_servers WHERE hostgroup_id IN (10,20,30,40)",
+                             "SELECT DISTINCT hostname, port, status FROM runtime_mysql_servers WHERE hostgroup_id IN (10,20,30,40)"], log=False)
+    live: dict[tuple, set] = {}
+    for host, port, st in r[1].rows:
+        live.setdefault((host, int(port)), set()).add(st)
     changes = []
     for host, port, st in r[0].rows:
         w = want.get((host, int(port)))
         if w and st != w:
             changes.append((host, int(port), st, w))
-    if changes:
+    listed = {(h, int(p)) for h, p, _ in r[0].rows}
+
+    def routes(at, w) -> bool:              # loaded with OFFLINE_HARD a server is gone from RUNTIME; SHUNNED is the monitor's word about one that is ONLINE
+        have = live.get(at, set())
+        return have <= {"OFFLINE_HARD"} if w == "OFFLINE_HARD" else have == {"OFFLINE_SOFT"} if w == "OFFLINE_SOFT" else bool(have) and not any(x.startswith("OFFLINE") for x in have)
+    stale = [at for at, w in want.items() if at in listed and not routes(at, w) and at not in {(h, p) for h, p, *_ in changes}]
+    if changes or stale:
         await px(ctx, inst, [("UPDATE mysql_servers SET status=%s WHERE hostname=%s AND port=%s AND hostgroup_id IN (10,20,30,40)", (w, h, p))
                              for h, p, _, w in changes] + ["LOAD MYSQL SERVERS TO RUNTIME", "SAVE MYSQL SERVERS TO DISK"])
-    listed = {(h, int(p)) for h, p, _ in r[0].rows}
-    return [f"{h}: {a} → {b}" for h, _, a, b in changes] + [f"{h}: ProxySQL 설정에 없음 — 접속 계층 '재구성' 필요"
+    return [f"{h}: {a} → {b}" for h, _, a, b in changes] + [f"{h}: 설정에는 {want[(h, p)]}였지만 실제 라우팅에 올라가지 않아 다시 올림" for h, p in stale] + [f"{h}: ProxySQL 설정에 없음 — 접속 계층 '재구성' 필요"
                                                            for (h, p), w in want.items() if w == "ONLINE" and (h, p) not in listed]
 
 
