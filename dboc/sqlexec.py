@@ -360,6 +360,37 @@ async def session(host: str, port: int, user: str, password: str, statements: li
     return await asyncio.to_thread(_session, host, port, user, password, statements, timeout, until)
 
 
+def _looks(host, port, user, password, statements, timeout, until=None) -> list:
+    conn = _connect(host, port, user, password, None, timeout, until)
+    conn.together = True
+    _keep_passwords(conn)
+    out, gone = [], None
+    try:
+        with conn.cursor() as cur:
+            for sql in statements:
+                sql = sql if isinstance(sql, str) else sql(out)
+                if sql is None or gone:
+                    out.append(sql and gone)
+                    continue
+                t0 = time.monotonic()
+                try:
+                    cur.execute(sql)
+                    out.append(SQLResult([d[0] for d in cur.description or []], [[_jsonable(v) for v in r] for r in cur.fetchall()], cur.rowcount, time.monotonic() - t0))
+                except pymysql.err.MySQLError as e:
+                    out.append(_failed(e))
+                    if (out[-1].code or 0) in range(2000, 3000) or out[-1].code in _CUT_SHORT:       # not a verdict of the server on this statement: the connection is over
+                        gone = out[-1]
+        return out
+    finally:
+        conn.close()
+
+
+async def looks(host: str, port: int, user: str, password: str, statements: list, *, timeout: float = 5.0, until: float | None = None) -> list:
+    """Independent readings on ONE connection: for each statement its SQLResult, or the SQLError it met. A statement can be a function of the answers so far
+    that returns the text, or None to leave it out. Raises SQLError only when there is no connection."""
+    return await asyncio.to_thread(_looks, host, port, user, password, statements, timeout, until)
+
+
 def write_block_reason(*, model_role: str | None, is_model_primary: bool | None, read_only, channels: int) -> str | None:
     """Why a console write must NOT run on this node (None = allowed).
     The console writes as dboc_admin, which holds READ ONLY ADMIN and so bypasses read_only: on a replica

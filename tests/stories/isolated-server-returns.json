@@ -1,0 +1,19 @@
+{
+ "broke": "1.3.2: both accepted writes until somebody looked",
+ "story": [
+  [
+   "island",
+   "db-01"
+  ],
+  [
+   "job",
+   "failover",
+   "db-02",
+   []
+  ],
+  [
+   "heal",
+   "db-01"
+  ]
+ ]
+}

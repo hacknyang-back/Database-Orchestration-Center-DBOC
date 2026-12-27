@@ -153,9 +153,10 @@ async def _still_there(ctx: JobContext, m: dict, missed: list) -> dict:
     return out
 
 
-async def whole_dump(ctx: JobContext, m: dict, dbs: list[str], listed: dict, path) -> None:
-    """Raises StepFailed, with the names, when the dump at `path` lacks something of `listed` that is still there."""
+async def whole_dump(ctx: JobContext, m: dict, dbs: list[str], listed: dict, path) -> list[str]:
+    """The tables with rows of their own that the dump at `path` holds. Raises StepFailed, with the names, when it lacks something of `listed` that is still there."""
     gone, bare, whole = await asyncio.to_thread(dumpfile.lacks, path, dbs, listed)
+    held = sorted(f"{d}.{t}" for (d, t), own in listed.items() if own and (d, t) not in gone)
     look = ("덤프한 서버의 MariaDB 설정 파일(/root/.my.cnf, /etc/mysql)에서 [client], [mysqldump], [mariadb-dump]의 ignore-table, ignore-table-data, no-data, no-create-info, where, "
             "result-file 같은 설정을 지우고 다시 실행하세요")
     if not whole:
@@ -176,6 +177,7 @@ async def whole_dump(ctx: JobContext, m: dict, dbs: list[str], listed: dict, pat
     if said:
         raise StepFailed(f"{m['host_name']}: 덤프에서 빠진 것이 있어 이 사본을 쓰지 않습니다. " + " / ".join(said),
                          look + ". 설정이 없다면 덤프하는 동안 테이블을 지웠다 다시 만든 것일 수 있으니 한 번 더 실행하세요. S3 엔진의 테이블은 mariadb-dump가 옮기지 않습니다")
+    return held
 
 
 async def _admin_over_ssh(ctx: JobContext, m: dict, sts: list) -> list:
@@ -283,7 +285,7 @@ _ON = (["on"], ["1"], ["true"])
 async def set_cnf_role(ctx: JobContext, m: dict, role: str, by: str = "") -> str:
     """Persist the role in 60-dboc.cnf (backup first): replica → read_only=ON; primary → no read_only line.
     Takes effect at the next restart; the live value is set separately with SET GLOBAL.
-    by: the switchover that closes a server which is still the primary. Its line follows its own mark, and a file that somebody else closed stays as it is."""
+    by: the switchover or failover that closes a server which is still the primary. Its line follows its own mark, and a file that somebody else closed stays as it is."""
     async with await ctx.engine.ssh.connect(host_row(ctx.db, m["host_id"]), log=ctx.log) as c:
         r = await c.run(f"cat {adapter.DBOC_CNF}", sudo=True, log=False)
         if not r.ok:
@@ -307,12 +309,12 @@ async def set_cnf_role(ctx: JobContext, m: dict, role: str, by: str = "") -> str
 
 
 async def closed_by_switchover(ctx: JobContext, m: dict) -> bool:
-    """A switchover closed this server for its next start and did not take that back. A line that somebody else wrote, before or since, does not count."""
+    """A switchover or failover closed this server for its next start and did not take that back. A line that somebody else wrote, before or since, does not count."""
     async with await ctx.engine.ssh.connect(host_row(ctx.db, m["host_id"]), log=ctx.log) as c:
         r = await c.run(f"cat {adapter.DBOC_CNF}", sudo=True, log=False)
         if not r.ok:
             raise StepFailed(f"{m['host_name']}: {adapter.DBOC_CNF} 읽기 실패", r.stderr)
-        return bool(re.search(r"^# Replication \(role: replica, switchover #\d+\)\nread_only = ON$", r.stdout, re.M)) and len(_READ_ONLY.findall(r.stdout)) == 1
+        return bool(re.search(r"^# Replication \(role: replica, (?:switch|fail)over #\d+\)\nread_only = ON$", r.stdout, re.M)) and len(_READ_ONLY.findall(r.stdout)) == 1
 
 
 def _line_left(old: str, e: Exception) -> tuple[str, str]:
@@ -439,7 +441,7 @@ async def consistency(ctx: JobContext, primary: dict, replicas: list[dict], atte
     # names come back from the server: kept as data, quoted with adapter.qualified() wherever they enter SQL
     tables = [f"{s}.{t}" for s, t in tabs[0].rows if not (s == "dboc_meta" and t == "heartbeat") and "." not in s]
     if not tables:
-        return {"tables": [], "verdict": "no-tables"}
+        return {"tables": {}, "verdict": "no-tables", "mismatched": [], "checked": 0}
     ident = ", ".join(adapter.qualified(*t.split(".", 1)) for t in tables)
     pending, result = list(tables), {}
     for attempt in range(1, attempts + 1):
@@ -455,7 +457,7 @@ async def consistency(ctx: JobContext, primary: dict, replicas: list[dict], atte
         for t in pending:
             row = {"primary": cs_p.get(t), "nodes": {n: cs.get(t) for n, (_, cs) in per.items()},
                    "gtid_reached": {n: ok for n, (ok, _) in per.items()}, "attempt": attempt, "primary_pos": pos2}
-            row["match"] = all(v == cs_p.get(t) for v in row["nodes"].values())
+            row["match"] = cs_p.get(t) is not None and all(v == cs_p.get(t) for v in row["nodes"].values())       # NULL: the table could not be read
             result[t] = row
             if not row["match"]:
                 still.append(t)
@@ -466,7 +468,10 @@ async def consistency(ctx: JobContext, primary: dict, replicas: list[dict], atte
             break
         await asyncio.sleep(2)
     verdict = "match" if not pending else "mismatch"
-    return {"tables": result, "verdict": verdict, "mismatched": pending, "checked": len(tables)}
+    unread = [t for t in pending if None in (result[t]["primary"], *result[t]["nodes"].values())]
+    if unread:
+        ctx.log("error", f"체크섬을 읽지 못한 테이블(값이 NULL이거나 없음): {', '.join(unread)}")
+    return {"tables": result, "verdict": verdict, "mismatched": pending, "unread": unread, "checked": len(tables)}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -792,7 +797,7 @@ def _check_steps(ctx: JobContext) -> list[Step]:
         cons = await consistency(ctx, ctx.data["prim"], ok_reps)
         ctx.result["consistency"] = cons
         if cons["verdict"] == "mismatch":
-            raise StepFailed(f"체크섬 불일치(재시도 후에도 지속): {cons['mismatched']}",
+            raise StepFailed(f"체크섬 불일치(재시도 후에도 지속): {cons['mismatched']}" + (f" — 이 가운데 읽지 못한 테이블: {cons['unread']}" if cons["unread"] else ""),
                              "쓰기가 계속되는 테이블이면 쓰기를 멈춘 뒤 다시 검사하세요. 지속되면 Replica 재시딩이 필요합니다.")
         return f"테이블 {cons['checked']}개 모두 CHECKSUM 일치 ({', '.join(m['host_name'] for m in ok_reps)})"
 
@@ -978,6 +983,8 @@ async def _switch_plan(ctx: JobContext) -> dict:
         behind = adapter.gtid_behind(pst["gtid_binlog_pos"], cst["gtid_slave_pos"])
         if behind is not None and behind > 10000:
             reasons.append(f"후보 지연이 큼 (GTID {behind}건 뒤)")
+    # a candidate in doubt is closed by the job before writes stop: the operator who approves has decided for the primary's data (warning below)
+    reasons += _open_beside(await _open_servers(ctx, [m for m in ms if m["id"] not in (prim["id"], loose_candidate(ctx.db, cl["id"]) if m["id"] != cand["id"] else None)]))
     from ..proxysql.jobs import layers_of
     for layer in layers_of(ctx.db, cl["id"]):
         if cand["id"] in (layer["desired"].get("drained") or []):
@@ -1024,6 +1031,12 @@ def _switch_steps(ctx: JobContext) -> list[Step]:
         cst = await node_status(ctx, cand)
         if cst["io"] != "Yes" or cst["sql"] != "Yes" or cst["master_host"] != old["address"]:
             raise StepFailed(f"후보 상태 변화: IO={cst['io']} SQL={cst['sql']} source={cst['master_host']}")
+        for m in ms:
+            if m["id"] == loose_candidate(ctx.db, int(p["cluster_id"])) and m["id"] != cand["id"] and "read_only=OFF" in (await _open_now(ctx, m) or ""):
+                await set_writable(ctx, m, False)
+                ctx.log("warn", f"승격 결과를 확인하지 못한 {m['host_name']}가 쓰기를 받고 있어 먼저 닫았습니다(read_only=ON)")
+        if open_ := _open_beside(await _open_servers(ctx, [m for m in ms if m["id"] != old["id"]])):
+            raise StepFailed(" ".join(open_))
         for m in ms:                # found out here, before writes stop: waiting for a dead server must not lengthen the stop
             if m["desired"].get("role") == "fenced":
                 ctx.data.setdefault("away", {})[m["id"]] = m["host_name"]
@@ -1074,6 +1087,9 @@ def _switch_steps(ctx: JobContext) -> list[Step]:
     async def do_promote(ctx: JobContext):
         ms, old, cand = ms_()
         ctx.result["promotion"] = "not-sent"
+        # those that answered before: a dead one would only make the stop of writes longer
+        if open_ := _open_beside(await _open_servers(ctx, [m for m in ms if m["id"] not in (old["id"], *ctx.data.get("away", ()))])):
+            raise StepFailed(" ".join(open_))
         ctx.data["own_before"] = _own_writes(await node_status(ctx, cand))
         ost = await node_status(ctx, old)       # last, right before the promotion: it may have restarted by itself while the candidate caught up
         if str(ost["read_only"]) in ("0", "OFF") or ost["gtid_binlog_pos"] != ctx.data["freeze_pos"]:
@@ -1132,7 +1148,7 @@ def _set_primary_model(db, job_id: int, cid: int, new_primary: int, replica_ids:
             keep.add(loose)     # an earlier candidate that may start writable: from here on nobody remembers it otherwise
         if d.get("primary_service_id") != new_primary:   # history records changes of primary only (rejoin keeps it)
             hist.append({"service_id": new_primary, "since": time.time(), "job": job_id})
-        d.update(primary_service_id=new_primary, primary_history=hist[-20:])
+        d.update(primary_service_id=new_primary, primary_history=hist[-20:], role_changes=int(d.get("role_changes") or 0) + 1)
         db.execute("UPDATE clusters SET desired_json=? WHERE id=?", (jdumps(d), cid))
         db.execute("UPDATE services SET desired_json=json_set(COALESCE(desired_json,'{}'), '$.role', 'primary') WHERE id=?", (new_primary,))
         db.execute("DELETE FROM replication_links WHERE cluster_id=?", (cid,))
@@ -1181,6 +1197,8 @@ async def _verify_cluster(ctx: JobContext, cid: int, only: int | None = None) ->
         if err:
             problems.append(f"{m['host_name']}: errant {err}")
         ok.append(m["host_name"])
+    if only is None:
+        problems += await shut_returned(ctx, ms, prim)
     if problems:
         raise StepFailed("검증 실패: " + "; ".join(problems))
     ctx.result["verified"] = {"primary": prim["host_name"], "probe_gtid": pos, "replicas": ok}
@@ -1193,9 +1211,12 @@ async def _verify_cluster(ctx: JobContext, cid: int, only: int | None = None) ->
         pf = {"error": str(e)}
     if pf:
         ctx.result["proxy_follow"] = pf
+        if lost := [n.removeprefix("layer:") for n, v in pf.items() if isinstance(v, dict) and not n.startswith("status:") and not v.get("followed")]:
+            ctx.attention(f"DB의 역할 변경은 끝났지만, 접속 계층 {', '.join(lost)}가 쓰기를 {prim['host_name']}로 보내는 것을 확인하지 못했습니다. ProxySQL로 접속하는 앱은 쓰지 못하거나 다른 서버로 갈 수 있습니다.",
+                          "접속 계층 화면에서 지금 쓰기가 가는 곳을 보고, 맞지 않으면 '재구성'을 실행하세요.")
         msg += "; 접속 계층 " + ", ".join(
             (f"{n[7:]} 백엔드 상태 {v['changed']}" if n.startswith("status:") else
-             f"{n}: {'writer 전환 확인' if v.get('followed') else '미확인 ' + str(v.get('writer') or v.get('error'))} ({v.get('seconds', '-')}초)")
+             f"{n}: {'writer 전환 확인' if v.get('followed') else '미확인 ' + str(v.get('writer') or v.get('error') or '(쓰기를 보내는 곳이 없음)')} ({v.get('seconds', '-')}초)")
             for n, v in pf.items() if isinstance(v, dict))
     return msg
 
@@ -1326,6 +1347,7 @@ async def _done_but_unverified(ctx: JobContext, cand: dict) -> None:
 
 async def _send_promotion(ctx: JobContext, cand: dict) -> dict:
     """promote(), marked before the statement is sent: without a reply it may still have been applied, now or later."""
+    await _end_pending(ctx, cand)               # a close that nobody waits for any more would undo the promotion
     ctx.data.update(promote_sent=True, no_cancel=True)
     ctx.result["promotion"] = "unknown"
     st = await promote(ctx, cand)
@@ -1635,6 +1657,29 @@ async def _open_servers(ctx: JobContext, ms: list[dict]) -> dict[str, str]:
     return {m["host_name"]: why for m, why in zip(ms, await asyncio.gather(*[_open_now(ctx, m, loose) for m in ms])) if why}
 
 
+def _open_beside(open_: dict[str, str]) -> list[str]:
+    """Why no switchover now: somebody else than the primary accepts writes already."""
+    return [f"{n}가 {why} — 지금 Primary가 아닌 서버가 쓰기를 받고 있을 수 있어 Primary를 옮기지 않습니다. {n}에 '재합류'를 실행하거나 {n}의 MariaDB를 DBOC에서 중지한 뒤 다시 계획하세요."
+            for n, why in open_.items()]
+
+
+async def shut_returned(ctx: JobContext, ms: list[dict], prim: dict, old: int | None = None) -> list[str]:
+    """Isolated servers (and the old primary of a failover) that came back accepting writes next to the primary: close them. Only the live value; the
+    config file is the business of their rejoin. Returns why one may still be open."""
+    left = []
+    back = [m for m in ms if m["id"] != prim["id"] and (m["id"] == old or m["desired"].get("role") == "fenced")]
+    for m, why in zip(back, await asyncio.gather(*[_open_now(ctx, m) for m in back])):
+        if not why:
+            continue
+        try:
+            await set_writable(ctx, m, False, tries=1)
+            ctx.log("warn", f"격리한 {m['host_name']}가 쓰기 가능한 상태로 돌아와 있어 쓰기를 닫았습니다(read_only=ON). 그동안 {m['host_name']}만 받은 쓰기가 있으면 {m['host_name']}에만 있습니다 — "
+                            f"다음 행동: {m['host_name']}에 '재합류'를 실행하세요. 갈라진 쓰기가 있으면 거절하고 알려 줍니다.")
+        except StepFailed as e:
+            left.append(f"{m['host_name']}가 {why}: Primary {prim['host_name']}와 함께 쓰기를 받을 수 있는데 닫지 못했습니다({e}). {m['host_name']}의 MariaDB를 지금 중지하세요")
+    return left
+
+
 async def before_opening(ctx: JobContext, cid: int, sid: int, close: bool = False) -> list[str]:
     """The recorded primary is about to be started, and starts writable: why not now (another member accepts writes and this one does not yet).
     close: the operator goes on with it, so a candidate that is not accounted for must not start writable any more, whoever starts it."""
@@ -1731,6 +1776,25 @@ async def _stopped(ctx: JobContext, m: dict) -> bool:
         return False
 
 
+# A hung server does not follow SIGTERM. The stop job that systemd has by then keeps it from starting the unit again after SIGKILL
+_STOP_SQL_SERVER = ("timeout 30 systemctl stop mariadb || { systemctl kill -s KILL mariadb; sleep 1; timeout 30 systemctl stop mariadb; }; systemctl is-active mariadb")
+
+
+async def _stop_old(ctx: JobContext, old: dict) -> str:
+    """The primary that nobody gets an answer from, on a server that can be reached: hanging, or cut off for all but the applications next to it.
+    It would go on taking writes next to the new one. Returns how it went, raises unless its server says that it is stopped."""
+    ctx.data["old_stopped"] = True
+    try:
+        async with await ctx.engine.ssh.connect(host_row(ctx.db, old["host_id"]), log=ctx.log) as c:
+            await c.run(_STOP_SQL_SERVER, sudo=True, timeout=90)
+    except Exception as e:  # noqa: BLE001 — the question below decides
+        ctx.log("warn", f"{old['host_name']}의 MariaDB를 멈추는 명령이 끝나지 않았습니다: {e}")
+    if not await _stopped(ctx, old):
+        raise StepFailed(f"옛 Primary {old['host_name']}의 MariaDB가 멈춘 것을 확인하지 못했습니다 — 다시 움직이면 쓰기 노드가 둘이 되므로 승격하지 않습니다. "
+                         f"{old['host_name']}의 서버를 끈 뒤 다시 계획하세요")
+    return f"{old['host_name']}의 MariaDB를 멈춤(확인함)"
+
+
 async def _first_candidate(ctx: JobContext, cid: int, prim: dict, reps: list[dict], ev: dict, chosen: int) -> tuple[int, str | None, int | None]:
     """An earlier promotion is still an open question: its candidate holds whatever was written since, so nobody else may be promoted unless it
     is out of the way. Returns (candidate to use, warning, service to set aside)."""
@@ -1821,6 +1885,7 @@ async def _fail_plan(ctx: JobContext) -> dict:
     reasons = []
     p["proven"] = _proven_down(ev, strangers)       # both checked again when the job runs
     p["said_stopped"] = ev["systemd"] in ("inactive", "failed")
+    p["stop_old"] = ev["ssh"] == "ok" and not p["said_stopped"]
     if cand_name not in strangers and not p["proven"]:
         why = (f"Primary {prim['host_name']}가 정말 멈췄는지 확인되지 않습니다 — 그 서버가 정지를 알리지도, Replica가 {prim['host_name']}에 연결을 시도하다 "
                "네트워크 오류로 실패하고 있지도 않습니다.")
@@ -1847,21 +1912,26 @@ async def _fail_plan(ctx: JobContext) -> dict:
         reasons.append(f"후보 {cand_name}에 errant GTID {err} — 승격 시 다른 노드와 데이터가 갈라집니다."
                        + (f" 그래도 {cand_name}의 데이터를 쓰려면 {cand_name}의 {adapter.DBOC_CNF}에서 read_only = ON 줄을 지우고 MariaDB를 다시 시작한 뒤, {cand_name}를 후보로 직접 지정해 다시 계획하세요."
                           if cand["id"] == loose_candidate(ctx.db, cl["id"]) else ""))
+    if ce["master_host"] and ce["sql"] != "Yes" and ce["gtid_io_pos"] and not adapter.gtid_ahead(ce["slave_pos"], ce["gtid_io_pos"]):
+        reasons.append(f"후보 {cand_name}가 받은 쓰기를 모두 적용하지 않았고 적용(SQL 스레드)이 멈춰 있습니다 — 승격할 수 없습니다. 일부러 멈췄으면 '적용 재개'를, 오류면 '복제·일관성 점검'의 안내를 먼저 따르세요.")
     reasons += _second_writers(ev, cand_name)
     if reasons:
         raise PlanBlocked("후보 검증 실패", reasons)
     p.update(host_id=cand["host_id"], candidate_service_id=cand["id"], old_primary_service_id=prim["id"], cluster_name=cl["name"], set_aside_service_id=aside)
     ctx.host = host_row(ctx.db, cand["host_id"])
     lost = adapter.gtid_behind(lo.get("gtid_binlog_pos"), ce["gtid_io_pos"] or ce["slave_pos"])
+    silent = ", ".join(n for n in ev["replicas"] if n not in alive)
+    if silent:                                  # the most advanced one is chosen among those that answer
+        risk = " ".join(filter(None, [risk, f"Replica {silent}에 연결되지 않아 어디까지 받았는지, 쓰기 가능한 상태인지 물어보지 못했습니다. {silent}만 받은 쓰기가 있으면 이 Failover로 잃습니다 — 되살릴 수 있으면 먼저 되살린 뒤 다시 계획하세요."]))
     if p["proven"] and ev["ssh"] != "ok":       # cut off from everyone who can be asked, a running primary looks like a dead one
-        silent = ", ".join(n for n in ev["replicas"] if n not in alive)
         risk = " ".join(filter(None, [risk, f"옛 Primary {prim['host_name']}의 서버에 연결되지 않아 멈췄는지 직접 확인하지 못했습니다" + (f"(연결되지 않아 물어보지 못한 Replica: {silent})" if silent else "")
                                       + f". 네트워크만 끊긴 것이면 쓰기 노드가 둘이 됩니다 — {prim['host_name']}가 꺼졌는지 확인한 뒤 승인하세요."]))
     return {
         "summary": f"{cl['name']}: Primary {prim['host_name']} 장애 → {cand_name} 승격 (운영자 승인 Failover)",
         "warning": " ".join(filter(None, [risk, (
-            f"옛 Primary {prim['host_name']}가 살아 있으며 직접 접속하는 앱의 쓰기를 받을 수 있습니다 — 그 서버의 MariaDB를 먼저 멈추거나 앱의 직접 접속을 막으세요."
-            if ev["ssh"] == "ok" and ev["systemd"] not in ("inactive", "failed") else None)])) or None,
+            f"옛 Primary {prim['host_name']}의 MariaDB가 응답하지 않지만 실행 중입니다. 다시 움직이면 직접 접속하는 앱의 쓰기를 받을 수 있습니다. 그래서 승격하기 전에 DBOC가 그 MariaDB를 멈춥니다"
+            "(30초 안에 멈추지 않으면 강제로 끝냄). 멈춘 것을 확인하지 못하면 승격하지 않습니다."
+            if p["stop_old"] else None)])) or None,
         "evidence": ev,
         "candidate": {"host": cand_name, "received": ce["gtid_io_pos"], "applied": ce["slave_pos"], "ranking": ranked},
         "data_loss": {
@@ -1872,8 +1942,10 @@ async def _fail_plan(ctx: JobContext) -> dict:
             "note": "마지막 관측 이후 Primary에서 커밋된 트랜잭션 수는 확인할 수 없습니다.",
         },
         "changes": [
-            {"kind": "fence", "detail": f"{prim['host_name']}: 접속 계층(ProxySQL)이 있으면 OFFLINE_HARD, DBOC에서 '격리됨' 표시, 자동 재합류 금지. SSH 가능하면 60-dboc.cnf에 read_only=ON 기록(재기동 시 쓰기 차단)"},
+            {"kind": "fence", "detail": f"{prim['host_name']}: 접속 계층(ProxySQL)이 있으면 OFFLINE_HARD, DBOC에서 '격리됨' 표시, 자동 재합류 금지. SSH 가능하면 60-dboc.cnf에 read_only=ON 기록(재기동 시 쓰기 차단). "
+                                         "승격 뒤에 쓰기 가능한 상태로 돌아오면 DBOC가 read_only=ON으로 닫음(다시 연결된 뒤에야 할 수 있음)"},
             {"kind": "drain", "detail": f"{cand_name}: 받은 relay log를 모두 적용(MASTER_GTID_WAIT(Gtid_IO_Pos))"},
+        ] + [{"kind": "stop", "detail": f"{prim['host_name']}: systemctl stop mariadb, 30초 안에 멈추지 않으면 SIGKILL. 멈춘 것을 확인한 뒤에만 승격"}] * p["stop_old"] + [
             {"kind": "promote", "detail": f"{cand_name}: STOP SLAVE, RESET SLAVE ALL, read_only=OFF, cnf role=primary"},
         ] + [{"kind": "repoint", "detail": f"{m['host_name']}: CHANGE MASTER → {cand_name}"} for m in reps if m["id"] != cand["id"]] + [
             {"kind": "verify", "detail": "새 Primary 쓰기 → 남은 Replica 도달 확인"}],
@@ -1906,6 +1978,8 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
             raise StepFailed(f"Replica {conn}가 Primary와 연결되어 있습니다 — 중단")
         if p.get("proven", True) and not _proven_down(ev, _strangers(ctx.db, int(p["cluster_id"]), old, reps, ev)):
             raise StepFailed(f"{old['host_name']}가 멈췄다는 근거가 계획 뒤에 없어졌습니다 — 중단. 다시 계획하세요")
+        if ev["ssh"] == "ok" and ev["systemd"] not in ("inactive", "failed") and not p.get("stop_old"):         # nobody approved to stop it, and beside it there is no promotion
+            raise StepFailed(f"{old['host_name']}의 MariaDB가 응답하지 않지만 실행 중입니다. 이 계획에는 그것을 멈추는 일이 없어 승격하지 않습니다 — 다시 움직이면 쓰기 노드가 둘이 됩니다. 다시 계획하세요")
         if p.get("said_stopped") and ev["systemd"] not in ("inactive", "failed"):       # the plan has no warning because of it
             raise StepFailed(f"계획 때는 {old['host_name']}의 서버가 MariaDB 정지를 알렸지만 지금은 확인되지 않습니다 — 중단. 다시 계획하세요")
         if open_ := _second_writers(ev, cand["host_name"]):
@@ -1936,12 +2010,22 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
                                          f"그 서버를 끄고 다시 켜지지 않게 한 뒤 후보를 직접 지정해(API의 candidate_service_id) 다시 계획하세요") from e
                     ctx.log("warn", f"{m['host_name']}의 설정 파일을 바꾸지 못했습니다({e}) — 다시 켜지면 쓰기 가능으로 시작할 수 있습니다. 켜지 마세요.")
         await aside_is_off(ctx, ms)         # still off after its file was closed: from here on it can only come back read-only
+        ctx.data["old_cnf"] = True
         try:
-            ctx.data["old_cnf"] = True
-            msg = await set_cnf_role(ctx, old, "replica")
-            return f"DBOC 격리 표시{shut}; {msg} (재기동되어도 read_only로 시작)"
-        except Exception as e:
-            return f"DBOC 격리 표시{shut}; 노드 설정 변경 불가({e}) — 노드가 돌아오면 쓰기 가능 상태로 시작할 수 있으니 재합류 전 확인 필요"
+            try:
+                msg = await set_cnf_role(ctx, old, "replica", f", failover #{ctx.job_id}")
+            except Exception as e:  # noqa: BLE001 — once more if its server can be reached: a dropped channel is no reason to leave it open
+                if ctx.result["evidence"]["ssh"] != "ok":
+                    raise
+                ctx.log("info", f"{old['host_name']}의 설정 파일을 바꾸지 못해 한 번 더 합니다: {e}")
+                msg = await set_cnf_role(ctx, old, "replica", f", failover #{ctx.job_id}")
+            msg += " (재기동되어도 read_only로 시작)"
+        except Exception as e:  # noqa: BLE001
+            ctx.data["starts_open"] = ctx.result["evidence"]["ssh"] == "ok"
+            msg = f"노드 설정 변경 불가({e}) — 노드가 돌아오면 쓰기 가능 상태로 시작할 수 있으니 재합류 전 확인 필요"
+        if p.get("said_stopped") and not await _stopped(ctx, old):    # somebody started it before its file was closed
+            raise StepFailed(f"멈춰 있던 {old['host_name']}의 MariaDB가 멈춰 있는 것을 다시 확인하지 못했습니다 — 쓰기 노드가 둘이 될 수 있어 승격하지 않습니다. 다시 계획하세요")
+        return f"DBOC 격리 표시{shut}; {msg}"
 
     async def drain(ctx: JobContext):
         ms, old, cand = ms_()
@@ -1953,6 +2037,10 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
         ctx.result["promotion_point"] = {"gtid_binlog_state": st["gtid_binlog_state"], "gtid_current_pos": st["gtid_current_pos"],
                                          "gtid_slave_pos": st["gtid_slave_pos"]}
         return f"{cand['host_name']} relay 적용 완료: slave_pos {st['gtid_slave_pos']}"
+
+    async def stop_old(ctx: JobContext):
+        """After its file was closed, so whoever starts it again finds it closed; and after the candidate has applied everything, which can fail."""
+        return await _stop_old(ctx, ms_()[1])
 
     async def do_promote(ctx: JobContext):
         ms, old, cand = ms_()
@@ -1977,6 +2065,8 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
         if conn:
             ctx.data["linked"] = conn
             raise StepFailed(f"Replica {conn}가 Primary {old['host_name']}와 다시 연결되었습니다 — 승격하지 않습니다")
+        if ctx.data.get("starts_open") and p.get("said_stopped") and not await _stopped(ctx, old):        # with its file open, a start since the last look opened it
+            raise StepFailed(f"멈춰 있던 {old['host_name']}의 MariaDB가 멈춰 있는 것을 다시 확인하지 못했습니다 — 쓰기 노드가 둘이 될 수 있어 승격하지 않습니다. 다시 계획하세요")
         ctx.data["own_before"] = _own_writes(st)
         st = await _send_promotion(ctx, cand)
         msg = await set_cnf_role(ctx, cand, "primary")
@@ -1986,6 +2076,8 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
         d["last_failover"] = {"job": ctx.job_id, "old_primary_service_id": old["id"], "new_primary_service_id": cand["id"],
                               "promotion_point": ctx.result.get("promotion_point"), "at": time.time()}
         ctx.db.execute("UPDATE clusters SET desired_json=? WHERE id=?", (jdumps(d), c["id"]))
+        for why in await shut_returned(ctx, ms, cand, old["id"]):       # it may have come back since the last look; the verification looks once more
+            ctx.log("warn", why)
         return f"{cand['host_name']} 승격 (binlog {st['gtid_binlog_pos']}); {msg}"
 
     async def repoint(ctx: JobContext):
@@ -2000,6 +2092,9 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
         ms, old, cand = ms_()
         _set_primary_model(ctx.db, ctx.job_id, int(p["cluster_id"]), cand["id"], [m["id"] for m in ms if m["id"] != cand["id"]], fenced={old["id"], p.get("set_aside_service_id")}, closed=ctx.data.get("closed"))
         _recorded(ctx)
+        if ctx.data.get("starts_open"):         # the plan did not say so: its server could be reached
+            ctx.attention(f"{old['host_name']}의 MariaDB는 멈춰 있지만 설정 파일을 읽기 전용으로 바꾸지 못했습니다. 다시 켜지면 쓰기 가능한 상태로 시작합니다.",
+                          f"재합류하기 전에는 {old['host_name']}의 MariaDB를 켜지 마세요. 서버의 디스크와 {adapter.DBOC_CNF}를 확인하세요.")
         return f"Desired: Primary={cand['host_name']}, {old['host_name']}=fenced"
 
     async def verify(ctx: JobContext):
@@ -2008,6 +2103,7 @@ def _fail_steps(ctx: JobContext) -> list[Step]:
     return [Step("recheck", "장애 재확인 (Controller·SSH·Replica IO 교차)", recheck),
             Step("fence", "구 Primary 격리", fence),
             Step("drain", "후보 relay log 적용 완료 대기", drain),
+            *([Step("stop", "구 Primary의 MariaDB 정지 확인", stop_old)] if p.get("stop_old") else []),
             Step("promote", "후보 승격", do_promote),
             Step("repoint", "남은 Replica 재지정", repoint),
             Step("model", "토폴로지 모델 갱신", model),
@@ -2060,7 +2156,8 @@ async def _fail_failure(ctx: JobContext):
         return ctx.attention(f"승격하지 않고 {_ended(ctx)} — Replica {', '.join(d['linked'])}가 {old['host_name']}와 연결되어 있으므로 {old['host_name']}는 실행 중입니다.",
                              f"Controller와 {old['host_name']} 사이의 네트워크를 확인하세요. {old['host_name']}는 그대로 Primary입니다.{note}")
     ctx.attention(f"승격하지 않고 {_ended(ctx)} — Primary {old['host_name']} 장애가 그대로이므로 쓰기 가능한 노드가 없습니다.",
-                  f"Failover 계획을 다시 만드세요. {old['host_name']}가 먼저 돌아오면 그대로 Primary입니다.{note}")
+                  (f"Failover 계획을 다시 만드세요. {old['host_name']}의 MariaDB는 이 작업이 멈췄습니다(또는 멈추려 했습니다) — {old['host_name']}를 계속 쓰려면 DBOC에서 시작하세요. 그대로 Primary입니다.{note}"
+                   if d.get("old_stopped") else f"Failover 계획을 다시 만드세요. {old['host_name']}가 먼저 돌아오면 그대로 Primary입니다.{note}"))
 
 
 def _fail_interrupted(db, job: dict, started: set[str]):
@@ -2076,7 +2173,8 @@ def _fail_interrupted(db, job: dict, started: set[str]):
         set_host_state(db, h["host_id"], "unreachable", f"Failover #{job['id']} 중단 — 승격하지 않아 격리를 해제")
     return (f"Failover가 승격 전에 멈췄습니다 — Primary {old} 장애가 그대로이므로 쓰기 가능한 노드가 없습니다.",
             f"Failover 계획을 다시 만드세요. {old}가 먼저 돌아왔는데 읽기 전용이면 {adapter.DBOC_CNF}의 read_only = ON 줄을 지우고 서버에서 MariaDB를 다시 시작하세요."
-            f" 접속 계층이 있으면 {old} 백엔드를 '복귀(ONLINE)'하세요.")
+            f" 접속 계층이 있으면 {old} 백엔드를 '복귀(ONLINE)'하세요."
+            + (f" {old}의 MariaDB는 이 작업이 멈췄을 수 있습니다 — {old}를 계속 쓰려면 DBOC에서 시작하세요." if job["params"].get("stop_old") else ""))
 
 
 FAILOVER = JobDefinition(
@@ -2104,10 +2202,9 @@ async def _rejoin_plan(ctx: JobContext) -> dict:
     r = await ssh.run(f"systemctl is-active mariadb; grep -E '^read_only' {adapter.DBOC_CNF} || echo no-read-only", sudo=True, log=False)
     active = r.stdout.split()[0] if r.stdout.split() else "?"
     cnf_ro = "read_only" in r.stdout and "no-read-only" not in r.stdout
+    # the node first: what the primary commits in between must not look like writes that only the node has
+    nst = await node_status(ctx, node) if active == "active" else None
     pst = await node_status(ctx, prim)
-    nst = None
-    if active == "active":
-        nst = await node_status(ctx, node)
     p["start_needed"] = active != "active"
     if nst and str(nst["read_only"]) in ("0", "OFF") and str(pst["read_only"]) in ("1", "ON"):
         # the recorded primary is closed and this node is open: closing it would leave no writer and hide a promotion that did happen
@@ -2150,9 +2247,18 @@ def _rejoin_steps(ctx: JobContext) -> list[Step]:
 
     async def config(ctx: JobContext):
         ms, prim, node = ms_()
+        is_open = only = False
+        try:                    # as the plan did: closing the only writer would hide a promotion that did happen. A primary that cannot be asked may be accepting writes
+            is_open = str((await node_status(ctx, node))["read_only"]) in ("0", "OFF")
+            only = is_open and str((await node_status(ctx, prim))["read_only"]) not in ("0", "OFF")
+        except StepFailed:
+            ctx.data["shut_blind"] = is_open
+        if only:
+            raise StepFailed(f"계획 뒤에 {node['host_name']}가 쓰기 가능으로 바뀌었고 Primary {prim['host_name']}는 읽기 전용입니다 — {node['host_name']}를 닫으면 쓰기 가능한 노드가 없어져 실행하지 않습니다. 다시 계획하세요")
         try:                    # first: a file that cannot be written must not leave a returned server accepting writes
             await set_writable(ctx, node, False, tries=1)
         except StepFailed as e:
+            ctx.data["shut_blind"] = False
             ctx.log("info", f"지금은 쓰기를 막지 못했습니다({e}) — 기동 뒤에 다시 확인합니다.")
         return await set_cnf_role(ctx, node, "replica")
 
@@ -2212,8 +2318,18 @@ def _rejoin_steps(ctx: JobContext) -> list[Step]:
             Step("model", "모델 갱신·격리 해제", model), Step("verify", "검증", verify, verify=True)]
 
 
+async def _rejoin_failed(ctx: JobContext) -> None:
+    if not ctx.data.get("shut_blind"):
+        return
+    cid = int(ctx.params["cluster_id"])
+    ms = members(ctx.db, cid)
+    prim, node = primary_of(ctx.db, cluster_row(ctx.db, cid), ms), next(m for m in ms if m["id"] == int(ctx.params["service_id"]))
+    ctx.attention(f"쓰기를 받던 {node['host_name']}를 닫았고, 그때 Primary {prim['host_name']}에는 물어보지 못했습니다. 지금 쓰기를 받는 서버가 없을 수 있습니다.",
+                  f"{prim['host_name']}를 살린 뒤 재합류를 다시 계획하세요. 살릴 수 없으면 'Failover'를 계획하세요.")
+
+
 REJOIN = JobDefinition(
-    type="rejoin", plan=_rejoin_plan, steps=_rejoin_steps,
+    type="rejoin", plan=_rejoin_plan, steps=_rejoin_steps, on_failure=_rejoin_failed,
     title=lambda ctx: f"재합류: {ctx.host['name'] if ctx.host else ''} → {ctx.params.get('cluster_name')}",
     risk="high", requires_approval=True, changes_remote=True,
 )

@@ -432,7 +432,7 @@ def wire(row, rows=None, cols=1, then=()):
         command()
         send(2, ok)
         while b"PROCESSLIST" in (c := command()) or not c.startswith((b"\3SELECT", b"\3CALL")):
-            who(send, b"10.1.1.1:5") if b"PROCESSLIST" in c else send(1, ok)
+            who(send, b"10.0.0.1:5") if b"PROCESSLIST" in c else send(1, ok)
         send(1, b"\xfc" + struct.pack("<H", cols))
         for n in range(cols):
             send(2 + n, b"\3def\0\0\0\1c\0\x0c" + struct.pack("<HIBHB", 45, 100, 253, 0, 0) + b"\0\0")
@@ -549,7 +549,7 @@ OK = b"\0\0\0\2\0\0\0"
 
 
 @contextlib.contextmanager
-def busy(flow, obeys=("QUERY", "CONNECTION"), answer=INTERRUPTED, killable=True, holder=b"10.1.1.1:5", up=1000):
+def busy(flow, obeys=("QUERY", "CONNECTION"), answer=INTERRUPTED, killable=True, holder=b"10.0.0.1:5", up=1000):
     """A server with a statement that goes on for ever. flow(send, n): sends its next piece, n is the number of the packet; returns the next number.
     obeys: which KILLs end it; answer: its last word then; holder, up: who has the id of that connection and how long the server is up when somebody asks later. Yields the address, the statements of the other connections, and an event: its client is gone."""
     srv, heard, kill, gone, end = socket.create_server(("127.0.0.1", 0)), [], {k: threading.Event() for k in ("QUERY", "CONNECTION")}, threading.Event(), time.monotonic() + 12
@@ -568,7 +568,7 @@ def busy(flow, obeys=("QUERY", "CONNECTION"), answer=INTERRUPTED, killable=True,
         command()
         send(2, OK)
         while first and not (c := command()).startswith((b"\3CALL", b"\3UPDATE")):
-            who(send, b"10.1.1.1:5") if b"PROCESSLIST" in c else send(1, OK)
+            who(send, b"10.0.0.1:5") if b"PROCESSLIST" in c else send(1, OK)
         if not first:
             while (c := command())[:1] == b"\3":
                 heard.append(c[1:].decode())
@@ -714,7 +714,7 @@ def test_a_write_that_ends_well_after_a_cancel_is_not_called_a_success(quiet, sm
         assert isinstance(e, sqlexec.ResultUnknown) and "1초" in str(e) and "일부만" in str(e), e
 
 
-@pytest.mark.parametrize("holder, up", [(b"10.1.1.1:6", 1000), (b"10.1.1.1:6", 0), (b"10.1.1.1:5", 0), (b"", 0), (b"", 9000), (b"", "?")],
+@pytest.mark.parametrize("holder, up", [(b"10.0.0.1:6", 1000), (b"10.0.0.1:6", 0), (b"10.0.0.1:5", 0), (b"", 0), (b"", 9000), (b"", "?")],
                          ids=["somebody else", "somebody else after a restart", "the same port after a restart", "nobody we may see after a restart", "nobody we may see on a server that is older", "an answer that makes no sense"])
 def test_a_cancel_never_hits_the_connection_of_somebody_else(quiet, small, holder, up):
     """A server that restarts counts its connections from the beginning: the id can belong to another client by then."""

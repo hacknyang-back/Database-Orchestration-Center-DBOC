@@ -1,16 +1,16 @@
 {
   "schema": "hn-security-assurance/1",
   "product": "HackNyang DBOC Maestro",
-  "version": "1.3.2-maestro",
+  "version": "1.4.0-maestro",
   "record": {
-    "date": "2026-12-25",
-    "basis_commit": "625b4533894e8989065d50003a72e4cadbb83946",
-    "basis_commit_date": "2026-12-25T22:13:21+09:00",
-    "note": "1.3.2는 Maestro의 그림만 바꾼 버전입니다. 보안 검사는 1.3.2에서 다시 실행하지 않았고, 아래 결과는 1.3.1의 기준 커밋 625b453에서 실행한 것입니다. 625b453과 1.3.2의 차이는 1.3.1의 버전 표시·문서·기록, 그림 파일, 그림을 보이는 화면 코드(app.js, app.css, index.html, trust.html)와 그 파일 이름 한 곳(app.py), 그림 만드는 스크립트, 릴리스 도구의 파일 목록, 시험의 그림 해시입니다. 실제 DB 노드 검증과 systemd 설치는 하지 않았습니다."
+    "date": "2026-12-27",
+    "basis_commit": "710f28b4c139e558072a2452a900b954a36ea503",
+    "basis_commit_date": "2026-12-27T08:23:39+09:00",
+    "note": "1.4.0에서 바뀐 코드로 10개 분야 가운데 여섯(SAST, SCA, Secret Scanning, Integrity, Input Validation, Access Control)을 다시 실행했습니다. DAST, Malware, Network, Behavior는 1.4.0에서 실행하지 않았고, 적힌 결과는 1.3.1의 기준 커밋 625b453의 것입니다. 실제 DB 노드 검증과 systemd 설치는 하지 않았습니다."
   },
   "stage": {
-    "status": "ACCEPTED RISK",
-    "text": "1.3.2는 그림만 바꿔 다시 검사하지 않았습니다. 공통 10개 분야를 1.3.1에서 모두 다시 실행했습니다. 9개 분야는 정의한 범위에서 PASS이고, 동적 검사(DAST)는 HSTS 헤더를 보내지 않는 Low 경보를 수용해 ACCEPTED RISK입니다(통과가 아님). 검사는 격리된 환경과 합성 데이터에서 했고, 실제 DB 노드를 대상으로 한 보안 검사와 수동 침투 테스트는 하지 않았습니다."
+    "status": "RETEST REQUIRED",
+    "text": "1.4.0은 역할 전환, 수집, 승인의 코드를 바꿨습니다. 10개 분야 가운데 여섯을 다시 실행해 정의한 범위에서 PASS이고, 실행 중 검사(DAST), 악성코드, 네트워크, 행위 분석은 아직 다시 하지 않아 RETEST REQUIRED입니다(통과가 아님). 검사는 한 VM 안에서 합성 데이터로 했고, 실제 DB 노드를 대상으로 한 보안 검사와 수동 침투 테스트는 하지 않았습니다."
   },
   "valid_days": 90,
   "repository": {
@@ -19,7 +19,7 @@
     "report": "docs/SECURITY_AND_TRUST.md",
     "data": "dboc/static/trust/security-trust.json",
     "published": false,
-    "note": "1.3.1-maestro 릴리스와 함께 공개합니다. 공개 저장소에는 개발용 차수 보고서 대신 공개 요약(docs/VERIFICATION.md)과 증거 요약(docs/evidence/)을 둡니다."
+    "note": "1.4.0-maestro 릴리스와 함께 공개합니다. 공개 저장소에는 개발용 차수 보고서 대신 공개 요약(docs/VERIFICATION.md)과 증거 요약(docs/evidence/)을 둡니다."
   },
   "scope": "대상은 Controller(FastAPI 서버, 웹 UI, Job Engine, 원격 작업 템플릿), 설치·실행 스크립트, Python 의존성입니다. MariaDB·ProxySQL 자체, 운영체제 패키지, 사용자가 만든 DB 계정·데이터는 대상이 아닙니다. 1.1 보안 검사는 실제 노드 없이 했습니다: 동적 검사는 사용자 네임스페이스의 별도 네트워크(외부 경로 없음)에서 빈 데이터 폴더·임시 마스터 키·합성 데이터(문서용 주소 192.0.2.0/24)로, 설치 시험은 일회용 Ubuntu 22.04 컨테이너로, 화면 회귀는 Controller DB 사본으로 띄운 격리 인스턴스로 했습니다. 실노드 근거(DBOC 특화 검증 D1~D4)는 1~5차(2026-12-07~09) 기록입니다.",
   "statuses": [
@@ -67,8 +67,8 @@
       "area": "SAST",
       "name": "정적 소스 분석",
       "status": "PASS",
-      "date": "2026-12-25",
-      "commit": "625b453",
+      "date": "2026-12-27",
+      "commit": "710f28b",
       "kind": "소스",
       "tools": [
         {
@@ -77,15 +77,15 @@
         },
         {
           "name": "Semgrep",
-          "version": "1.189.0"
+          "version": "1.190.0"
         }
       ],
       "scope": "dboc 패키지와 scripts의 Python 전체, 웹 UI JavaScript. Semgrep 규칙: p/python, p/javascript, p/secrets, p/security-audit.",
-      "result": "Bandit 69건(12,431줄). 1.3.0보다 SQL 문자열 조립(B608)이 하나 늘었고, 값의 자리(%s)를 이어 붙인 오탐입니다. B608 53건은 상수와 인용 함수를 거친 값이라 오탐이고, SHA1 2건은 mysql_native_password 형식 요구(R9)입니다. Semgrep 4건은 1.3.0과 같습니다(같은 SHA1 줄 2건, P-256 키 크기 오탐, 비밀 참조 이름 로그 오탐). 고칠 실제 결함 0.",
+      "result": "Bandit 96건(13,743줄). 1.3.1의 69건에서 늘어난 것은 대부분 서버를 띄웠다 지우는 시험 도구(scripts/real_nodes.py, scripts/bench.py)의 프로세스 실행과 시험용 값입니다. SQL 문자열 조립(B608)은 53건으로 같고 상수와 인용 함수를 거친 값이라 오탐, SHA1 2건은 mysql_native_password 형식 요구(R9)입니다. Semgrep 5건: 1.3.1과 같은 4건과, 속도 재기 도구가 한 번 쓰고 버리는 RSA 키의 크기 1건. 고칠 실제 결함 0.",
       "gap": "ShellCheck는 다시 실행하지 않았습니다. 설치·실행 스크립트는 1.1.0과 같습니다. 정적 분석은 실행 경로의 논리 결함을 찾지 못하므로 독립 검토와 API 시험으로 보완했습니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.3.1/recheck.json"
+          "doc": "docs/evidence/20261227-1.4.0/recheck.json"
         }
       ],
       "related": []
@@ -96,8 +96,8 @@
       "area": "SCA",
       "name": "의존성 취약점",
       "status": "PASS",
-      "date": "2026-12-25",
-      "commit": "625b453",
+      "date": "2026-12-27",
+      "commit": "710f28b",
       "kind": "의존성",
       "tools": [
         {
@@ -106,11 +106,11 @@
         }
       ],
       "scope": "requirements.txt 고정 패키지, 개발 가상환경, 설치 스크립트가 격리 컨테이너에 만든 서비스 가상환경. 웹 UI는 외부 JavaScript 패키지·CDN이 없습니다.",
-      "result": "requirements.txt의 고정 패키지 9개에서 알려진 취약점 0(2026-12-25 조회). 의존성과 설치 스크립트는 1.1.0에서 바뀌지 않았습니다.",
+      "result": "requirements.txt의 고정 패키지에서 알려진 취약점 0(2026-12-27 조회). 실행에 쓰는 의존성은 그대로이고, 시험용으로 Hypothesis가 늘었습니다.",
       "gap": "설치 스크립트가 만드는 서비스 가상환경은 다시 만들지 않았습니다(1.1.0 결과 0건). OS 패키지(Python 3.10, OpenSSL, MariaDB, ProxySQL)는 대상 밖이며 설치 환경의 업데이트에 달려 있습니다. 해시 고정(--require-hashes)은 하지 않았습니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.3.1/recheck.json"
+          "doc": "docs/evidence/20261227-1.4.0/recheck.json"
         }
       ]
     },
@@ -120,8 +120,8 @@
       "area": "Secret Scanning",
       "name": "비밀정보 노출",
       "status": "PASS",
-      "date": "2026-12-25",
-      "commit": "625b453",
+      "date": "2026-12-27",
+      "commit": "710f28b",
       "kind": "저장소",
       "tools": [
         {
@@ -130,11 +130,11 @@
         }
       ],
       "scope": "공개 저장소의 Git 이력 전체(이 릴리스의 커밋 포함)와 작업 트리. 릴리스 도구의 누출 검사(실습 주소, 홈 폴더 경로, 개인키, 개인 메일 주소)도 함께 실행했습니다.",
-      "result": "실제 비밀 0. 탐지 5건은 모두 오탐: MariaDB·ProxySQL 공식 패키지 서명 키의 공개 지문과 시험에 쓰는 합성 문자열.",
+      "result": "Git 이력 모든 커밋에서 실제 비밀 0. 탐지 5건은 1.3.1과 같은 오탐: MariaDB·ProxySQL 공식 패키지 서명 키의 공개 지문과 시험에 쓰는 합성 문자열. 릴리스 도구의 누출 검사가 사설 주소, 전자 메일, 접근 토큰의 모양까지 넓어졌습니다.",
       "gap": "패턴 기반 탐지입니다. 사람이 만든 형식이 특이한 비밀은 놓칠 수 있어, 알려진 값 대조(D3)와 릴리스 파일 허용 목록·누출 검사(scripts/make_release.py)를 함께 씁니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.3.1/recheck.json"
+          "doc": "docs/evidence/20261227-1.4.0/recheck.json"
         }
       ]
     },
@@ -143,7 +143,7 @@
       "key": "dast",
       "area": "DAST",
       "name": "실행 중 웹·API 검사",
-      "status": "ACCEPTED RISK",
+      "status": "RETEST REQUIRED",
       "date": "2026-12-25",
       "commit": "625b453",
       "kind": "격리 네트워크·합성 데이터",
@@ -159,7 +159,7 @@
       ],
       "scope": "합성 데이터 Controller(수집기·스케줄러 켬)와 일회용 로컬 MariaDB 11.8.10 세 대를 별도 네트워크에서 실행하고, 관리자 세션으로 OpenAPI 74개 작업 가져오기 → 스파이더 → 수동·능동 스캔(최대 30분으로 두었고 3분 12초에 모두 끝남). SQL 콘솔 입력도 실제 서버에 닿게 했습니다. 로그아웃과 비밀번호 변경은 제외.",
       "result": "요청 30,825건에서 500 오류 0건, 예외 0건. 남은 경보: SQL 콘솔(/api/sql)의 SQL 주입 High 1건은 관리자가 SQL을 실행하라고 만든 입력이라 오탐, HSTS 미전송 Low는 위험 수용(R8), 타임스탬프 표시 Low는 의도한 값. 감사 로그에 콘솔의 값이 남은 기록 0(python -m dboc.audit_check로 확인).",
-      "gap": "작업의 승인처럼 대상 이름을 정확히 적어야 하는 흐름은 자동 스캔이 끝까지 가지 못했습니다. 인증 우회·권한 상승 같은 논리 결함은 자동 스캔보다 API 시험(10)이 근거입니다. 수동 침투 테스트는 하지 않았습니다.",
+      "gap": "1.4.0 코드로는 실행하지 않았습니다. 아래 결과는 1.3.1(625b453)의 것이고 그때의 판정은 ACCEPTED RISK였습니다. 작업의 승인처럼 대상 이름을 정확히 적어야 하는 흐름은 자동 스캔이 끝까지 가지 못했습니다. 인증 우회·권한 상승 같은 논리 결함은 자동 스캔보다 API 시험(10)이 근거입니다. 수동 침투 테스트는 하지 않았습니다.",
       "evidence": [
         {
           "doc": "docs/evidence/20261225-1.3.1/recheck.json"
@@ -171,7 +171,7 @@
       "key": "malware",
       "area": "Malware Scanning",
       "name": "악성코드 검사",
-      "status": "PASS",
+      "status": "RETEST REQUIRED",
       "date": "2026-12-25",
       "commit": "625b453",
       "kind": "파일",
@@ -183,7 +183,7 @@
       ],
       "scope": "릴리스에 들어갈 파일 전체와 개발 가상환경.",
       "result": "4,416개 파일 감염 0(시그니처 daily 28221). 같은 실행에서 표준 시험 파일(EICAR)은 탐지됐습니다.",
-      "gap": "서명 기반 검사입니다. 알려지지 않은 악성코드는 행위 분석(07)과 의존성 검사(02)로 보완합니다. 설치 스크립트가 만드는 서비스 트리(/opt/dboc)는 이번에 만들지 않아 검사하지 않았습니다.",
+      "gap": "1.4.0 코드로는 실행하지 않았습니다. 아래 결과는 1.3.1(625b453)의 것이고 그때의 판정은 PASS였습니다. 서명 기반 검사입니다. 알려지지 않은 악성코드는 행위 분석(07)과 의존성 검사(02)로 보완합니다. 설치 스크립트가 만드는 서비스 트리(/opt/dboc)는 이번에 만들지 않아 검사하지 않았습니다.",
       "evidence": [
         {
           "doc": "docs/evidence/20261225-1.3.1/recheck.json"
@@ -195,7 +195,7 @@
       "key": "network",
       "area": "Network Analysis",
       "name": "네트워크 통신 분석",
-      "status": "PASS",
+      "status": "RETEST REQUIRED",
       "date": "2026-12-25",
       "commit": "625b453",
       "kind": "격리 네트워크",
@@ -215,7 +215,7 @@
       ],
       "scope": "별도 네트워크에서 Controller가 실행되는 동안(수집기·스케줄러, 화면 24개 열기, SSH 호스트 키 조회, SQL 콘솔 실행과 취소, 백업·복원 검증·복원, ZAP 능동 스캔) 모든 인터페이스의 패킷과 connect 호출, 브라우저 요청을 기록.",
       "result": "밖으로 나간 연결은 등록한 합성 서버의 SSH 22번뿐(일부러 실행한 호스트 키 조회). DNS·외부 HTTP·텔레메트리 0. 웹 UI가 다른 출처로 보낸 요청 0(446개 요청 모두 같은 Controller). ZAP 스캔 동안 밖으로 나간 연결 0.",
-      "gap": "배포 작업이 노드에서 여는 공식 저장소 연결과 ProxySQL 6032 연결은 이번에 관찰하지 못했습니다(4차 실노드 기록에는 있음).",
+      "gap": "1.4.0 코드로는 실행하지 않았습니다. 아래 결과는 1.3.1(625b453)의 것이고 그때의 판정은 PASS였습니다. 배포 작업이 노드에서 여는 공식 저장소 연결과 ProxySQL 6032 연결은 이번에 관찰하지 못했습니다(4차 실노드 기록에는 있음).",
       "evidence": [
         {
           "doc": "docs/evidence/20261225-1.3.1/recheck.json"
@@ -227,7 +227,7 @@
       "key": "behavior",
       "area": "Behavior Analysis",
       "name": "프로세스·파일 행위 분석",
-      "status": "PASS",
+      "status": "RETEST REQUIRED",
       "date": "2026-12-25",
       "commit": "625b453",
       "kind": "격리 네트워크",
@@ -239,7 +239,7 @@
       ],
       "scope": "Controller 서버와 하위 프로세스의 프로세스 실행, 파일 쓰기·이름 변경·삭제·권한 변경, 소켓 연결(화면 24개, SSH 조회, SQL 콘솔 실행과 취소, 백업·복원 검증·복원. ZAP 구간은 제외).",
       "result": "실행한 프로그램은 서버 자신과, asyncssh가 선택적 암호 라이브러리를 찾는 ldconfig뿐. 파일 쓰기는 데이터 폴더(백업 포함)와 /dev/null뿐. 연결은 로컬 DB와 그 서버의 SSH, 합성 서버의 SSH뿐입니다.",
-      "gap": "SSH로 서버에서 실행되는 원격 명령은 이 기록에 들어 있지 않습니다. 원격 명령은 고정 템플릿과 인용을 단위 테스트로 확인합니다.",
+      "gap": "1.4.0 코드로는 실행하지 않았습니다. 아래 결과는 1.3.1(625b453)의 것이고 그때의 판정은 PASS였습니다. SSH로 서버에서 실행되는 원격 명령은 이 기록에 들어 있지 않습니다. 원격 명령은 고정 템플릿과 인용을 단위 테스트로 확인합니다.",
       "evidence": [
         {
           "doc": "docs/evidence/20261225-1.3.1/recheck.json"
@@ -252,8 +252,8 @@
       "area": "Integrity Check",
       "name": "무결성 검사",
       "status": "PASS",
-      "date": "2026-12-25",
-      "commit": "625b453",
+      "date": "2026-12-27",
+      "commit": "710f28b",
       "kind": "파일",
       "tools": [
         {
@@ -270,7 +270,7 @@
       "gap": "코드 서명(서명된 태그·릴리스)은 하지 않았습니다. SHA-256 목록은 저장소와 같은 곳에서 받으므로 변조 탐지가 아니라 전송·복사 오류 확인용입니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.3.1/recheck.json"
+          "doc": "docs/evidence/20261227-1.4.0/recheck.json"
         }
       ]
     },
@@ -280,8 +280,8 @@
       "area": "Input Validation",
       "name": "입력·명령·경로 검증",
       "status": "PASS",
-      "date": "2026-12-25",
-      "commit": "625b453",
+      "date": "2026-12-27",
+      "commit": "710f28b",
       "kind": "API 시험",
       "tools": [
         {
@@ -291,18 +291,14 @@
         {
           "name": "FastAPI TestClient",
           "version": "0.162.5"
-        },
-        {
-          "name": "OWASP ZAP",
-          "version": "2.17.1"
         }
       ],
       "scope": "API 요청 모델(사용자·비밀번호·서버 등록·포트), SQL 콘솔 문장 검사(다중 문장, 닫히지 않은 따옴표, INTO OUTFILE, 실행형 주석, 읽기 모드 쓰기), 식별자·이름, 정적 파일 경로, 로그인 SQL 페이로드, ZAP 퍼징.",
-      "result": "API 경계 시험, SQL 콘솔 판별 시험, DB 서버의 답을 입력으로 다루는 시험(형식이 틀린 답, 끝없는 답, 다른 인증서), 덤프에 넣은 명령을 따르지 않는 시험 통과(전체 1,134개에 포함). 콘솔은 MariaDB의 주석·따옴표 규칙으로 문장 수를 세고, 읽기 모드의 쓰기·다중 문장·실행형 주석을 거절합니다. 자동 퍼징(ZAP) 요청 30,825건에서 500 오류와 예외가 없었습니다.",
+      "result": "API 경계 시험, SQL 콘솔 판별 시험, DB 서버의 답을 입력으로 다루는 시험, 덤프에 넣은 명령을 따르지 않는 시험 통과(전체 1,268개에 포함). 자동 퍼징(ZAP)은 1.4.0에서 하지 않았습니다. 마지막 결과는 1.3.1의 요청 30,825건에서 500 오류 0건입니다.",
       "gap": "원격 명령 템플릿 인자와 백업 경로는 단위 테스트로만 확인했고 실제 노드에서 주입 시험을 하지 않았습니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.3.1/recheck.json"
+          "doc": "docs/evidence/20261227-1.4.0/recheck.json"
         }
       ]
     },
@@ -312,8 +308,8 @@
       "area": "Access Control",
       "name": "인증·인가·권한 통제",
       "status": "PASS",
-      "date": "2026-12-25",
-      "commit": "625b453",
+      "date": "2026-12-27",
+      "commit": "710f28b",
       "kind": "API 시험",
       "tools": [
         {
@@ -326,11 +322,11 @@
         }
       ],
       "scope": "모든 API 경로를 로그인 없이(401), X-DBOC 헤더 없이(403), 역할별(관리자·운영자·강사·학습자) 호출하는 행렬, 세션 쿠키 속성, 로그아웃·비밀번호 변경 후 세션 폐기, 최초 설정 1회, 로그인 시도 제한, 미등록 계정 해시 비용.",
-      "result": "접근 통제·입력 시험 34개 통과. 모든 API 경로의 로그인·역할·X-DBOC 헤더 행렬 시험이 통과합니다. 1.3.1에서 늘어난 경로는 없습니다.",
+      "result": "모든 API 경로의 로그인·역할·X-DBOC 헤더 행렬 시험이 통과합니다. 1.4.0에서 고친 것: 운영자가 관리자 작업을 승인하거나 취소하지 못함, 관찰용으로 가져온 DB의 계정을 다른 역할이 빌리지 못함, 비밀번호 변경의 현재 비밀번호 추측 제한(SF-44).",
       "gap": "시도 제한은 Controller 메모리에 있어 재시작하면 초기화되고, SSH 포워딩으로 접속하면 모든 사용자가 같은 주소로 보입니다(R10). 외부 인증(SSO·MFA)은 없습니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261225-1.3.1/recheck.json"
+          "doc": "docs/evidence/20261227-1.4.0/recheck.json"
         }
       ]
     }
@@ -1312,6 +1308,195 @@
           "doc": "docs/LESSONS.md"
         }
       ]
+    },
+    {
+      "found_on": "2026-12-27",
+      "id": "SF-39",
+      "title": "쓰기를 받는 서버가 있는데 역할 전환이 하나를 더 열거나 둘인 채 성공으로 끝남",
+      "severity": "High",
+      "found_by": "모델 시험 (1.4.0 준비)",
+      "state": "fixed",
+      "fixed_in": "d5b10cf",
+      "risk": "교대는 지금의 Primary와 후보만 봐서, 다른 서버가 쓰기를 받고 있어도 새 서버를 열었습니다. Failover는 도중에 옛 Primary가 돌아와도 성공으로 적었고, 격리한 서버가 돌아오면 사람이 볼 때까지 둘 다 쓰기를 받았습니다. 두 서버의 자료가 갈라질 수 있습니다.",
+      "fix": "계획할 때, 시작할 때, 승격 직전에 모든 구성원에게 묻고 하나라도 쓰기를 받으면 열지 않습니다. DBOC가 격리한 서버가 돌아오면 그 작업이나 다음 수집에서 닫습니다. 묻지 못한 서버는 계획에 이름을 적습니다.",
+      "retest": "tests/test_second_writers.py, tests/test_role_model.py. 일회용 MariaDB 11.8.10에서 다른 쓰기 서버가 있으면 거절, 돌아온 서버는 3.25초 뒤에 닫힘.",
+      "residual": "네트워크가 끊긴 채 살아 있는 서버의 쓰기는 막지 못합니다. DBOC 밖에서 연 서버는 경보만 냅니다. 실노드에서는 확인하지 않았습니다.",
+      "evidence": [
+        {
+          "doc": "docs/LESSONS.md"
+        },
+        {
+          "doc": "docs/VERIFICATION.md"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-27",
+      "id": "SF-40",
+      "title": "멈췄다가 다시 움직인 옛 Primary가 새 Primary와 함께 쓰기를 받음",
+      "severity": "High",
+      "found_by": "일회용 MariaDB로 재현 (1.4.0 준비)",
+      "state": "fixed",
+      "fixed_in": "01a69c9",
+      "risk": "답하지 않지만 살아 있는 MariaDB를 두고 Failover가 성공으로 끝났습니다. 그 서버가 다시 움직이면 쓰기를 이어서 받아 자료가 갈라집니다.",
+      "fix": "SSH가 되면 설정 파일을 읽기 전용으로 바꾸고, 후보가 받은 쓰기를 모두 적용한 뒤 옛 Primary의 MariaDB를 멈춥니다. 멈춘 것을 확인하지 못하면 승격하지 않습니다.",
+      "retest": "tests/test_hung_primary.py. 일회용 MariaDB 11.8.10을 SIGSTOP으로 얼려 1.3.2는 둘 다 쓰기(4.5초 동안 180건 갈라짐), 고친 뒤 0초, 0건.",
+      "residual": "SSH도 되지 않는 서버는 멈출 수 없습니다. 진짜 systemd와 실노드에서는 확인하지 않았습니다.",
+      "evidence": [
+        {
+          "doc": "docs/LESSONS.md"
+        },
+        {
+          "doc": "docs/VERIFICATION.md"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-27",
+      "id": "SF-41",
+      "title": "승인한 뒤에 바뀐 상황을 보지 않고 실행함",
+      "severity": "High",
+      "found_by": "모델 시험 (1.4.0 준비)",
+      "state": "fixed",
+      "fixed_in": "2f885ec",
+      "risk": "역할이 두 번 바뀌어 제자리로 오면 그 전에 세운 계획이 실행됐습니다. 계획 뒤에 설정 파일이 바뀐 Replica를 다시 시작해 두 번째 쓰기 서버를 열거나, 재합류가 하나 남은 쓰기 서버를 닫을 수 있었습니다.",
+      "fix": "역할이 바뀐 횟수를 함께 세고, 열거나 닫거나 시작하기 직전에 설정 파일과 쓰기 상태를 다시 봅니다. 옛 Primary의 파일을 닫지 못하면 한 번 더 하고, 그래도 안 되면 할 일을 적습니다.",
+      "retest": "tests/test_role_model.py, tests/test_second_writers.py, tests/stories의 이야기 13개.",
+      "residual": "마지막 확인과 실행 사이의 몇 초는 남습니다. 실노드에서는 확인하지 않았습니다.",
+      "evidence": [
+        {
+          "doc": "docs/LESSONS.md"
+        },
+        {
+          "doc": "docs/VERIFICATION.md"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-25",
+      "id": "SF-42",
+      "title": "비교하지 못한 백업을 '검증됨'으로 적음",
+      "severity": "Medium",
+      "found_by": "코드 검토",
+      "state": "fixed",
+      "fixed_in": "0f57a3d",
+      "risk": "쓰기를 받던 서버의 백업처럼 비교할 기준이 없거나 목록을 읽지 못하면 틀린 것이 0개라 '검증됨'이 됐습니다. 시스템 버전 테이블은 비교하지 않고도 모두 일치한다고 적었습니다.",
+      "fix": "검증됨, 적재만 확인, 검증 실패로 나누고 비교하지 못한 테이블의 이름을 적습니다. 올릴 때 옛 기록도 고칩니다.",
+      "retest": "tests/test_backup_truth.py. 1.3.2의 기록 세 개로 올려 비교하지 않은 두 개가 바뀜.",
+      "residual": "시스템 버전 테이블의 내용은 비교하지 않습니다.",
+      "evidence": [
+        {
+          "doc": "docs/LESSONS.md"
+        },
+        {
+          "doc": "docs/VERIFICATION.md"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-25",
+      "id": "SF-43",
+      "title": "앱 사용자를 지워도 연결이 남고, 닿지 못한 서버를 말하지 않음",
+      "severity": "Medium",
+      "found_by": "코드 검토, 일회용 MariaDB",
+      "state": "fixed",
+      "fixed_in": "e5731d4",
+      "risk": "DROP USER는 이미 붙어 있는 연결을 끊지 않습니다. 지운 사용자가 연결을 끊을 때까지 자료를 읽고 쓸 수 있었습니다.",
+      "fix": "KILL USER로 연결을 끊고, 닿지 못한 서버가 있으면 이름을 대며 실패로 끝냅니다. 재구성이 그 사용자를 되살리지 않습니다.",
+      "retest": "tests/test_app_users.py. MariaDB 11.8.10에서 확인.",
+      "residual": "닿지 못한 서버는 다시 실행해야 합니다.",
+      "evidence": [
+        {
+          "doc": "docs/LESSONS.md"
+        },
+        {
+          "doc": "docs/VERIFICATION.md"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-25",
+      "id": "SF-44",
+      "title": "낮은 역할이 높은 권한을 빌릴 수 있음",
+      "severity": "Medium",
+      "found_by": "코드 검토",
+      "state": "fixed",
+      "fixed_in": "e5731d4",
+      "risk": "학습자 역할이 관찰용으로 가져온 DB의 계정으로 SQL을 실행하고, 운영자가 관리자 작업을 승인할 수 있었습니다. 훔친 세션으로 현재 비밀번호를 끝없이 추측할 수 있었습니다.",
+      "fix": "가져온 계정은 수집에만 쓰고, 만들 때와 승인할 때 같은 권한 목록을 봅니다. 비밀번호 변경에도 시도 제한을 둡니다.",
+      "retest": "tests/test_known_gaps.py.",
+      "residual": "시도 제한은 메모리에 있어 다시 시작하면 풀립니다(R10).",
+      "evidence": [
+        {
+          "doc": "docs/LESSONS.md"
+        },
+        {
+          "doc": "docs/VERIFICATION.md"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-25",
+      "id": "SF-45",
+      "title": "작업 로그에 일부 인증 방식의 비밀번호 해시가 남음",
+      "severity": "Low",
+      "found_by": "코드 검토",
+      "state": "fixed",
+      "fixed_in": "e5731d4",
+      "risk": "mysql_native_password 모양이 아닌 해시는 가리지 않아 작업 로그를 보는 사람이 오프라인으로 추측할 수 있었습니다.",
+      "fix": "IDENTIFIED BY/VIA/WITH 뒤에서 비밀번호가 오는 자리의 값을 모두 가립니다.",
+      "retest": "tests/test_known_gaps.py.",
+      "residual": "1.3.2까지의 작업 로그는 고쳐 쓰지 않습니다.",
+      "evidence": [
+        {
+          "doc": "docs/LESSONS.md"
+        },
+        {
+          "doc": "docs/VERIFICATION.md"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-27",
+      "id": "SF-46",
+      "title": "같은 데이터 폴더로 DBOC 두 개가 함께 실행됨",
+      "severity": "Medium",
+      "found_by": "시험으로 재현",
+      "state": "fixed",
+      "fixed_in": "b8b080d",
+      "risk": "두 번째가 첫 번째의 진행 중인 작업을 중단으로 바꾸고, 승인 하나가 두 번 실행될 수 있었습니다.",
+      "fix": "데이터 폴더를 잠가 두 번째는 시작하지 않습니다. 승인은 행을 실제로 바꾼 하나만 유효합니다.",
+      "retest": "tests/test_one_controller.py, 실제 프로세스 둘.",
+      "residual": "파일 잠금이 없는 파일 시스템에서는 서버 로그에 경고만 남깁니다.",
+      "evidence": [
+        {
+          "doc": "docs/LESSONS.md"
+        },
+        {
+          "doc": "docs/VERIFICATION.md"
+        }
+      ]
+    },
+    {
+      "found_on": "2026-12-27",
+      "id": "SF-47",
+      "title": "ProxySQL의 설정만 보고 실제 라우팅을 보지 않음",
+      "severity": "High",
+      "found_by": "모델 시험, ProxySQL 3.0.9로 확인",
+      "state": "fixed",
+      "fixed_in": "d9a1c3f",
+      "risk": "DBOC가 설정(MEMORY)을 고친 뒤 올리기(RUNTIME) 전에 끝나면, 다음 작업은 이미 막혔다고 믿었습니다. 앱의 쓰기가 격리한 서버로 계속 가거나 아무 데도 가지 않을 수 있었습니다.",
+      "fix": "MEMORY와 RUNTIME을 함께 읽고 다르면 다시 올립니다. 새 Primary를 따라온 것을 확인하지 못하면 작업에 할 일을 적습니다.",
+      "retest": "tests/test_second_writers.py.",
+      "residual": "ProxySQL이 실제 앱의 연결을 옮기는 것은 확인하지 않았습니다.",
+      "evidence": [
+        {
+          "doc": "docs/LESSONS.md"
+        },
+        {
+          "doc": "docs/VERIFICATION.md"
+        }
+      ]
     }
   ],
   "residual_risks": [
@@ -1367,7 +1552,7 @@
     },
     {
       "id": "R11",
-      "text": "1.1과 1.2에서 바뀐 코드는 실제 DB 노드에서 검증하지 않았습니다. 1.1은 단위·API 테스트와 격리 환경으로, 1.2(역할 전환, 격리, 예약 백업, 복원, SQL 콘솔, 화면)는 대역 노드로만 확인했습니다. 1.2.1의 SQL 콘솔과 1.2.2의 인증서 확인, 1.2.3의 복제 비밀번호 보호, 1.3.0의 백업·복원 명령, 1.3.1의 배포와 덤프 확인은 일회용 로컬 MariaDB에서도 확인했지만 실노드는 아닙니다. 쓰기 노드가 둘이 될 수 있는 남은 경우와 실노드에서 확인할 것은 docs/TO_VERIFY.md에 있습니다.",
+      "text": "1.1과 1.2에서 바뀐 코드는 실제 DB 노드에서 검증하지 않았습니다. 1.1은 단위·API 테스트와 격리 환경으로, 1.2(역할 전환, 격리, 예약 백업, 복원, SQL 콘솔, 화면)는 대역 노드로만 확인했습니다. 1.2.1의 SQL 콘솔과 1.2.2의 인증서 확인, 1.2.3의 복제 비밀번호 보호, 1.3.0의 백업·복원 명령, 1.3.1의 배포와 덤프 확인, 1.4.0의 역할 전환은 일회용 로컬 MariaDB에서도 확인했지만 실노드는 아닙니다. 쓰기 노드가 둘이 될 수 있는 남은 경우와 실노드에서 확인할 것은 docs/TO_VERIFY.md에 있습니다.",
       "doc": "docs/TO_VERIFY.md"
     },
     {
@@ -1396,14 +1581,14 @@
       "id": "T1",
       "name": "단위·API 테스트 (L0)",
       "kind": "L0",
-      "date": "2026-12-25",
-      "commit": "625b453",
+      "date": "2026-12-27",
+      "commit": "710f28b",
       "tools": "pytest 9.2.0, Python 3.10.12",
-      "result": "1134 / 1134 통과. 1.3.0의 1077개에서 늘어난 시험은 배포의 SQL이 가는 DB, 덤프에서 빠진 것, 라이선스 파일입니다.",
+      "result": "1268 / 1268 통과. 1.3.2의 1134개에서 늘어난 시험은 장애를 겹친 모델 시험, 두 번째 쓰기 서버, 멈춘 Primary, 백업의 판정, 앱 사용자, 함께 도는 DBOC입니다.",
       "scope": "Job Engine, 원격 명령·SQL 인용, SQL 콘솔 판별, 비밀 저장소, 감사 로그, 디자인 자산 무결성, 스크립트 가드, API 접근 통제·입력 검증(23개), 서버·클러스터·접속 계층 등록 해제(35개: 순서, 이력 보존, id 재사용, 취소·재등록, 원격 접속 없음). 실노드와 무관. 1.2에서 더한 시험은 대역 노드(tests/fakes.py)로 Controller의 판단을 확인하며, MariaDB·ProxySQL의 실제 동작은 증명하지 않습니다.",
       "evidence": [
         {
-          "doc": "docs/evidence/20261224/recheck.json"
+          "doc": "docs/evidence/20261227-1.4.0/recheck.json"
         }
       ]
     },
@@ -1608,6 +1793,24 @@
         },
         {
           "doc": "docs/TO_VERIFY.md"
+        }
+      ]
+    },
+    {
+      "id": "T14",
+      "name": "장애를 겹친 모델 시험과 진짜 MariaDB 장면",
+      "kind": "모의 검증, 일회용 로컬 MariaDB",
+      "date": "2026-12-27",
+      "commit": "710f28b",
+      "tools": "Hypothesis 6.168.5, MariaDB 11.8.10",
+      "result": "모델: 발행한 제품 코드로 20분, 이야기 31,591개에서 규칙이 깨진 것 0. 장면 10개: 얼어붙었다 녹은 옛 Primary와 함께 쓰기를 받은 시간 0초(1.3.2는 재는 4.5초 내내), 다른 쓰기 서버가 있으면 교대를 거절, 끊겼다 돌아온 옛 Primary는 3.25초 뒤에 닫힘. 끊긴 동안 받은 1,976건은 옛 Primary에만 남음",
+      "scope": "한 VM 안에 시험 동안만 띄운 서버. systemd와 sudo는 흉내 낸 것이라 실노드 검증이 아님. 깨지지 않은 것은 찾지 못했다는 뜻이며 없다는 증명이 아님.",
+      "evidence": [
+        {
+          "doc": "docs/evidence/20261227-1.4.0/real-nodes.json"
+        },
+        {
+          "doc": "docs/VERIFICATION.md"
         }
       ]
     }

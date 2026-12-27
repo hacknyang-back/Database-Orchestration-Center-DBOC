@@ -222,7 +222,7 @@ CREATE TABLE IF NOT EXISTS backups (
   size INTEGER,
   gtid TEXT,
   manifest_json TEXT,
-  verify_status TEXT NOT NULL DEFAULT 'unverified',   -- unverified | verified | failed
+  verify_status TEXT NOT NULL DEFAULT 'unverified',   -- unverified | loaded (contents not compared) | verified | failed
   verified_at REAL,
   verify_detail TEXT,
   job_id INTEGER,
@@ -322,6 +322,9 @@ class Database:
                 have = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
                 if col not in have:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+            # up to 1.3.2 a backup was called verified although nothing had been compared, or not every table
+            self._conn.execute("UPDATE backups SET verify_status='loaded' WHERE verify_status='verified' AND json_valid(verify_detail) "
+                               "AND COALESCE(json_extract(verify_detail, '$.checksum_compared'), 0)<MAX(1, COALESCE(json_extract(verify_detail, '$.tables_restored'), 1))")
         try:
             path.chmod(0o600)
         except OSError:

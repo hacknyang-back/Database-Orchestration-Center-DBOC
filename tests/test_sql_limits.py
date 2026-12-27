@@ -78,7 +78,7 @@ class Server:
                 self.heard.append(sql)
                 a = next((v for k, v in self.answers.items() if sql.startswith(k)), None)
                 if a is None and "PROCESSLIST" in sql:
-                    a = result(b"\x041000\x0a10.1.1.1:5", cols=2)
+                    a = result(b"\x041000\x0a10.0.0.1:5", cols=2)
                 if callable(a):
                     a(self, s)
                 else:

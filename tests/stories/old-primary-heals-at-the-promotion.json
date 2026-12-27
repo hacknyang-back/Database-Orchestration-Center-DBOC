@@ -1,0 +1,25 @@
+{
+ "broke": "1.3.2: failover 'verified' with two servers accepting writes, one replica on the wrong side",
+ "story": [
+  [
+   "island",
+   "db-01"
+  ],
+  [
+   "job",
+   "failover-named",
+   "db-02",
+   [
+    [
+     34,
+     "heal",
+     "db-01"
+    ],
+    [
+     3,
+     "late"
+    ]
+   ]
+  ]
+ ]
+}

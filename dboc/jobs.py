@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+import re
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -31,7 +32,11 @@ log = logging.getLogger("dboc.jobs")
 
 ACTIVE = ("queued", "running", "verifying")
 FINISH_RETRY_S = 30.0
-_HASH_RE = __import__("re").compile(r"(PASSWORD\s+)'\*?[0-9A-Fa-f]{40}'")
+# Password hashes are as good as passwords for whoever guesses offline: the 41 characters of mysql_native_password anywhere in quotes, and whatever text follows
+# IDENTIFIED BY / VIA ... USING / WITH ... AS (SHOW GRANTS says it so), whichever plugin it is for.
+_NATIVE_RE = re.compile(r"""(['"])\*?[0-9A-Fa-f]{40}\1""")
+_IDENTIFIED_RE = re.compile(r"IDENTIFIED\s+(?:BY|VIA|WITH)\b[^\n;]*", re.I)
+_SECRET_TEXT_RE = re.compile(r"""\b(BY|USING|AS|PASSWORD)(\s*\(?\s*)(?:'[^']*'|"[^"]*")""", re.I)
 FINAL = ("succeeded", "failed", "cancelled", "interrupted")
 
 
@@ -109,7 +114,8 @@ class JobContext:
         for s in self._secrets:
             msg = msg.replace(s, "******")
         # Password hashes (e.g. SHOW GRANTS output) are secret-equivalent for offline cracking.
-        return _HASH_RE.sub(r"\1'******'", msg)
+        msg = _IDENTIFIED_RE.sub(lambda m: _SECRET_TEXT_RE.sub(r"\1\2'******'", m[0]), msg)
+        return _NATIVE_RE.sub("'******'", msg)
 
     def log(self, level: str, message: str) -> None:
         """Never raises: a log line that cannot be stored (full disk) must not stop the remote command that follows it,
@@ -289,8 +295,9 @@ class JobEngine:
             host = self.db.one("SELECT name FROM hosts WHERE id=?", (job["host_id"],))
             if (confirm or "").strip() != host["name"]:
                 raise PlanBlocked("확인을 위해 대상 호스트 이름을 정확히 입력해야 합니다.")
-        self.db.execute("UPDATE jobs SET status='queued', approved_by=?, approved_at=? WHERE id=? AND status='awaiting-approval'",
-                        (actor, time.time(), job_id))
+        if not self.db.execute("UPDATE jobs SET status='queued', approved_by=?, approved_at=? WHERE id=? AND status='awaiting-approval'",
+                               (actor, time.time(), job_id)).rowcount:
+            raise PlanBlocked("이 작업은 방금 다른 곳에서 승인되었거나 취소되었습니다.")
         self.db.audit(actor, "job.approve", f"job#{job_id}", {"type": job["type"]})
         self._start(job_id, self._params(job_id))
 
@@ -445,7 +452,8 @@ ROLES_CHANGED = "계획을 만든 뒤 역할이 바뀌었습니다. 아무것도
 def _roles(db) -> dict[int, dict]:
     """What a plan relies on, per cluster: the primary, each member's role, and whether a promotion with an unknown result makes them doubtful."""
     from .mariadb.replication import open_promotion
-    out = {c["id"]: {"primary": c["p"], "roles": {}, "open": (open_promotion(db, c["id"]) or {}).get("id")} for c in db.all("SELECT id, json_extract(desired_json, '$.primary_service_id') AS p FROM clusters")}
+    out = {c["id"]: {"primary": c["p"], "roles": {}, "open": (open_promotion(db, c["id"]) or {}).get("id"), "changes": c["n"] or 0}
+           for c in db.all("SELECT id, json_extract(desired_json, '$.primary_service_id') AS p, json_extract(desired_json, '$.role_changes') AS n FROM clusters")}
     for s in db.all("SELECT id, cluster_id, json_extract(desired_json, '$.role') AS role FROM services"):
         if s["cluster_id"] in out:
             out[s["cluster_id"]]["roles"][str(s["id"])] = s["role"]
@@ -473,8 +481,11 @@ def _roles_changed(db, plan: dict) -> list[str]:
     if now.get("open") and now["open"] != was.get("open"):
         cand = (jloads(db.one("SELECT params_json FROM jobs WHERE id=?", (now["open"],))["params_json"], {}) or {}).get("candidate_service_id")
         out.append(f"작업 #{now['open']}이 {label(cand)}에 보낸 승격의 결과가 확인되지 않았습니다 — {label(cand)}가 쓰기를 받고 있을 수 있습니다")
-    return out + [f"{label(i)}: {was['roles'].get(i) or '없음'} → {now['roles'].get(i) or '없음'}"
-                  for i in sorted({*was["roles"], *now["roles"]}, key=int) if was["roles"].get(i) != now["roles"].get(i)]
+    out += [f"{label(i)}: {was['roles'].get(i) or '없음'} → {now['roles'].get(i) or '없음'}"
+            for i in sorted({*was["roles"], *now["roles"]}, key=int) if was["roles"].get(i) != now["roles"].get(i)]
+    if not out and "changes" in was and was["changes"] != now.get("changes"):       # there and back again: what the plan read from the servers is from before
+        out.append(f"계획한 뒤에 역할 전환이나 재합류가 {now['changes'] - was['changes']}번 있었습니다(지금 역할은 그때와 같음)")
+    return out
 
 
 def _public_params(params: dict) -> dict:

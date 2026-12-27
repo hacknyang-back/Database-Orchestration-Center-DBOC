@@ -1,0 +1,22 @@
+{
+ "broke": "1.3.2: the undo opened db-01 while db-02 was open and out of reach",
+ "story": [
+  [
+   "by-hand",
+   "db-02",
+   "off"
+  ],
+  [
+   "job",
+   "switchover",
+   "db-03",
+   [
+    [
+     13,
+     "blind",
+     "db-02"
+    ]
+   ]
+  ]
+ ]
+}

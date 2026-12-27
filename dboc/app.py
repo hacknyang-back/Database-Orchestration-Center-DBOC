@@ -2,8 +2,11 @@
 
 import asyncio
 import collections
+import errno
+import fcntl
 import logging
 import mimetypes
+import os
 import re
 import time
 import traceback
@@ -82,12 +85,36 @@ def build_services(s: Settings) -> Services:
     return Services(s, db, secrets, auth, ssh, jobs, collector, Scheduler(db, jobs), trust)
 
 
+LOCK_WAIT_S = 10        # a restart: the one before may still be closing
+
+
+async def _only_one(s: Settings):
+    """Holds <data>/controller.lock while this Controller runs (the kernel lets go of it when the process ends, however that happens). A second one on the same data
+    would mark the jobs that the first one is running as cut off, and both could run the same approval."""
+    s.data_dir.mkdir(parents=True, exist_ok=True)
+    f = os.open(s.data_dir / "controller.lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    end = time.monotonic() + LOCK_WAIT_S
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError as e:
+            if e.errno not in (errno.EWOULDBLOCK, errno.EACCES):        # a file system without locks: say so and go on, as every version before did
+                log.warning("no lock on %s (%s): make sure that only one Controller uses this data", s.data_dir, e)
+                return f
+            if time.monotonic() > end:
+                os.close(f)
+                raise RuntimeError(f"이 데이터 폴더를 쓰는 DBOC가 이미 실행 중입니다: {s.data_dir}. 둘이 함께 쓰면 같은 작업이 두 번 실행될 수 있어 시작하지 않습니다. 먼저 실행한 것을 멈춘 뒤 다시 시작하세요.") from None
+        await asyncio.sleep(0.1)
+
+
 def create_app(s: Settings | None = None, start_background: bool = True) -> FastAPI:
     s = s or default_settings
     svc = build_services(s)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        app.state.lock = await _only_one(s)
         n = svc.jobs.recover_after_restart()
         if n:
             log.warning("%d job(s) marked interrupted after restart", n)
@@ -98,6 +125,9 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         if start_background:
             await svc.collector.stop()
             await svc.scheduler.stop()
+        if not svc.jobs._tasks:             # with one still at work the end of this process lets go of it, not before
+            os.close(app.state.lock)
+            app.state.lock = None
 
     app = FastAPI(title="HackNyang DBOC", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.svc = svc
@@ -157,6 +187,11 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
     ADMIN_JOB_TYPES = {"galera-create", "galera-recover", "galera-resync", "galera-revert", "proxy-configure", "proxy-deploy",
                        "proxy-user", "restore"}
 
+    def own_kind(job_id: int, u: dict) -> None:
+        j = svc.db.one("SELECT type FROM jobs WHERE id=?", (job_id,))
+        if j and j["type"] in ADMIN_JOB_TYPES and u["role"] != "admin":
+            raise HTTPException(403, "이 작업 유형은 관리자만 승인·취소할 수 있습니다")
+
     async def create_job(job_type: str, params: dict, actor: str) -> dict:
         try:
             jid = await svc.jobs.create(job_type, params, actor)
@@ -174,6 +209,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         j = svc.db.one("SELECT j.*, h.name AS host_name FROM jobs j LEFT JOIN hosts h ON h.id=j.host_id WHERE j.id=?", (jid,))
         if not j:
             raise HTTPException(404, "작업 없음")
+        j["admin_only"] = j["type"] in ADMIN_JOB_TYPES
         j["params"] = jloads(j.pop("params_json"), {})
         j["plan"] = jloads(j.pop("plan_json"), {})
         j["result"] = jloads(j.pop("result_json"), {})
@@ -246,8 +282,13 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
     def change_password(b: PwChange, u: dict = Depends(user)):
         from .auth import hash_password, verify_password
         row = svc.db.one("SELECT pw_hash FROM users WHERE id=?", (u["id"],))
+        mine = f"signed in #{u['id']}"         # counted apart from the sign-ins: a borrowed session must not guess on, nor lock the sign-in
+        if wait := svc.auth.throttle.begin(mine, u["username"]):
+            raise HTTPException(429, f"현재 비밀번호가 여러 번 틀려 잠시 막았습니다. {wait}초 뒤에 다시 시도하세요.", headers={"Retry-After": str(wait)})
         if not verify_password(b.current_password, row["pw_hash"]):
+            svc.db.audit(u["username"], "user.password-change-failed", u["username"])
             raise HTTPException(403, "현재 비밀번호가 올바르지 않습니다")
+        svc.auth.throttle.succeeded(mine, u["username"])
         err = validate_new_password(b.new_password)
         if err:
             raise HTTPException(400, err)
@@ -444,7 +485,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
         svc.db.execute("UPDATE hosts SET hostkey_type=?, hostkey_fingerprint=?, hostkey_public=?, hostkey_trusted_at=? WHERE id=?",
                        (k["type"], k["fingerprint"], k["public"], time.time(), host_id))
         if h["state"] == "fenced":
-            set_host_state(svc.db, host_id, "registered", "호스트 키 재신뢰 (관리자)")
+            set_host_state(svc.db, host_id, "registered", f"호스트 키 재신뢰 ({u['username']})")
         svc.db.audit(u["username"], "host.hostkey-trust", h["name"], {"fingerprint": k["fingerprint"], "type": k["type"]})
         return public_host(host_or_404(host_id))
 
@@ -549,6 +590,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
 
     @app.post("/api/jobs/{job_id}/approve")
     async def approve(job_id: int, b: Approve, u: dict = Depends(changer)):
+        own_kind(job_id, u)
         try:
             svc.jobs.approve(job_id, u["username"], b.confirm)
         except KeyError:
@@ -559,6 +601,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
 
     @app.post("/api/jobs/{job_id}/cancel")
     async def cancel(job_id: int, u: dict = Depends(changer)):
+        own_kind(job_id, u)
         try:
             return {"result": svc.jobs.cancel(job_id, u["username"])}
         except KeyError:
@@ -881,6 +924,8 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
             # observe: the operator-supplied import account only.
             if x["mode"] == "managed" and x["admin_secret_ref"] and u["role"] in CHANGE_ROLES:
                 user_, ref = x["admin_user"], x["admin_secret_ref"]
+            elif x["mode"] != "managed" and u["role"] not in CHANGE_ROLES:      # an account of somebody's own database, often one that reads every table
+                raise HTTPException(403, "가져온(관찰) 서비스의 SQL은 관리자/운영자만 실행할 수 있습니다 — 가져올 때 받은 DB 계정으로 실행하기 때문입니다")
             else:
                 user_, ref = x["monitor_user"], x["monitor_secret_ref"]
         if running[u["username"]] >= 2:

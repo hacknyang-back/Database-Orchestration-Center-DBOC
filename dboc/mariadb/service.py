@@ -51,6 +51,16 @@ def _fenced(role: str | None, host: dict) -> bool:
     return role == "fenced" or (host.get("state") == "fenced" and not (role == "primary" and (host.get("state_reason") or "").startswith("Failover #")))
 
 
+async def _starts_open(ctx: JobContext) -> str | None:
+    """Why this server would start accepting writes. Not known is not closed; the last line in the file counts, as for MariaDB."""
+    from .replication import _ON, _READ_ONLY
+    try:
+        r = await (await ctx.ssh()).run(f"cat {adapter.DBOC_CNF}", sudo=True, log=False)
+        return None if _READ_ONLY.findall(r.stdout.lower())[-1:] in _ON else "에 read_only = ON이 없어 쓰기 가능으로 시작합니다"
+    except Exception as e:  # noqa: BLE001
+        return f"을 읽지 못해 읽기 전용으로 시작하는지 알 수 없습니다({e})"
+
+
 async def _plan(ctx: JobContext) -> dict:
     action = ctx.params.get("action")
     if action not in ACTIONS:
@@ -76,19 +86,15 @@ async def _plan(ctx: JobContext) -> dict:
             raise PlanBlocked("다른 서버가 쓰기를 받고 있어 이 Primary를 시작하지 않습니다.", why + ([todo] if todo else []))
         try:
             if await closed_by_switchover(ctx, next(m for m in members(ctx.db, svc["cluster_id"]) if m["id"] == svc["id"])):
-                notes.append(f"교대 작업이 이 서버의 {adapter.DBOC_CNF}에 적은 read_only = ON이 남아 있습니다. 다시 시작한 뒤 다른 쓰기 노드가 없으면 쓰기를 열고 그 줄을 지웁니다.")
+                notes.append(f"교대나 Failover 작업이 이 서버의 {adapter.DBOC_CNF}에 적은 read_only = ON이 남아 있습니다. 다시 시작한 뒤 다른 쓰기 노드가 없으면 쓰기를 열고 그 줄을 지웁니다.")
         except (StepFailed, SSHError):
             pass                    # the job needs the same connection and says so
         if todo:
             notes.append(f"끝나지 않은 작업이 이 클러스터에 할 일을 남겼습니다. 이 Primary를 다시 시작하면 쓰기가 열릴 수 있으니 그 순서를 먼저 확인하세요: {todo}")
     if role == "replica" and action in ("start", "restart"):
-        try:                        # opened by a promotion that was never recorded: it would start next to the recorded primary
-            r = await (await ctx.ssh()).run(f"cat {adapter.DBOC_CNF}", sudo=True, log=False)
-            closed = bool(re.search(r"^\s*read_only\s*=\s*(ON|1)\b", r.stdout, re.M | re.I))
-            why = "에 read_only = ON이 없어 쓰기 가능으로 시작합니다"
-        except Exception as e:  # noqa: BLE001 — not known is not closed
-            closed, why = False, f"을 읽지 못해 읽기 전용으로 시작하는지 알 수 없습니다({e})"
-        if not closed:
+        why = await _starts_open(ctx)
+        ctx.params["starts_open"] = bool(why)
+        if why:                     # opened by a promotion that was never recorded: it would start next to the recorded primary
             ctx.data["doubt"] = True
             notes.append(f"이 서버의 {adapter.DBOC_CNF}{why} — 지금 Primary가 쓰기를 받고 있으면 쓰기 노드가 둘이 됩니다. Replica로 쓰려면 시작하지 말고 '재합류'를 실행하세요.")
     if role == "replica" and action in ("stop", "crash", "restart"):
@@ -198,6 +204,8 @@ def _steps(ctx: JobContext) -> list[Step]:
             from .replication import before_opening
             if why := await before_opening(ctx, cur["cluster_id"], cur["id"], close=True):
                 raise StepFailed("실행 시점에 다른 서버가 쓰기를 받고 있습니다 — 시작하지 않습니다. " + " ".join(why))
+        if role_now == "replica" and action in ("start", "restart") and not (action == "start" and active) and not ctx.params.get("starts_open") and (why := await _starts_open(ctx)):
+            raise StepFailed(f"{'계획 때와 달리 ' if 'starts_open' in ctx.params else ''}이 서버의 {adapter.DBOC_CNF}{why} — 쓰기 노드가 둘이 될 수 있어 실행하지 않습니다. 다시 계획하세요")
         if action == "start" and active:            # after that look: this job counts as going on with the running primary
             return "이미 실행 중 (변경 없음)"
         ssh = await ctx.ssh()
@@ -305,7 +313,7 @@ def _steps(ctx: JobContext) -> list[Step]:
         if primary:
             if not (await _open_now(ctx, me) or await _open_now(ctx, me)):          # twice: one lost answer says nothing
                 raise StepFailed("MariaDB는 실행 중이지만 이 Primary가 쓰기를 받지 않습니다(read_only=ON이거나 확인하지 못함)",
-                                 f"읽기 전용으로 두려는 것이 아니면 {ctx.host['name']}의 {adapter.DBOC_CNF}에서 read_only 줄을 확인하세요. 바로 위에 'switchover #번호' 표시가 있으면 교대 작업이 적은 줄입니다: "
+                                 f"읽기 전용으로 두려는 것이 아니면 {ctx.host['name']}의 {adapter.DBOC_CNF}에서 read_only 줄을 확인하세요. 바로 위에 'switchover #번호'나 'failover #번호' 표시가 있으면 DBOC의 작업이 적은 줄입니다: "
                                  "DBOC에서 '재시작'하면 쓰기를 열고 그 줄을 지웁니다. 표시가 없으면 DBOC 밖에서 적은 줄입니다: 지운 뒤 '재시작'하세요. 그런 줄이 없으면 '재시작'만 하세요.")
         extra = f", 자동 복구 {ctx.result['recovery_s']}초" if action == "crash" else ""
         extra += f", 복제 재개 slave_pos {ctx.result['replication']['Gtid_Slave_Pos']}" if ctx.result.get("replication") else ""

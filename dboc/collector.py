@@ -18,7 +18,7 @@ import time
 from .db import Database, jdumps, jloads
 from .inventory import set_host_state
 from .secrets import SecretStore
-from .sqlexec import LOOK_S, SQLError, query, query_kv
+from .sqlexec import LOOK_S, SQLError, looks, query
 from .ssh import SSHError, SSHManager
 from .mariadb import adapter, signins
 
@@ -28,6 +28,7 @@ HB_INTERVAL = 2.0
 HB_SQL = ("INSERT INTO dboc_meta.heartbeat (source_server_id, source_host, ts, seq) "
           "SELECT @@server_id, COALESCE(@@report_host, @@hostname), UTC_TIMESTAMP(6), 1 FROM DUAL WHERE @@read_only = 0 "
           "ON DUPLICATE KEY UPDATE source_host=VALUES(source_host), ts=VALUES(ts), seq=seq+1")
+HB_READ = "SELECT source_server_id, ts, seq, UTC_TIMESTAMP(6) FROM dboc_meta.heartbeat"
 LAG_ALERT_S = 30
 SSH_SLOTS = 4          # of the shared SSH connections (Settings.ssh_max_concurrency): dead servers hold a slot until they time out, and jobs must still get one
 HB_S = 6                # all of one heartbeat: the others wait for it
@@ -143,9 +144,41 @@ class Collector:
         except Exception:
             log.exception("replication pass failed")
         try:
+            await self.keep_isolated_closed()
+        except Exception:
+            log.exception("keeping isolated servers closed failed")
+        try:
             self.galera_pass()
         except Exception:
             log.exception("galera pass failed")
+
+    async def keep_isolated_closed(self):
+        """A server that a role change isolated came back accepting writes while the recorded primary does so too: close it (read_only=ON). This does not
+        prevent the two writers, it ends them with the first reading instead of when somebody looks. Everything else is reported, not touched: a server
+        that a person opened, a candidate whose promotion is in doubt (whose data counts is the operator's question, and closing it would be an answer),
+        and an isolated one while the primary takes no writes (it may be the only one that works)."""
+        from .mariadb.replication import _PENDING_SQL
+        for c in self.db.all("SELECT id, desired_json FROM clusters WHERE topology='replication' AND mode='managed'"):
+            pid = (jloads(c["desired_json"], {}) or {}).get("primary_service_id")
+            svcs = self.db.all("SELECT s.*, h.address, h.name AS host_name FROM services s JOIN hosts h ON h.id=s.host_id WHERE s.cluster_id=?", (c["id"],))
+            seen = {s["id"]: o.get("read_only") for s in svcs if (o := jloads(s["observed_json"], {}) or {}).get("sql_ok")}
+            for s in svcs:
+                if seen.get(pid) != "OFF" or seen.get(s["id"]) != "OFF" or s["id"] == pid or not s["admin_secret_ref"] \
+                        or (jloads(s["desired_json"], {}) or {}).get("role") != "fenced":
+                    continue
+                try:
+                    pw = self.secrets.get(s["admin_secret_ref"])
+                    if (await query(s["address"], s["port"], "dboc_admin", pw, _PENDING_SQL, timeout=5)).rows:
+                        log.warning("isolated server %s: read_only=ON still waits there behind a lock", s["host_name"])
+                        continue
+                    await query(s["address"], s["port"], "dboc_admin", pw, "SET GLOBAL read_only=ON", timeout=5)
+                except SQLError as e:           # the alert of the replication pass stands
+                    log.warning("isolated server %s accepts writes and could not be closed: %s", s["host_name"], e)
+                    continue
+                self.db.insert("INSERT INTO events(ts, source, severity, scope, title, detail) VALUES (?,?,?,?,?,?)",
+                               (time.time(), "collector", "bad", f"cluster:{c['id']}", f"격리한 {s['host_name']}의 쓰기를 닫음",
+                                f"격리한 {s['host_name']}가 쓰기 가능한 상태로 돌아와 Primary와 함께 쓰기를 받고 있어 read_only=ON으로 닫았습니다. 닫기 전에 {s['host_name']}가 받은 쓰기는 그 서버에만 있습니다. "
+                                f"다음 행동: {s['host_name']}에 직접 접속하는 앱이 있는지 확인하고 '재합류'를 실행하세요. 갈라진 쓰기가 있으면 거절하고 알려 줍니다."))
 
     # ---- heartbeat (primary write) -------------------------------------
     def _primaries(self) -> list[dict]:
@@ -224,47 +257,51 @@ class Collector:
 
     # ---- SQL -----------------------------------------------------------
     async def collect_sql(self, svc: dict):
-        hid = svc["host_id"]
         now, until = time.time(), time.monotonic() + LOOK_S
         try:
             pw = self.secrets.get(svc["monitor_secret_ref"])
-            v = await query_kv(svc["address"], svc["port"], svc["monitor_user"], pw, adapter.variables_sql(), timeout=4, until=until)
-            st = await query_kv(svc["address"], svc["port"], svc["monitor_user"], pw, adapter.status_sql(), timeout=4, until=until)
-            try:
-                rr = await query(svc["address"], svc["port"], svc["monitor_user"], pw, "SHOW ALL REPLICAS STATUS", timeout=4, until=until)
-                channels = [dict(zip(rr.columns, row)) for row in rr.rows]
-                ch_err = None
-            except SQLError as e:
-                channels, ch_err = None, str(e)
-            ws, ws_err = None, None
-            if str(v.get("wsrep_on")).upper() in ("ON", "1"):     # Galera judgment only with wsrep_on=ON
-                try:
-                    ws = await query_kv(svc["address"], svc["port"], svc["monitor_user"], pw, "SHOW GLOBAL STATUS LIKE 'wsrep%'", timeout=4, until=until)
-                except SQLError as e:
-                    ws_err = str(e)
+
+            def wsrep(got):             # Galera judgment only with wsrep_on=ON
+                return "SHOW GLOBAL STATUS LIKE 'wsrep%'" if not isinstance(got[0], SQLError) and str(_kv(got[0]).get("wsrep_on")).upper() in ("ON", "1") else None
+            v, st, rr, ws, hb = await looks(svc["address"], svc["port"], svc["monitor_user"], pw,
+                                            [adapter.variables_sql(), adapter.status_sql(), "SHOW ALL REPLICAS STATUS", wsrep, HB_READ], timeout=4, until=until)
+            for basic in (v, st):
+                if isinstance(basic, SQLError):
+                    raise basic
+            v, st = _kv(v), _kv(st)
+            channels, ch_err = (None, str(rr)) if isinstance(rr, SQLError) else ([dict(zip(rr.columns, row)) for row in rr.rows], None)
+            ws, ws_err = (None, str(ws)) if isinstance(ws, SQLError) else (ws and _kv(ws), None)
             self._wsrep[svc["id"]] = {"status": ws, "error": ws_err, "ts": time.time()}
-            try:
-                hb = await query(svc["address"], svc["port"], svc["monitor_user"], pw,
-                                 "SELECT source_server_id, ts, seq, UTC_TIMESTAMP(6) FROM dboc_meta.heartbeat", timeout=4, until=until)
+            if isinstance(hb, SQLError):
+                self._hb[svc["id"]] = {"rows": {}, "now": None, "read_at": time.time(), "error": str(hb)}
+            else:
                 self._hb[svc["id"]] = {"rows": {int(r[0]): {"ts": _epoch(r[1]), "seq": int(r[2])} for r in hb.rows},
                                        "now": _epoch(hb.rows[0][3]) if hb.rows else None, "read_at": time.time(), "error": None}
-            except SQLError as e:
-                self._hb[svc["id"]] = {"rows": {}, "now": None, "read_at": time.time(), "error": str(e)}
         except Exception as e:
             # a failed cycle invalidates every cached reading of this node (never show the last value as current)
             self._hb.pop(svc["id"], None)
             self._db_obs.pop(svc["id"], None)
             self._wsrep.pop(svc["id"], None)
-            n = self._sql_fail[hid] = self._sql_fail.get(hid, 0) + 1
-            self._observe(hid, "sql", None, f"sql:{svc['monitor_user']}", str(e))
-            self.db.execute("UPDATE services SET observed_json=json_set(COALESCE(observed_json,'{}'), '$.sql_ok', json('false'), "
-                            "'$.sql_error', ?), observed_at=? WHERE id=?", (str(e), now, svc["id"]))
-            if n >= 3 and svc["host_state"] not in ("maintenance", "configuring", "unreachable", "fenced"):
-                sd = self.db.one("SELECT value_json FROM observations WHERE host_id=? AND name='systemd_mariadb'", (hid,))
-                active = (jloads(sd["value_json"]) or {}).get("ActiveState") if sd and sd["value_json"] else None
-                set_host_state(self.db, hid, "failed" if active not in ("active", None) else "warning",
-                               f"SQL 연속 {n}회 실패 (systemd={active or '미측정'}): {e}")
+            with self.db.transaction():
+                self._store_sql_failure(svc, e, now)
             return
+        with self.db.transaction():             # one commit: with many servers the commits were a large part of the round
+            self._store_sql(svc, v, st, channels, ch_err, now)
+
+    def _store_sql_failure(self, svc: dict, e: Exception, now: float):
+        hid = svc["host_id"]
+        n = self._sql_fail[hid] = self._sql_fail.get(hid, 0) + 1
+        self._observe(hid, "sql", None, f"sql:{svc['monitor_user']}", str(e))
+        self.db.execute("UPDATE services SET observed_json=json_set(COALESCE(observed_json,'{}'), '$.sql_ok', json('false'), "
+                        "'$.sql_error', ?), observed_at=? WHERE id=?", (str(e), now, svc["id"]))
+        if n >= 3 and svc["host_state"] not in ("maintenance", "configuring", "unreachable", "fenced"):
+            sd = self.db.one("SELECT value_json FROM observations WHERE host_id=? AND name='systemd_mariadb'", (hid,))
+            active = (jloads(sd["value_json"]) or {}).get("ActiveState") if sd and sd["value_json"] else None
+            set_host_state(self.db, hid, "failed" if active not in ("active", None) else "warning",
+                           f"SQL 연속 {n}회 실패 (systemd={active or '미측정'}): {e}")
+
+    def _store_sql(self, svc: dict, v: dict, st: dict, channels: list | None, ch_err: str | None, now: float):
+        hid = svc["host_id"]
         self._sql_fail[hid] = 0
         self._observe(hid, "sql", {"ok": True}, f"sql:{svc['monitor_user']}")
         stn = {k: _num(x) for k, x in st.items()}
@@ -307,6 +344,10 @@ class Collector:
                         "WHERE id=?", (jdumps({**observed, "sql_error": None}), now, v.get("version"), svc["id"]))
         if svc["host_state"] in ("warning", "failed") :
             set_host_state(self.db, hid, "operational", "SQL 수집 정상 복귀")
+
+
+def _kv(r) -> dict:
+    return {str(row[0]).lower(): row[1] for row in r.rows}
 
 
 def _epoch(v) -> float | None:

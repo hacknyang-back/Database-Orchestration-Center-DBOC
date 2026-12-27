@@ -11,3 +11,4 @@ setuptools==84.2.1
 # test
 pytest==9.2.0
 httpx==0.29.0
+hypothesis==6.168.5

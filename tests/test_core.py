@@ -83,7 +83,7 @@ def test_sql_quote_and_shell_quote():
     assert adapter.sql_quote("a'b\\c") == "'a\\'b\\\\c'"
     assert q("x; rm -rf /") == "'x; rm -rf /'"
     with pytest.raises(ValueError):
-        adapter.validate_ident_host("192.168.1.1' OR 1")
+        adapter.validate_ident_host("10.0.0.1' OR 1")
 
 
 def test_generated_passwords_have_no_quote_chars():

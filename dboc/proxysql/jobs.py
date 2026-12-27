@@ -246,6 +246,8 @@ def _users_rows(ctx: JobContext, layer: dict) -> list[tuple[str, str, int]]:
     """(username, native hash, default hostgroup) for every user ProxySQL must know."""
     out = [(A.PROBE_USER, madapter.native_password_hash(_secret(ctx, ref(layer["id"], "probe"))), A.HG["writer"])]
     for u in (layer["desired"].get("users") or []):
+        if u.get("removing"):
+            continue
         h = ctx.secrets.get(ref(layer["id"], f"user:{u['name']}"))
         ctx.redact(h)
         out.append((u["name"], h, A.HG["writer"]))
@@ -276,7 +278,7 @@ async def apply_config(ctx: JobContext, layer: dict, inst: dict, cl: dict, ms: l
              + ["LOAD MYSQL SERVERS TO RUNTIME", "SAVE MYSQL SERVERS TO DISK",
                 "LOAD MYSQL QUERY RULES TO RUNTIME", "SAVE MYSQL QUERY RULES TO DISK"])
     users = _users_rows(ctx, layer)
-    ust = []
+    ust = ["DELETE FROM mysql_users WHERE comment='dboc'"]          # one that was removed while this ProxySQL was off, too
     for name, h, hg in users:
         ust += [("DELETE FROM mysql_users WHERE username=%s", (name,)),
                 ("INSERT INTO mysql_users(username, password, default_hostgroup, transaction_persistent, active, comment) "
@@ -1038,7 +1040,7 @@ async def _user_plan(ctx: JobContext) -> dict:
     else:
         if name not in users:
             raise PlanBlocked("DBOC가 만든 사용자만 제거합니다")
-        detail = f"ProxySQL mysql_users에서 {name} 제거 + 모든 DB 노드에서 {name}@<Proxy 주소> DROP USER (이 사용자의 기존 연결은 끊어집니다)"
+        detail = f"ProxySQL mysql_users에서 {name} 제거 + 모든 DB 노드에서 {name}@<Proxy 주소> DROP USER와 KILL USER (DB의 기존 연결을 끊습니다. ProxySQL에 붙어 있던 앱 세션은 다음 문장부터 실패합니다)"
     return {"summary": f"앱 사용자 {'추가' if action == 'add' else '제거'}: {name} ({layer['name']})",
             "changes": [{"kind": "accounts", "detail": detail}],
             "data_impact": "없음 (계정만)", "downtime": "없음",
@@ -1047,6 +1049,35 @@ async def _user_plan(ctx: JobContext) -> dict:
 
 def _user_steps(ctx: JobContext) -> list[Step]:
     p = ctx.params
+
+    async def remove(ctx: JobContext, layer: dict, ms: list[dict], ins: list[dict], name: str) -> str:
+        """Everywhere that answers, whoever else does not: a user that has to go does not wait for a server that is down. Until all have answered, the user stays on the
+        list as one that is being removed, and no configuration brings it back."""
+        def keep(users):
+            layer["desired"]["users"] = users
+            ctx.db.execute("UPDATE proxy_layers SET desired_json=? WHERE id=?", (jdumps(layer["desired"]), layer["id"]))
+        users = layer["desired"].get("users") or []
+        keep([{**u, "removing": ctx.job_id} if u["name"] == name else u for u in users])
+        left = []
+        for i in ins:                   # first: a ProxySQL that still knows the user would open new connections
+            try:
+                await px(ctx, i, [("DELETE FROM mysql_users WHERE username=%s", (name,)), "LOAD MYSQL USERS TO RUNTIME", "SAVE MYSQL USERS TO DISK"])
+            except StepFailed as e:
+                left.append((i["host_name"], str(e)))
+        at = [f"{madapter.sql_quote(name)}@{madapter.sql_quote(madapter.validate_ident_host(i['address']))}" for i in ins]
+        for m in ms:
+            try:
+                await admin(ctx, m, ["SET SESSION sql_log_bin=0", *(f"DROP USER IF EXISTS {a}" for a in at), *(f"KILL USER {a}" for a in at)])
+            except StepFailed as e:
+                left.append((m["host_name"], str(e)))
+        if left:
+            for host, why in left:
+                ctx.log("error", f"{host}: 제거하지 못함 — {why}")
+            raise StepFailed(f"{name}을 지우지 못한 서버가 있습니다: {', '.join(h for h, _ in left)}. 그 서버에서는 이 계정이 아직 쓰일 수 있습니다. 나머지에서는 지웠습니다",
+                             "그 서버가 돌아오면 같은 사용자의 '제거 계획'을 한 번 더 실행하세요. 돌아오지 않을 서버면 등록을 해제한 뒤 실행하세요")
+        keep([u for u in users if u["name"] != name])
+        ctx.secrets.delete(ref(layer["id"], f"user:{name}"))
+        return f"ProxySQL {len(ins)}대와 DB 노드 {len(ms)}대에서 제거, DB의 기존 연결 종료"
 
     async def apply(ctx: JobContext):
         layer = layer_row(ctx.db, p["layer_id"])
@@ -1070,10 +1101,7 @@ def _user_steps(ctx: JobContext) -> list[Step]:
             users = [u for u in (layer["desired"].get("users") or []) if u["name"] != name] + [
                 {"name": name, "database": p["database"], "privileges": p["privileges"], "created": time.time(), "job": ctx.job_id}]
         else:
-            for m in ms:
-                sts = ["SET SESSION sql_log_bin=0"] + [f"DROP USER IF EXISTS {madapter.sql_quote(name)}@{madapter.sql_quote(madapter.validate_ident_host(i['address']))}" for i in ins]
-                await admin(ctx, m, sts)
-            users = [u for u in (layer["desired"].get("users") or []) if u["name"] != name]
+            return await remove(ctx, layer, ms, ins, name)
         layer["desired"]["users"] = users
         ctx.db.execute("UPDATE proxy_layers SET desired_json=? WHERE id=?", (jdumps(layer["desired"]), layer["id"]))
         out = []
@@ -1082,16 +1110,11 @@ def _user_steps(ctx: JobContext) -> list[Step]:
             if not ok:
                 out.append(f"{i['host_name']}: 접속 불가 — Cluster 동기화 또는 재구성으로 반영 필요")
                 continue
-            if p["action"] == "add":
-                await px(ctx, i, [("DELETE FROM mysql_users WHERE username=%s", (name,)),
-                                  ("INSERT INTO mysql_users(username, password, default_hostgroup, transaction_persistent, active, comment) "
-                                   "VALUES (%s, %s, %s, 1, 1, 'dboc')", (name, ctx.secrets.get(ref(layer["id"], f"user:{name}")), A.HG["writer"])),
-                                  "LOAD MYSQL USERS TO RUNTIME", "SAVE MYSQL USERS TO DISK"])
-            else:
-                await px(ctx, i, [("DELETE FROM mysql_users WHERE username=%s", (name,)), "LOAD MYSQL USERS TO RUNTIME", "SAVE MYSQL USERS TO DISK"])
+            await px(ctx, i, [("DELETE FROM mysql_users WHERE username=%s", (name,)),
+                              ("INSERT INTO mysql_users(username, password, default_hostgroup, transaction_persistent, active, comment) "
+                               "VALUES (%s, %s, %s, 1, 1, 'dboc')", (name, ctx.secrets.get(ref(layer["id"], f"user:{name}")), A.HG["writer"])),
+                              "LOAD MYSQL USERS TO RUNTIME", "SAVE MYSQL USERS TO DISK"])
             out.append(f"{i['host_name']}: 적용")
-        if p["action"] == "remove":
-            ctx.secrets.delete(ref(layer["id"], f"user:{name}"))
         return f"DB 노드 {len(ms)}대 + " + "; ".join(out)
 
     async def verify(ctx: JobContext):
@@ -1441,17 +1464,27 @@ def wanted_status(db, cluster_id: int, layer: dict) -> dict[tuple[str, int], str
 
 
 async def sync_status(ctx: JobContext, layer: dict, inst: dict, want: dict) -> list[str]:
-    r = await px(ctx, inst, "SELECT DISTINCT hostname, port, status FROM mysql_servers WHERE hostgroup_id IN (10,20,30,40)", log=False)
+    """MEMORY is what is edited, RUNTIME is what routes: a job that ended between the two leaves a server fenced in one and served in the other, so both are read."""
+    r = await px(ctx, inst, ["SELECT DISTINCT hostname, port, status FROM mysql_servers WHERE hostgroup_id IN (10,20,30,40)",
+                             "SELECT DISTINCT hostname, port, status FROM runtime_mysql_servers WHERE hostgroup_id IN (10,20,30,40)"], log=False)
+    live: dict[tuple, set] = {}
+    for host, port, st in r[1].rows:
+        live.setdefault((host, int(port)), set()).add(st)
     changes = []
     for host, port, st in r[0].rows:
         w = want.get((host, int(port)))
         if w and st != w:
             changes.append((host, int(port), st, w))
-    if changes:
+    listed = {(h, int(p)) for h, p, _ in r[0].rows}
+
+    def routes(at, w) -> bool:              # loaded with OFFLINE_HARD a server is gone from RUNTIME; SHUNNED is the monitor's word about one that is ONLINE
+        have = live.get(at, set())
+        return have <= {"OFFLINE_HARD"} if w == "OFFLINE_HARD" else have == {"OFFLINE_SOFT"} if w == "OFFLINE_SOFT" else bool(have) and not any(x.startswith("OFFLINE") for x in have)
+    stale = [at for at, w in want.items() if at in listed and not routes(at, w) and at not in {(h, p) for h, p, *_ in changes}]
+    if changes or stale:
         await px(ctx, inst, [("UPDATE mysql_servers SET status=%s WHERE hostname=%s AND port=%s AND hostgroup_id IN (10,20,30,40)", (w, h, p))
                              for h, p, _, w in changes] + ["LOAD MYSQL SERVERS TO RUNTIME", "SAVE MYSQL SERVERS TO DISK"])
-    listed = {(h, int(p)) for h, p, _ in r[0].rows}
-    return [f"{h}: {a} → {b}" for h, _, a, b in changes] + [f"{h}: ProxySQL 설정에 없음 — 접속 계층 '재구성' 필요"
+    return [f"{h}: {a} → {b}" for h, _, a, b in changes] + [f"{h}: 설정에는 {want[(h, p)]}였지만 실제 라우팅에 올라가지 않아 다시 올림" for h, p in stale] + [f"{h}: ProxySQL 설정에 없음 — 접속 계층 '재구성' 필요"
                                                            for (h, p), w in want.items() if w == "ONLINE" and (h, p) not in listed]
 
 

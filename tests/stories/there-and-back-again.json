@@ -1,0 +1,35 @@
+{
+ "broke": "1.3.2: a plan from before two switchovers ran because the roles looked the same",
+ "story": [
+  [
+   "hold",
+   "switchover",
+   "db-03"
+  ],
+  [
+   "hold",
+   "stop",
+   "db-01"
+  ],
+  [
+   "run-held",
+   0,
+   []
+  ],
+  [
+   "hold",
+   "switchover",
+   "db-01"
+  ],
+  [
+   "run-held",
+   1,
+   []
+  ],
+  [
+   "run-held",
+   0,
+   []
+  ]
+ ]
+}

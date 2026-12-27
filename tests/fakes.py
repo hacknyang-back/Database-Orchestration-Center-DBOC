@@ -18,6 +18,7 @@ import asyncio
 import gzip
 import hashlib
 import json
+import os
 import re
 import shlex
 import sqlite3
@@ -95,6 +96,7 @@ class Node:
     def __init__(self, world, name, addr, sid):
         self.w, self.name, self.addr, self.sid = world, name, addr, sid
         self.up = self.reach = self.ssh_up = True        # mariadbd runs / Controller reaches SQL / Controller reaches SSH
+        self.island = False                              # no other server reaches it, and it reaches none
         self.tls = True
         self.disk_ro = False                             # its file system is read-only (or full): nothing can be written
         self.read_only = 0
@@ -102,13 +104,18 @@ class Node:
         self.slave: dict = {}                            # gtid_slave_pos
         self.channel: dict | None = None
         self.lagging = False                             # receives events but does not apply them
+        self.stuck = False                               # its process cannot be ended, not even with SIGKILL (it waits for a disk)
         self.files = {CNF: f"[mariadb]\nserver_id = {sid}\n"}
         self.data = {"dboc_meta": {}, "shop": {"orders": []}}
         self.pid = 1000 + sid
         self.plugins, self.loaded = list(signins.SHOWING), []        # sign-ins that show the password: in its plugin folder / in the memory of the running server
+        self.scratch, self.scratch_mute = None, False            # the throwaway instance of a verification; it does not answer when it is asked for its tables
         self.socket_port = None                                  # root's socket leads to the DB of this port instead ("none": nobody answers)
         self.plugin_dir, self.unsafe = signins.PLUGIN_DIR + "/", None       # as the running server says it; what is wrong with the folder
         self.leaves_out, self.without_rows, self.breaks_off, self.engine, self.select_limit, self.as_of = set(), set(), False, {}, 2**64 - 1, False    # what root's [mysqldump] does to a dump; engines but InnoDB
+        self.versioned: set = set()                      # names of its system-versioned tables
+        self.accounts: set = set()                       # application accounts: (user, host)
+        self.sessions: list[tuple] = []                  # open connections of applications: (user, host)
         self.waiting: dict[int, tuple] = {}              # connection id -> statement the client gave up on, still pending here
 
     @property
@@ -148,7 +155,7 @@ class Node:
         """Apply what the source has after our gtid_slave_pos. Own events are skipped (replicate_same_server_id=0); an
         out-of-order GTID stops the SQL thread (gtid_strict_mode=ON); an unknown position stops the IO thread (1236)."""
         ch, src = self.channel, self.w.nodes.get(self.channel["master"])
-        if not (self.up and src and src.up and ch["io"] == "Yes"):
+        if not (self.up and src and src.up and ch["io"] == "Yes") or self.island or src.island:
             return
         start = 0
         if self.slave.get(0):
@@ -186,7 +193,8 @@ class Proxy:
         self.cert = sqlwire.fingerprint(name.encode())   # kept in a file
         self.memory: list[dict] = []                     # mysql_servers: {hg, host, port, status}
         self.loaded: list[dict] = []
-        self.users: dict = {}
+        self.users: dict = {}                            # mysql_users in MEMORY: name -> comment (a "dboc" one is ours)
+        self.live_users: set = set()                     # the same at RUNTIME
         self.seen, self.polled = {}, -9e9
 
     def runtime(self) -> list[tuple]:
@@ -197,7 +205,8 @@ class Proxy:
         for host, port, st in sorted({(r["host"], r["port"], r["status"]) for r in self.loaded}):
             if st == "ONLINE" and self.seen.get(host):
                 out.append((10, host, port, st))
-            out.append((20, host, port, st))
+            if st != "OFFLINE_HARD":        # as 3.0.9 shows it: loaded, such a server is gone from the RUNTIME table
+                out.append((20, host, port, st))
         return out
 
     def writers(self) -> list[str]:
@@ -228,6 +237,9 @@ class World:
         self.lock = threading.RLock()
         self._conn = 100
         self.during_dump = None
+        self.by = None                                   # (statement, step) of the Controller that is being applied right now; None: nobody asked the Controller
+        self.looks: dict[str, int] = {}                  # node -> length of the trace when the Controller last turned to it, with or without an answer
+        self.on_change = None                            # called after every change of who is writable
 
     # ---- state ------------------------------------------------------------------------------------------
     def writers(self) -> list[str]:
@@ -236,6 +248,8 @@ class World:
     def changed(self, node, what):
         self.history.append(f"{node.name}: {what} -> writable {self.writers()}")
         self.max_writers = max(self.max_writers, len(self.writers()))
+        if self.on_change:
+            self.on_change(node)
 
     def set_read_only(self, node, on):
         node.read_only = int(on)
@@ -251,7 +265,7 @@ class World:
         for n in self.nodes.values():
             if n.channel and n.channel["io"] in ("Yes", "Connecting"):
                 src = self.nodes.get(n.channel["master"])
-                n.channel["io"] = "Yes" if src and src.up and not n.channel.get("blocked") else "Connecting"     # blocked: only this link fails
+                n.channel["io"] = "Yes" if src and src.up and not n.channel.get("blocked") and not n.island and not src.island else "Connecting"     # blocked: only this link fails
         self.replicate()
 
     def app_write(self, node, row=None):
@@ -284,6 +298,15 @@ class World:
             if self.dead:
                 raise ControllerDied()
             self.trace.append((target.name, text, self.step()))
+            self.looks[target.name] = len(self.trace)
+            real, asked = apply, (text, self.trace[-1][2])
+
+            def apply():
+                self.by = asked
+                try:
+                    return real()
+                finally:
+                    self.by = None
             f = self._pick(target, text)
             mode = f["mode"] if f else None
             if mode == "call":
@@ -331,6 +354,7 @@ class World:
                     pass                    # it failed on the server; nobody is left to hear about it
             n.waiting = {}
             n.reach = n.ssh_up = True
+            n.island = False
             if not n.up and n.name not in stay_down:
                 n.restart()
         for p in self.proxies.values():
@@ -410,11 +434,21 @@ def _tables(node, dbs=None):
 
 
 def _idents(text):
-    return re.findall(r"`(\w+)`\.`(\w+)`", text)
+    return re.findall(r"`([^`]+)`\.`([^`]+)`", text)
 
 
 def mariadb(w, n, sql, params, text, conn):
     w.links()
+    if m := re.match(r"CREATE USER IF NOT EXISTS '(\w+)'@'([^']+)'", sql):
+        n.accounts.add(m.groups())
+    if m := re.match(r"DROP USER IF EXISTS '(\w+)'@'([^']+)'$", sql):         # an open connection stays
+        n.accounts.discard(m.groups())
+        return None
+    if m := re.match(r"KILL USER '(\w+)'@'([^']+)'$", sql):
+        n.sessions = [x for x in n.sessions if x != m.groups()]
+        return None
+    if sql.startswith("SELECT COUNT(*) FROM mysql.user WHERE User="):
+        return ["n"], [[sum(u == params[0] for u, _ in n.accounts)]]
     if sql.startswith("SET SESSION") or sql.startswith(("CREATE USER", "ALTER USER", "GRANT ", "CREATE DATABASE IF NOT EXISTS dboc_meta", "CREATE TABLE IF NOT EXISTS dboc_meta.")):
         return None
     if sql in ("SET GLOBAL read_only=ON", "SET GLOBAL read_only=OFF"):
@@ -469,7 +503,7 @@ def mariadb(w, n, sql, params, text, conn):
     if sql.startswith("SELECT VERSION(), (SELECT VARIABLE_VALUE"):
         return ["v", "u"], [["11.8.10-MariaDB-log", "5"]]
     if sql.startswith("SELECT ID FROM information_schema.PROCESSLIST"):
-        return ["ID"], [[i] for i in n.waiting if i != conn]
+        return ["ID"], [[i] for i, (what, _) in n.waiting.items() if i != conn and what.startswith("SET GLOBAL read_only=")]
     if re.fullmatch(r"KILL \d+", sql):
         n.waiting.pop(int(sql.split()[1]), None)
         return None
@@ -477,7 +511,7 @@ def mariadb(w, n, sql, params, text, conn):
     if sql.startswith("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA"):
         return ["s"], [[x] for x in sorted([*n.data] + ([] if "NOT IN" in sql else SYSTEM))]
     if sql.startswith("SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.TABLES"):
-        return ["s", "t"], _tables(n, params or None)
+        return ["s", "t"], [(d, t) for d, t in _tables(n, params or None) if t not in n.versioned]
     if sql.startswith("SELECT TABLE_NAME, TABLE_TYPE IN "):
         d, after, most = params
         return ["t", "own"], [(t, 1) for t in sorted((t for _, t in _tables(n, [d])), key=str.encode) if t.encode() > after.encode()][:most]
@@ -506,6 +540,8 @@ def proxysql(w, p, sql, params, text, conn):
         return ["1"], [[1]]
     if sql.startswith("SELECT DISTINCT hostname, port, status FROM mysql_servers"):
         return ["hostname", "port", "status"], sorted({(r["host"], r["port"], r["status"]) for r in p.memory})
+    if sql.startswith("SELECT DISTINCT hostname, port, status FROM runtime_mysql_servers"):
+        return ["hostname", "port", "status"], sorted({r[1:] for r in p.runtime()})
     if sql.startswith("SELECT hostgroup_id, hostname, port, status, weight, max_replication_lag, comment FROM runtime_mysql_servers"):
         return ["hostgroup_id", "hostname", "port", "status", "weight", "max_replication_lag", "comment"], [(*r, 1000, 0, "") for r in p.runtime()]
     if sql.startswith("SELECT hostgroup, srv_host"):
@@ -530,6 +566,21 @@ def proxysql(w, p, sql, params, text, conn):
         d = dict(zip([c.strip() for c in m.group(1).split(",")], [v.strip().strip("'") for v in m.group(2).split(",")]))
         p.memory.append({"hg": int(d["hostgroup_id"]), "host": d["hostname"], "port": int(d["port"]), "status": d.get("status", "ONLINE")})
         return None
+    if sql == "DELETE FROM mysql_users WHERE username=%s":
+        p.users.pop(params[0], None)
+        return None
+    if sql == "DELETE FROM mysql_users WHERE comment='dboc'":
+        p.users = {u: c for u, c in p.users.items() if c != "dboc"}
+        return None
+    if sql.startswith("INSERT INTO mysql_users("):
+        p.users[params[0]] = "dboc"
+        return None
+    if sql == "LOAD MYSQL USERS TO RUNTIME":
+        p.live_users = set(p.users)
+        return None
+    if sql.startswith("SELECT COUNT(*) FROM runtime_mysql_users WHERE username="):
+        name = params[0] if params else re.search(r"username='(\w+)'", sql)[1]
+        return ["n"], [[int(name in p.live_users)]]
     if re.match(r"UPDATE global_variables|LOAD |SAVE |DELETE FROM |INSERT INTO (mysql_replication_hostgroups|mysql_galera_hostgroups|mysql_query_rules|proxysql_servers|mysql_users)\(", sql):
         return None
     return w.missing(p, text)
@@ -610,6 +661,12 @@ class Ssh:
             n.restart()
             w.links()
             return ""
+        if c.startswith("timeout 30 systemctl stop mariadb ||"):
+            if n.up and not n.stuck:
+                n.up = False
+                w.changed(n, "stop")
+                w.links()
+            return "active\n" if n.up else "inactive\n"
         if c == "systemctl stop mariadb":
             n.up = False
             w.changed(n, "stop")
@@ -635,13 +692,17 @@ class Ssh:
             return "removed\n"
         if "SELECT VERSION()" in c:
             return "11.8.10-MariaDB\n"
+        tables = [(d, t) for d in sorted(n.scratch or {}) for t in sorted(n.scratch[d], key=str.lower)]          # in the order of the server's collation
+        if "information_schema.TABLES" in c and n.scratch_mute:
+            return CommandResult(c, 1, "", "ERROR 2002 (HY000): Can't connect to local server through socket", 0.0)
         if "CONCAT(TABLE_SCHEMA" in c:
-            return "".join(f"{d}.{t}\n" for d in sorted(n.scratch) for t in sorted(n.scratch[d]))
+            return "".join(f"{d}.{t}\n" for d, t in tables)
+        if "HEX(TABLE_SCHEMA)" in c:
+            return "".join(f"{d.encode().hex().upper()}\t{t.encode().hex().upper()}\t{'SYSTEM VERSIONED' if t in n.versioned else 'BASE TABLE'}\n" for d, t in tables)
         if "CHECKSUM TABLE" in c:
             return "".join(f"{d}.{t}\t{_checksum(n.scratch[d][t])}\n" for d, t in _idents(c))
         if "SELECT COUNT(*) FROM" in c:
-            d, t = _idents(c)[0]
-            return f"{len(n.scratch[d][t])}\n"
+            return "".join(f"{len(n.scratch[d][t])}\n" for d, t in _idents(c))
         return w.missing(n, "ssh: " + c)
 
     async def download(self, command, local_path, *, sudo=False, timeout=3600.0):
@@ -744,6 +805,9 @@ class Lab:
         if self.light:
             self.svc = app_mod.build_services(self.settings)
         else:
+            if getattr(self, "app", None) and (held := getattr(self.app.state, "lock", None)) is not None:
+                os.close(held)          # the one before is a dead process: the kernel has let go of its lock
+                self.app.state.lock = None
             self.app = app_mod.create_app(self.settings, start_background=False)
             self.svc = self.app.state.svc
         self.svc.ssh.connect = self._ssh_connect
@@ -775,6 +839,7 @@ class Lab:
             raise ControllerDied()
         if t is None:
             w.missing(f"{host}:{port}", "connect")
+        w.looks[t.name] = len(w.trace)
         if not (t.up and t.reach):
             w.clock.offset += (connect_timeout or 0) if not t.reach else 0
             raise pymysql.err.OperationalError(2003, f"Can't connect to MySQL server on '{host}'")

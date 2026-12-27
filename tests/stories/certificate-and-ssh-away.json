@@ -1,0 +1,43 @@
+{
+ "broke": "no fault of the product: the model expected a reading before the certificate could be checked again",
+ "story": [
+  [
+   "job",
+   "rejoin",
+   "db-01",
+   []
+  ],
+  [
+   "hold",
+   "restart",
+   "db-02"
+  ],
+  [
+   "hold",
+   "restart",
+   "db-03"
+  ],
+  [
+   "both",
+   1,
+   2,
+   [
+    [
+     34,
+     "island",
+     "db-03"
+    ],
+    [
+     16,
+     "island",
+     "db-03"
+    ],
+    [
+     6,
+     "blind",
+     "db-03"
+    ]
+   ]
+  ]
+ ]
+}

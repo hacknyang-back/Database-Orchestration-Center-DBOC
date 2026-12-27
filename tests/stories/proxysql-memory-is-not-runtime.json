@@ -1,0 +1,33 @@
+{
+ "broke": "switchover 성공이라는데 px-01은 쓰기를 []로 보냄(Primary db-01)",
+ "story": [
+  [
+   "job",
+   "switchover",
+   "db-03",
+   [
+    [
+     35,
+     "refused"
+    ]
+   ]
+  ],
+  [
+   "job",
+   "rejoin",
+   "db-01",
+   [
+    [
+     36,
+     "died-lost"
+    ]
+   ]
+  ],
+  [
+   "job",
+   "switchover",
+   "db-01",
+   []
+  ]
+ ]
+}

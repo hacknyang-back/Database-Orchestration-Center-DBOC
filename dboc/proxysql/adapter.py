@@ -347,14 +347,15 @@ def route_verdict(samples: list[dict], *, writer: str | None, readers_: list[str
 
 def prune_candidates(backups: list[dict], keep: int) -> list[int]:
     """Backups created by ONE policy, newest first by created_at. Keep the newest `keep` good ones and always
-    the newest verified one; failed/pruned rows are not counted. Manual and pre-restore backups never reach here."""
+    the newest verified one (without any, the newest that at least loaded); failed/pruned rows are not counted. Manual and pre-restore backups never reach here."""
     good = sorted((b for b in backups if b.get("status") == "ok" and not b.get("pruned_at")),
                   key=lambda b: b["created_at"], reverse=True)
     keep = max(1, int(keep))
     keep_ids = {b["id"] for b in good[:keep]}
-    newest_verified = next((b["id"] for b in good if b.get("verify_status") == "verified"), None)
-    if newest_verified:
-        keep_ids.add(newest_verified)
+    for state in ("verified", "loaded"):
+        if newest := next((b["id"] for b in good if b.get("verify_status") == state), None):
+            keep_ids.add(newest)
+            break
     return [b["id"] for b in good if b["id"] not in keep_ids]
 
 

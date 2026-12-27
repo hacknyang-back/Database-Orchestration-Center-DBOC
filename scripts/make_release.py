@@ -31,14 +31,17 @@ INCLUDE = [
     "docs/screenshots/*.webp", "docs/screenshots/v1.1/*.webp", "docs/screenshots/v1.3/*.webp",
     "scripts/install-controller.sh", "scripts/run-dboc.sh", "scripts/controller_backup.py", "scripts/build_trust_report.py",
     "scripts/make_release.py", "scripts/brand_crop.py", "docs/brand/*",
-    "tests/*.py",
+    "scripts/bench.py", "scripts/real_nodes.py", "docs/RULES.md",
+    "tests/*.py", "tests/stories/*.json",
     "CLAUDE.md", "memory/*",        # the memory set of the HackNyang Dev Kit; memory/private/ is not in Git
 ]
 UNSUMMED = ("memory/LOG.md",)       # the publishing gate writes the test and review lines after everything else is final
 PRODUCT = ["VERSION", "requirements.txt", "deploy/*", "dboc/**", "scripts/*"]
 NOT_PRODUCT = ["dboc/static/trust/**"]
 _KEY = rb"[\w.-]*(?:password|passwd|secret|token|api[_-]?key|private[_-]?key)[\w.-]*"
-LEAKS = [(rb"\b192\.168\.111\.\d{1,3}\b", "lab IPv4 address"), (rb"/home/[a-z_][\w-]*/", "home directory path"),
+# private addresses, but for the ones that examples and the thrown-away servers of scripts/ use: 10.0.0.x, 10.77.0.x
+_PRIVATE = rb"(?<![\d.])(?!10\.(?:0|77)\.0\.)(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?![\d.]*\d)"
+LEAKS = [(_PRIVATE, "lab IPv4 address"), (rb"/home/[a-z_][\w-]*/", "home directory path"),
          (rb"-----BEGIN [A-Z ]*PRIVATE KEY-----\s*\n[A-Za-z0-9+/=]{40}", "private key"), (rb"SQLite format 3\x00", "SQLite database"),
          (rb"-----BEGIN [A-Z ]*PRIVATE KEY-----", "private key header"),
          # quoted literal after a key that names a secret, prefixes and JSON keys included (db_password, "api-key": ...);
@@ -48,7 +51,8 @@ LEAKS = [(rb"\b192\.168\.111\.\d{1,3}\b", "lab IPv4 address"), (rb"/home/[a-z_][
           "credential assignment"),
          # unquoted env / ini assignment on its own line (DB_PASSWORD=..., export API_TOKEN=...)
          (rb"(?im)^\s*(?:export\s+)?" + _KEY + rb"\s*=\s*[^\s'\"$(){}\[\],;]{8,}\s*$", "credential assignment"),
-         (rb"[A-Za-z0-9._%+-]+@gmail\.com", "personal e-mail address")]
+         (rb"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16}|xox[abpr]-[A-Za-z0-9-]{10,})", "access token"),
+         (rb"[A-Za-z0-9._%+-]+@(?!example\.(?:com|org|net)\b|anthropic\.com\b|proxysql\.com\b|mariadb\.org\b)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[a-z]{2,}\b", "personal e-mail address")]
 LEAK_ALLOW = {  # reviewed matches that are not leaks: (path pattern, regex label)
     ("tests/*", "credential assignment"), ("tests/*", "private key header"),  # synthetic test values (key bodies still checked)
     ("scripts/make_release.py", "lab IPv4 address"), ("scripts/make_release.py", "home directory path"),
@@ -57,6 +61,8 @@ LEAK_ALLOW = {  # reviewed matches that are not leaks: (path pattern, regex labe
     ("scripts/build_trust_report.py", "home directory path"),
     ("scripts/make_release.py", "private key header"), ("scripts/build_trust_report.py", "private key header"),
     ("dboc/static/app.js", "private key header"),    # placeholder text of the key import field (no key body)
+    ("scripts/bench.py", "credential assignment"), ("scripts/real_nodes.py", "credential assignment"),    # synthetic passwords of servers that are thrown away
+    ("dboc/assets/*.gpg", "personal e-mail address"),    # user IDs in the public signing keys of MariaDB
 }
 
 

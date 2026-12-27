@@ -1423,8 +1423,8 @@ def test_the_plan_says_when_nobody_could_look_at_the_failed_server_itself(lab, s
     lab.w.links()
     cut_off(lab, "db-03")
     warning = lab.job(lab.plan("failover", cluster_id=lab.cid))["plan"]["warning"]
-    if ssh:                                 # its server says that MariaDB is stopped
-        assert warning is None
+    if ssh:                                 # its server says that MariaDB is stopped: the only doubt is about the replica that did not answer
+        assert "db-01" not in warning and "db-03에 연결되지 않아 어디까지 받았는지" in warning
     else:
         assert "db-01의 서버에 연결되지 않아" in warning and "꺼졌는지 확인" in warning and "db-03" in warning
 
@@ -1902,8 +1902,9 @@ def test_a_rejoin_closes_the_returned_server_before_it_touches_its_file(lab, why
     lab.n["db-01"].ssh_up, lab.n["db-01"].disk_ro = True, why == "disk"
     lab.n["db-01"].restart()
     lab.w.links()
+    lab.w.fault("refused", node=lab.n["db-01"], match="SET GLOBAL read_only=ON")    # the collector could not close it
     lab.collect()
-    assert lab.w.writers() == ["db-01", "db-02"]            # the known limit: shown with the rejoin as the way out
+    assert lab.w.writers() == ["db-01", "db-02"]            # shown with the rejoin as the way out
     jid = lab.plan("rejoin", cluster_id=lab.cid, service_id=lab.sid["db-01"])
     if why != "disk":
         lab.w.fault("refused", node=lab.n["db-01"], match="write ")
