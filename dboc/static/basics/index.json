@@ -41,6 +41,9 @@
     "customer_id": "고객번호", "customer_name": "고객 이름", "city": "도시", "order_id": "주문번호", "amount": "금액"
   },
   "refs": {
+    "codd-1970": {"t": "E. F. Codd, A Relational Model of Data for Large Shared Data Banks", "url": "https://www.engineering.upenn.edu/~zives/03f/cis550/codd.pdf", "kind": "paper", "prod": "1970", "checked": "1.4절: 값이 더 나뉘지 않는 표로 만드는 것을 normalization이라 부름. 2.1.3절: 두 릴레이션을 공통 열로 합치는 join", "date": "2026-12-30"},
+    "codd-1971": {"t": "E. F. Codd, Further Normalization of the Data Base Relational Model", "url": "https://forum.thethirdmanifesto.com/wp-content/uploads/asgarosforum/987737/00-efc-further-normalization.pdf", "kind": "paper", "prod": "1971", "checked": "함수 종속(1.2절), 후보키(1.3절), 주요 속성(2.3절), 2NF(2.5절)와 3NF(3.3절)의 정의, 삽입·갱신·삭제 때의 문제, 나눈 표를 자연 조인으로 되살림(2.1절)", "date": "2026-12-30"},
+    "kent-1983": {"t": "William Kent, A Simple Guide to Five Normal Forms in Relational Database Theory", "url": "http://www.bkent.net/Doc/simple5.htm", "kind": "paper", "prod": "1983", "checked": "1NF~5NF의 쉬운 설명, 정규화가 갱신 이상을 막는 대신 조회가 느려질 수 있다는 점", "date": "2026-12-30"},
     "mdb-bcnf": {"t": "Database Normalization: Boyce-Codd Normal Form", "url": "https://mariadb.com/docs/general-resources/database-theory/database-normalization/database-normalization-boyce-codd-normal-form", "prod": "MariaDB 문서", "checked": "3NF이면서 모든 결정자가 후보키인 상태. 4NF와 다름", "date": "2026-12-30"},
     "mdb-denorm": {"t": "Understanding Denormalization", "url": "https://mariadb.com/docs/general-resources/database-theory/database-normalization/understanding-denormalization", "prod": "MariaDB 문서", "checked": "성능 때문에 정규화를 되돌리는 일. 정규화한 구조의 성능이 괜찮으면 하지 말라는 권고", "date": "2026-12-30"},
     "mdb-except": {"t": "EXCEPT", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/set-operations/except", "prod": "MariaDB Server", "checked": "왼쪽 결과에서 오른쪽 결과에 있는 줄을 뺌. 같은 줄은 하나로 봄", "date": "2026-12-30"},
