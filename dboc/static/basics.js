@@ -120,13 +120,16 @@ function readsHTML(list, sql) {
   return own.length ? `<dl class="b-reads" aria-label="구절마다 하는 일">${own.map(([code, says]) => `<div><dt>${e(code)}</dt><dd>${fmt(says)}</dd></div>`).join("")}</dl>` : "";
 }
 /* one example: each statement with its own result right under it; `fold` hides the steps that only prepare */
-function exHTML(id, fold = [], inner = false) {
+/* `pick`: only these statements of the example, the rest stands somewhere else on the page */
+function exHTML(id, fold = [], inner = false, pick = null) {
   const steps = RES.examples[id], all = DOC.reads?.[id] || [], said = new Set();       // a part that comes again is not said again
-  return `<div class="b-ex" data-ex="${e(id)}">${steps.map((st, i) => {
+  const prep = (list) => (list.length ? `<details class="b-prep"><summary>먼저 ${list.some((x) => x.includes("TEMPORARY")) ? "임시 " : ""}표를 만드는 문장 보기</summary>${list.join("")}</details>` : "");
+  const shown = steps.map((st, i) => {
     const reads = all.filter((x) => !said.has(x) && flat(st.sql).includes(flat(x[0]))), says = readsHTML(reads, st.sql); reads.forEach((x) => said.add(x));
     const body = `${says ? `<div class="b-said">${codeHTML(st.sql, inner, didHTML(st))}${says}</div>` : codeHTML(st.sql, inner, didHTML(st))}${outHTML(st)}`;
-    return fold.includes(i) ? `<details class="b-prep"><summary>먼저 임시 표를 만드는 문장 보기</summary>${body}</details>` : body;
-  }).join("")}</div>`;
+    return [fold.includes(i), body];
+  }).filter((_, i) => !pick || pick.includes(i));
+  return `<div class="b-ex" data-ex="${e(id)}">${prep(shown.filter((x) => x[0]).map((x) => x[1]))}${shown.filter((x) => !x[0]).map((x) => x[1]).join("")}</div>`;
 }
 /* one listener for every copy button, those drawn later too */
 function bindCopy(v) {
@@ -141,7 +144,7 @@ function bindCopy(v) {
 /* ---------- blocks ---------- */
 const panel = (title, body, cls = "") => `<section class="panel ${cls}">${title ? `<h2>${fmt(title)}</h2>` : ""}${body}</section>`;
 const fold = (title, body, open) => `<details class="fold"${open ? " open" : ""}><summary>${fmt(title)}</summary><div class="body">${body}</div></details>`;
-const side = (s) => `<div class="b-side"><h3>${e(s.title)}</h3>${s.chain ? chainHTML(s.chain) + sqlFold(s.chain.tables.map((t) => t.ex)) : ""}${s.ex ? exHTML(s.ex) : ""}${s.says ? `<p>${fmt(s.says)}</p>` : ""}${paras(s.text)}</div>`;
+const side = (s) => `<div class="b-side"><h3>${e(s.title)}</h3>${s.chain ? chainHTML(s.chain) + sqlFold(s.chain.tables.map((t) => t.ex)) : ""}${s.ex ? exHTML(s.ex, s.fold, false, s.pick) : ""}${s.says ? `<p>${fmt(s.says)}</p>` : ""}${paras(s.text)}</div>`;
 const seg = (name, items, on) => `<div class="seg b-seg" role="group" aria-label="${e(name)}">${items.map((t, i) => `<button type="button" data-i="${i}" aria-pressed="${i === on}" class="${i === on ? "on" : ""}">${e(t.label)}</button>`).join("")}</div>`;
 const answer = (body) => `<details class="b-ans"><summary>정답 보기</summary><div>${body}</div></details>`;
 
@@ -167,7 +170,7 @@ const BLOCK = {
   erd: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div class="b-erdrow">${erdHTML(b.tables, { foot: true })}<div class="b-foot">${b.signs.map(([lo, hi, says]) => `<div>${footSVG(lo, hi)}<span>${e(says)}</span></div>`).join("")}</div></div>${paras(b.after)}${sqlFold(b.tables.map((t) => t.ex))}`),
   links: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>${paras(b.after)}${sqlFold(b.tables.map((t) => t.ex))}`),
   confuse: (b) => panel(b.title, `<div class="b-prose">${paras(b.body)}</div>${b.grid ? gridHTML(b.grid) : ""}`, "b-warn"),
-  mistake: (b) => panel(b.title, `<div class="b-prose">${paras(b.body)}</div><div class="b-three${b.cells.length === 2 ? " two" : ""}">${b.cells.map((c) => `<div class="b-side">${exHTML(c.ex)}<p>${fmt(c.says)}</p></div>`).join("")}</div>${paras(b.after)}`, "b-warn"),
+  mistake: (b) => panel(b.title, `<div class="b-prose">${paras(b.body)}</div><div class="b-three${b.cells.length === 2 ? " two" : ""}">${b.cells.map((c) => `<div class="b-side">${exHTML(c.ex, c.fold)}<p>${fmt(c.says)}</p></div>`).join("")}</div>${paras(b.after)}`, "b-warn"),
   quiz: (b) => panel("확인 문제", `<ol class="b-qs">${b.items.map((q) => `<li>${q.interview ? `<span class="tag">면접에서 이렇게 물으면</span> ` : ""}<b>${fmt(q.q)}</b>${answer(paras(q.a))}</li>`).join("")}</ol>`),
   try: (b) => panel("해 보기", `<ol class="b-qs two">${b.items.map((q) => `<li><b>${fmt(q.q)}</b>${answer(`<p>${fmt(q.a)}</p>${exHTML(q.ex)}`)}</li>`).join("")}</ol>`),
   more: (b) => `<div class="b-more"><h2>${b.items.length ? "보충과 근거" : "근거"}</h2><div class="b-folds">${b.items.map((m) => fold(m.title, `<div class="b-prose">${paras(m.body)}</div>${m.grid ? gridHTML(m.grid) : ""}${m.ex ? exHTML(m.ex, m.fold) : ""}${`<div class="b-prose">${paras(m.after)}</div>`}${m.ex2 ? exHTML(m.ex2, m.fold2) : ""}`)).join("")}${refsHTML(b)}</div></div>`,
@@ -198,7 +201,7 @@ const startAt = (items, at) => Math.max(0, items.findIndex((s) => s.id && s.id =
 const LIVE = {
   parts: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), (k) => partsHTML(b, k)),
   links: (el, b) => live(el, b.title, RES.examples[b.tables[0].ex][0].rows.map((r) => ({ label: `${r[0]} ${r[1]}`, id: r[0] })), 0, (s) => chainHTML(b, s.id)),
-  tabs: (el, b) => live(el, b.title, b.tabs, 0, (t) => `<p>${fmt(t.lead)}</p>${t.grid ? gridHTML(t.grid) : `<div class="b-two">${side(t.left)}${side(t.right)}</div>`}`),
+  tabs: (el, b) => live(el, b.title, b.tabs, 0, (t) => `<p>${fmt(t.lead)}</p>${t.grid ? gridHTML(t.grid) : t.cols ? `<div class="b-cols">${exHTML(t.cols.ex)}</div>${paras(t.cols.text)}<details class="b-prep"><summary>${e(t.cols.then)}</summary>${exHTML(t.cols.ex2, t.cols.fold)}</details>` : `<div class="b-two">${side(t.left)}${side(t.right)}</div>`}`),
   norm: (el, b, at) => live(el, b.title, b.stages, startAt(b.stages, at), (s, i) => normHTML(s, b.stages[i - 1])),
   sift: (el, b, at) => live(el, b.title, b.steps, startAt(b.steps, at), (s) => siftHTML(b, s)),
   order: (el, b, at) => live(el, b.title, b.stages, startAt(b.stages, at), (s, i) => orderHTML(b, s, i)),

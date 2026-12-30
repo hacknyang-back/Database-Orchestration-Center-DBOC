@@ -286,6 +286,63 @@ S07 = [
     E("S07-15", "company", *two(None, ("A", "START TRANSACTION;"), ("A", UP.format(4300000)), ("B", "SET SESSION innodb_lock_wait_timeout = 2;"), ("B", UP.format(4400000), {"waits": True, "err": 1205}), ("A", "COMMIT;", {"after": "B"}), ("B", FIVE))),
 ]
 
+PRODUCTS = """CREATE TABLE products (
+  product_id    INT           AUTO_INCREMENT PRIMARY KEY,
+  product_name  VARCHAR(20)   NOT NULL UNIQUE,
+  price         DECIMAL(10,2) NOT NULL CHECK (price >= 0),
+  status        VARCHAR(10)   NOT NULL DEFAULT '판매',
+  made_on       DATE,
+  created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
+);"""
+# parents before children: the four tables of T06, made by hand
+MINE = ("CREATE TABLE my_students (\n  student_id    INT          PRIMARY KEY,\n  student_name  VARCHAR(30)  NOT NULL,\n  email         VARCHAR(100) NOT NULL UNIQUE\n);",
+        "CREATE TABLE my_instructors (\n  instructor_id    INT          PRIMARY KEY,\n  instructor_name  VARCHAR(30)  NOT NULL\n);",
+        "CREATE TABLE my_courses (\n  course_id      INT          PRIMARY KEY,\n  course_name    VARCHAR(50)  NOT NULL,\n  instructor_id  INT          NOT NULL,\n"
+        "  FOREIGN KEY (instructor_id)\n    REFERENCES my_instructors (instructor_id)\n);",
+        "CREATE TABLE my_enrollments (\n  student_id  INT,\n  course_id   INT,\n  PRIMARY KEY (student_id, course_id),\n  FOREIGN KEY (student_id) REFERENCES my_students (student_id),\n"
+        "  FOREIGN KEY (course_id)  REFERENCES my_courses (course_id)\n);")
+TEAMS = ("CREATE TABLE teams (\n  team_id    INT PRIMARY KEY,\n  team_name  VARCHAR(20) NOT NULL\n);", "CREATE TABLE members (\n  member_id  INT PRIMARY KEY,\n  team_id    INT\n);",
+         "INSERT INTO teams\nVALUES (1, '가'), (2, '나');", "INSERT INTO members\nVALUES (11, 1), (12, 1), (21, 2);")
+
+
+def rule(word, change, err=None):
+    look = () if err else (S("SELECT member_id, team_id FROM members\nORDER  BY member_id;"),)
+    return (*TEAMS, f"ALTER TABLE members\n  ADD FOREIGN KEY (team_id) REFERENCES teams (team_id)\n  ON DELETE {word} ON UPDATE {word};", S(change, err=err) if err else change, *look)
+
+
+GONE, MOVED = "DELETE FROM teams WHERE team_id = 1;", "UPDATE teams SET team_id = 9 WHERE team_id = 1;"
+
+S08 = [
+    E("S08-01", "company", PRODUCTS, "INSERT INTO products (product_name, price)\nVALUES ('키보드', 45000), ('마우스', 19900.5);",
+      S("SELECT product_id, product_name, price, status, made_on\nFROM   products\nORDER  BY product_id;", rows=2)),
+    E("S08-02", "company", "ALTER TABLE departments\n  ADD COLUMN phone VARCHAR(20);", S("DESCRIBE departments;", rows=4)),
+    E("S08-03", "company", "CREATE TABLE memo (id INT PRIMARY KEY);", "DROP TABLE memo;", S("DROP TABLE departments;", err=1451)),
+    E("S08-04", "academy", *MINE),
+    E("S08-05", "academy", *MINE, "INSERT INTO my_students    SELECT * FROM students;", "INSERT INTO my_instructors SELECT * FROM instructors;", "INSERT INTO my_courses     SELECT * FROM courses;",
+      "INSERT INTO my_enrollments SELECT * FROM enrollments;",
+      S("SELECT s.student_name, c.course_name, i.instructor_name\nFROM   my_enrollments AS e\nJOIN   my_students    AS s ON s.student_id    = e.student_id\nJOIN   my_courses     AS c ON c.course_id     = e.course_id\n"
+        "JOIN   my_instructors AS i ON i.instructor_id = c.instructor_id\nORDER  BY e.student_id, e.course_id;", rows=4)),
+    # a value that does not fit is turned away by the type itself, before any other rule
+    E("S08-06", "company", PRODUCTS, S("INSERT INTO products (product_name, price)\nVALUES ('키보드', '비쌈');", err=1366), S("INSERT INTO products (product_name, price)\nVALUES ('아주 긴 이름이라서 스무 글자를 넘는 키보드', 45000);", err=1406)),
+    E("S08-07", "company", PRODUCTS, S("INSERT INTO products (product_name, price, made_on)\nVALUES ('키보드', 45000, '2026-02-30');", err=1292), S("INSERT INTO products (product_name, price)\nVALUES ('키보드', 100000000);", err=1264)),
+    E("S08-08", "company", *rule("RESTRICT", GONE, 1451)),
+    E("S08-09", "company", *rule("RESTRICT", MOVED, 1451)),
+    E("S08-10", "company", *rule("CASCADE", GONE)),
+    E("S08-11", "company", *rule("CASCADE", MOVED)),
+    E("S08-12", "company", *rule("SET NULL", GONE)),
+    E("S08-13", "company", *rule("SET NULL", MOVED)),
+    E("S08-14", "company", "CREATE TEMPORARY TABLE pay (\n  a DOUBLE,\n  b DECIMAL(10,2)\n);", "INSERT INTO pay\nVALUES (0.1, 0.1), (0.2, 0.2);", S("SELECT SUM(a), SUM(b),\n       SUM(a) = 0.3, SUM(b) = 0.3\nFROM   pay;", rows=1)),
+    E("S08-15", "company", "CREATE TEMPORARY TABLE visits (\n  small INT,\n  big   BIGINT\n);", "INSERT INTO visits (big)\nVALUES (2147483648);", S("INSERT INTO visits (small)\nVALUES (2147483648);", err=1264)),
+    E("S08-16", "company", "CREATE TABLE notices (\n  notice_id  INT AUTO_INCREMENT PRIMARY KEY,\n  title      VARCHAR(100) NOT NULL,\n  body       TEXT,\n  posted_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP\n);",
+      S("DESCRIBE notices;", rows=4)),
+    E("S08-17", "company", "ALTER TABLE employees\n  ADD COLUMN work_type VARCHAR(10) NOT NULL DEFAULT '정규';", S("SELECT emp_id, emp_name, work_type\nFROM   employees\nWHERE  emp_id <= 3\nORDER  BY emp_id;", rows=3)),
+    E("S08-18", "academy", S(MINE[2], err=1005)),
+    E("S08-19", "company", PRODUCTS, "INSERT INTO products (product_name, price)\nVALUES ('키보드', 45000), ('마우스', 19900);", "DELETE FROM products WHERE product_id = 2;", "INSERT INTO products (product_name, price)\nVALUES ('모니터', 210000);",
+      S("SELECT product_id, product_name\nFROM   products\nORDER  BY product_id;", rows=2)),
+    E("S08-20", "company", "SET SESSION time_zone = '+09:00';", "CREATE TEMPORARY TABLE times (\n  a DATETIME,\n  b TIMESTAMP\n);", "INSERT INTO times\nVALUES ('2026-12-28 09:00:00', '2026-12-28 09:00:00');", "SET SESSION time_zone = '+00:00';",
+      S("SELECT a, b\nFROM   times;", rows=1)),
+]
+
 F = [
     E("F-01", "company", "SELECT @@sql_mode;", S("SELECT dept_id, emp_name, COUNT(*)\nFROM   employees\nGROUP  BY dept_id\nORDER  BY dept_id;", rows=6)),
     E("F-02", "company", "SELECT @@transaction_isolation, @@innodb_snapshot_isolation;"),
@@ -332,4 +389,4 @@ F = [
         "SELECT e.emp_id, d.dept_id FROM departments AS d LEFT JOIN employees AS e ON e.dept_id = d.dept_id;", rows=0)),
 ]
 
-EXAMPLES = T01 + T03 + T04 + T05 + T06 + S01 + S02 + S03 + S04 + S05 + S06 + S07 + F
+EXAMPLES = T01 + T03 + T04 + T05 + T06 + S01 + S02 + S03 + S04 + S05 + S06 + S07 + S08 + F

@@ -180,5 +180,5 @@
       ]
     }
   ],
-  "next": {"href": "#/basics", "title": "목차로", "line": "SQL 08 표 만들기는 준비 중입니다."}
+  "next": {"href": "#/basics/S08", "title": "SQL 08 표 만들기", "line": "규칙이 있는 표를 직접 만듭니다."}
 }

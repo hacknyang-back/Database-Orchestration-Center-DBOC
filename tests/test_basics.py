@@ -389,6 +389,26 @@ def test_the_two_sessions_say_what_each_statement_gave():
     assert table("S07", "S07-14")["rows"] == [["1", "REPEATABLE-READ"]]
 
 
+def test_a_statement_that_is_split_over_two_places_is_shown_whole():
+    for i in WITH_SQL:
+        picks = {}
+        for d in walk(unit(i)):
+            if "pick" in d:
+                picks.setdefault(d["ex"], []).extend(d["pick"])
+        assert all(sorted(p) == list(range(len(results(i)["examples"][ex]))) for ex, p in picks.items()), i
+
+
+def test_the_four_tables_are_made_parents_first_and_hold_the_same_lines():
+    made = [flat(s["sql"]) for s in results("S08")["examples"]["S08-04"]]
+    names = [re.match(r"CREATE TABLE my_(\w+)", q)[1] for q in made]
+    assert sorted(names) == ["courses", "enrollments", "instructors", "students"]
+    for n, q in enumerate(made):
+        assert all(p in names[:n] for p in re.findall(r"REFERENCES my_(\w+)", q)), q
+    joined, whole = table("S08", "S08-05", -1), table("T06", "T06-14")
+    at = [whole["columns"].index(c) for c in joined["columns"]]
+    assert joined["rows"] == [[r[k] for k in at] for r in whole["rows"]]
+
+
 # ---------- sources ----------
 def test_every_source_was_read_and_says_what_it_proves():
     refs, papers = set(INDEX["lab"]["refs"]), set()

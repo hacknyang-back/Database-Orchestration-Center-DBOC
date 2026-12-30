@@ -85,6 +85,9 @@
 .b-give { align-self: center; text-align: center; font-size: 12.5px; overflow-wrap: anywhere; } .b-give code { display: block; margin-top: 4px; white-space: normal; } .b-give span::before { content: "→"; display: block; font-size: 26px; line-height: 1; color: var(--accent); }
 .b-code mark { background: #fde68a; color: #1a1300; font-weight: 700; border-radius: 2px; }
 
+/* the statements of one example, two next to each other */
+.b-cols .b-ex { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 20px; align-items: start; }
+
 /* two sessions, step by step */
 .b-go { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; } .b-go span { flex: 1 1 320px; } .b-go b { font-variant-numeric: tabular-nums; }
 .b-duo { list-style: none; margin: 0; padding: 0; background: linear-gradient(var(--line-soft), var(--line-soft)) 50% 0 / 1px 100% no-repeat; } .b-duo li { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; margin: 0 0 6px; } .b-duo .two > div { grid-column: 2; }
@@ -137,7 +140,7 @@
 
 @media (max-width: 1100px) { .b-inner { grid-template-columns: minmax(0, 1fr); } .b-give span::before { content: "↓"; } .b-sift { grid-template-columns: minmax(0, 1fr); } .b-join { grid-template-columns: minmax(0, 1fr); } .b-join > :nth-child(2) { grid-area: auto; } .b-erdrow, .beside .b-said { grid-template-columns: minmax(0, 1fr); } .b-sum.tall { flex-direction: row; }
   .b-flow { grid-auto-flow: row; gap: 20px; } .b-flow li + li::before { content: "↓↑"; left: 14px; top: -11px; } .b-eras { grid-template-columns: repeat(2, minmax(0, 1fr)); } .b-three { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 860px) { .b-duo { background: none; } .b-duo li { grid-template-columns: minmax(0, 1fr); } .b-duo .two > div { grid-column: 1; margin-left: 24px; } .b-two, .b-three.two, .b-rules, .b-qs.two, .b-unit, .b-folds { grid-template-columns: minmax(0, 1fr); } .b-next { padding: 12px 14px; } }
+@media (max-width: 860px) { .b-cols .b-ex { grid-template-columns: minmax(0, 1fr); } .b-duo { background: none; } .b-duo li { grid-template-columns: minmax(0, 1fr); } .b-duo .two > div { grid-column: 1; margin-left: 24px; } .b-two, .b-three.two, .b-rules, .b-qs.two, .b-unit, .b-folds { grid-template-columns: minmax(0, 1fr); } .b-next { padding: 12px 14px; } }
 @media (max-width: 600px) {
   .b-hint { display: inline; } .b-res :is(th, td) { padding: 4px 8px; }
   .b-code pre { padding: 36px 12px 9px; }      /* the copy button gets a line of its own: nothing is written under it */

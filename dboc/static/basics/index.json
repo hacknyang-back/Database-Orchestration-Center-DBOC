@@ -18,7 +18,7 @@
       {"id": "S05", "no": "05", "title": "JOIN", "line": "나눈 표를 다시 함께 보기", "ready": true},
       {"id": "S06", "no": "06", "title": "서브쿼리와 WITH", "line": "EXISTS, UNION까지", "ready": true},
       {"id": "S07", "no": "07", "title": "고치기와 트랜잭션", "line": "두 사람이 동시에 고치면", "ready": true},
-      {"id": "S08", "no": "08", "title": "표 만들기", "line": "자료형과 제약", "ready": false},
+      {"id": "S08", "no": "08", "title": "표 만들기", "line": "자료형과 제약", "ready": true},
       {"id": "S09", "no": "09", "title": "인덱스와 EXPLAIN", "line": "10만 줄에서 빨리 찾기", "ready": false},
       {"id": "S10", "no": "10", "title": "계정, 백업, 장애", "line": "이 DB가 죽으면?", "ready": false}
     ]}
@@ -170,6 +170,19 @@
     "mdb-lock": {"t": "InnoDB Lock Modes", "url": "https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-lock-modes", "prod": "MariaDB Server", "checked": "고칠 때 거는 배타 잠금. 다른 트랜잭션은 그 줄을 읽을 수 있음", "date": "2026-12-30"},
     "mdb-innovar": {"t": "InnoDB System Variables", "url": "https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-system-variables", "prod": "MariaDB Server", "checked": "innodb_snapshot_isolation(11.6.2부터 켜짐)과 오류 1020, innodb_lock_wait_timeout 50초, innodb_flush_log_at_trx_commit 1", "date": "2026-12-30"},
     "pg-gloss": {"t": "Glossary: ACID", "url": "https://www.postgresql.org/docs/current/glossary.html", "prod": "PostgreSQL", "checked": "원자성, 일관성, 격리성, 지속성의 뜻", "date": "2026-12-30"},
+    "mdb-createtable": {"t": "CREATE TABLE", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-definition/create/create-table", "prod": "MariaDB Server", "checked": "열의 정의, DEFAULT, CHECK, AUTO_INCREMENT를 쓰는 자리", "date": "2026-12-30"},
+    "mdb-altertable": {"t": "ALTER TABLE", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-definition/alter/alter-table", "prod": "MariaDB Server", "checked": "열과 외래 키를 더하는 문법. 표를 쓰는 다른 접속이 있으면 기다림", "date": "2026-12-30"},
+    "mdb-droptable": {"t": "DROP TABLE", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-definition/drop/drop-table", "prod": "MariaDB Server", "checked": "표와 자료를 모두 없앰. 외래 키가 가리키는 표는 지울 수 없음", "date": "2026-12-30"},
+    "mdb-autoinc": {"t": "AUTO_INCREMENT", "url": "https://mariadb.com/docs/server/reference/data-types/auto_increment", "prod": "MariaDB Server", "checked": "1부터 번호를 붙임. 표에 하나만 둘 수 있고 키여야 함", "date": "2026-12-30"},
+    "mdb-int": {"t": "INT", "url": "https://mariadb.com/docs/server/reference/data-types/numeric-data-types/int", "prod": "MariaDB Server", "checked": "-2147483648부터 2147483647까지", "date": "2026-12-30"},
+    "mdb-bigint": {"t": "BIGINT", "url": "https://mariadb.com/docs/server/reference/data-types/numeric-data-types/bigint", "prod": "MariaDB Server", "checked": "-9223372036854775808부터 9223372036854775807까지", "date": "2026-12-30"},
+    "mdb-decimal": {"t": "DECIMAL", "url": "https://mariadb.com/docs/server/reference/data-types/numeric-data-types/decimal", "prod": "MariaDB Server", "checked": "정확한 고정 소수점 수. M은 전체 자릿수, D는 소수 자릿수", "date": "2026-12-30"},
+    "mdb-double": {"t": "DOUBLE", "url": "https://mariadb.com/docs/server/reference/data-types/numeric-data-types/double", "prod": "MariaDB Server", "checked": "어림한 값을 저장함. 약 15자리까지 정확함", "date": "2026-12-30"},
+    "mdb-varchar": {"t": "VARCHAR", "url": "https://mariadb.com/docs/server/reference/data-types/string-data-types/varchar", "prod": "MariaDB Server", "checked": "길이가 달라지는 글자. M은 글자 수", "date": "2026-12-30"},
+    "mdb-text": {"t": "TEXT", "url": "https://mariadb.com/docs/server/reference/data-types/string-data-types/text", "prod": "MariaDB Server", "checked": "65,535바이트까지의 긴 글", "date": "2026-12-30"},
+    "mdb-date": {"t": "DATE", "url": "https://mariadb.com/docs/server/reference/data-types/date-and-time-data-types/date", "prod": "MariaDB Server", "checked": "날짜. YYYY-MM-DD로 보여 줌", "date": "2026-12-30"},
+    "mdb-datetime": {"t": "DATETIME", "url": "https://mariadb.com/docs/server/reference/data-types/date-and-time-data-types/datetime", "prod": "MariaDB Server", "checked": "시간대가 값에 영향을 주지 않음", "date": "2026-12-30"},
+    "mdb-timestamp": {"t": "TIMESTAMP", "url": "https://mariadb.com/docs/server/reference/data-types/date-and-time-data-types/timestamp", "prod": "MariaDB Server", "checked": "UTC로 바꿔 저장하고 접속의 시간대로 되돌려 보여 줌", "date": "2026-12-30"},
     "mdb-json": {"t": "JSON Data Type", "url": "https://mariadb.com/docs/server/reference/data-types/string-data-types/json", "prod": "MariaDB Server", "checked": "JSON은 LONGTEXT의 다른 이름. JSON_VALID로 모양을 확인함", "date": "2026-12-30"}
   },
   "lab": {

@@ -1,0 +1,173 @@
+{"unit": "S08", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+ "S08-01": [
+  {"sql": "CREATE TABLE products (\n  product_id    INT           AUTO_INCREMENT PRIMARY KEY,\n  product_name  VARCHAR(20)   NOT NULL UNIQUE,\n  price         DECIMAL(10,2) NOT NULL CHECK (price >= 0),\n  status        VARCHAR(10)   NOT NULL DEFAULT '판매',\n  made_on       DATE,\n  created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP\n);", "done": true},
+  {"sql": "INSERT INTO products (product_name, price)\nVALUES ('키보드', 45000), ('마우스', 19900.5);", "changed": 2},
+  {"sql": "SELECT product_id, product_name, price, status, made_on\nFROM   products\nORDER  BY product_id;", "columns": ["product_id", "product_name", "price", "status", "made_on"], "rows": [
+   ["1", "키보드", "45000.00", "판매", null],
+   ["2", "마우스", "19900.50", "판매", null]
+  ]}
+ ],
+ "S08-02": [
+  {"sql": "ALTER TABLE departments\n  ADD COLUMN phone VARCHAR(20);", "done": true},
+  {"sql": "DESCRIBE departments;", "columns": ["Field", "Type", "Null", "Key", "Default", "Extra"], "rows": [
+   ["dept_id", "int(11)", "NO", "PRI", null, ""],
+   ["dept_name", "varchar(30)", "NO", "UNI", null, ""],
+   ["location", "varchar(30)", "YES", "", null, ""],
+   ["phone", "varchar(20)", "YES", "", null, ""]
+  ]}
+ ],
+ "S08-03": [
+  {"sql": "CREATE TABLE memo (id INT PRIMARY KEY);", "done": true},
+  {"sql": "DROP TABLE memo;", "done": true},
+  {"sql": "DROP TABLE departments;", "error": {"code": 1451, "message": "Cannot delete or update a parent row: a foreign key constraint fails"}}
+ ],
+ "S08-04": [
+  {"sql": "CREATE TABLE my_students (\n  student_id    INT          PRIMARY KEY,\n  student_name  VARCHAR(30)  NOT NULL,\n  email         VARCHAR(100) NOT NULL UNIQUE\n);", "done": true},
+  {"sql": "CREATE TABLE my_instructors (\n  instructor_id    INT          PRIMARY KEY,\n  instructor_name  VARCHAR(30)  NOT NULL\n);", "done": true},
+  {"sql": "CREATE TABLE my_courses (\n  course_id      INT          PRIMARY KEY,\n  course_name    VARCHAR(50)  NOT NULL,\n  instructor_id  INT          NOT NULL,\n  FOREIGN KEY (instructor_id)\n    REFERENCES my_instructors (instructor_id)\n);", "done": true},
+  {"sql": "CREATE TABLE my_enrollments (\n  student_id  INT,\n  course_id   INT,\n  PRIMARY KEY (student_id, course_id),\n  FOREIGN KEY (student_id) REFERENCES my_students (student_id),\n  FOREIGN KEY (course_id)  REFERENCES my_courses (course_id)\n);", "done": true}
+ ],
+ "S08-05": [
+  {"sql": "CREATE TABLE my_students (\n  student_id    INT          PRIMARY KEY,\n  student_name  VARCHAR(30)  NOT NULL,\n  email         VARCHAR(100) NOT NULL UNIQUE\n);", "done": true},
+  {"sql": "CREATE TABLE my_instructors (\n  instructor_id    INT          PRIMARY KEY,\n  instructor_name  VARCHAR(30)  NOT NULL\n);", "done": true},
+  {"sql": "CREATE TABLE my_courses (\n  course_id      INT          PRIMARY KEY,\n  course_name    VARCHAR(50)  NOT NULL,\n  instructor_id  INT          NOT NULL,\n  FOREIGN KEY (instructor_id)\n    REFERENCES my_instructors (instructor_id)\n);", "done": true},
+  {"sql": "CREATE TABLE my_enrollments (\n  student_id  INT,\n  course_id   INT,\n  PRIMARY KEY (student_id, course_id),\n  FOREIGN KEY (student_id) REFERENCES my_students (student_id),\n  FOREIGN KEY (course_id)  REFERENCES my_courses (course_id)\n);", "done": true},
+  {"sql": "INSERT INTO my_students    SELECT * FROM students;", "changed": 3},
+  {"sql": "INSERT INTO my_instructors SELECT * FROM instructors;", "changed": 2},
+  {"sql": "INSERT INTO my_courses     SELECT * FROM courses;", "changed": 3},
+  {"sql": "INSERT INTO my_enrollments SELECT * FROM enrollments;", "changed": 4},
+  {"sql": "SELECT s.student_name, c.course_name, i.instructor_name\nFROM   my_enrollments AS e\nJOIN   my_students    AS s ON s.student_id    = e.student_id\nJOIN   my_courses     AS c ON c.course_id     = e.course_id\nJOIN   my_instructors AS i ON i.instructor_id = c.instructor_id\nORDER  BY e.student_id, e.course_id;", "columns": ["student_name", "course_name", "instructor_name"], "rows": [
+   ["김민수", "Linux", "최강사"],
+   ["김민수", "Docker", "최강사"],
+   ["이지은", "Linux", "최강사"],
+   ["박준호", "Network", "정강사"]
+  ]}
+ ],
+ "S08-06": [
+  {"sql": "CREATE TABLE products (\n  product_id    INT           AUTO_INCREMENT PRIMARY KEY,\n  product_name  VARCHAR(20)   NOT NULL UNIQUE,\n  price         DECIMAL(10,2) NOT NULL CHECK (price >= 0),\n  status        VARCHAR(10)   NOT NULL DEFAULT '판매',\n  made_on       DATE,\n  created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP\n);", "done": true},
+  {"sql": "INSERT INTO products (product_name, price)\nVALUES ('키보드', '비쌈');", "error": {"code": 1366, "message": "Incorrect decimal value: '비쌈' for column `hacknyang_company_lab`.`products`.`price` at row 1"}},
+  {"sql": "INSERT INTO products (product_name, price)\nVALUES ('아주 긴 이름이라서 스무 글자를 넘는 키보드', 45000);", "error": {"code": 1406, "message": "Data too long for column 'product_name' at row 1"}}
+ ],
+ "S08-07": [
+  {"sql": "CREATE TABLE products (\n  product_id    INT           AUTO_INCREMENT PRIMARY KEY,\n  product_name  VARCHAR(20)   NOT NULL UNIQUE,\n  price         DECIMAL(10,2) NOT NULL CHECK (price >= 0),\n  status        VARCHAR(10)   NOT NULL DEFAULT '판매',\n  made_on       DATE,\n  created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP\n);", "done": true},
+  {"sql": "INSERT INTO products (product_name, price, made_on)\nVALUES ('키보드', 45000, '2026-02-30');", "error": {"code": 1292, "message": "Incorrect date value: '2026-02-30' for column `hacknyang_company_lab`.`products`.`made_on` at row 1"}},
+  {"sql": "INSERT INTO products (product_name, price)\nVALUES ('키보드', 100000000);", "error": {"code": 1264, "message": "Out of range value for column 'price' at row 1"}}
+ ],
+ "S08-08": [
+  {"sql": "CREATE TABLE teams (\n  team_id    INT PRIMARY KEY,\n  team_name  VARCHAR(20) NOT NULL\n);", "done": true},
+  {"sql": "CREATE TABLE members (\n  member_id  INT PRIMARY KEY,\n  team_id    INT\n);", "done": true},
+  {"sql": "INSERT INTO teams\nVALUES (1, '가'), (2, '나');", "changed": 2},
+  {"sql": "INSERT INTO members\nVALUES (11, 1), (12, 1), (21, 2);", "changed": 3},
+  {"sql": "ALTER TABLE members\n  ADD FOREIGN KEY (team_id) REFERENCES teams (team_id)\n  ON DELETE RESTRICT ON UPDATE RESTRICT;", "done": true},
+  {"sql": "DELETE FROM teams WHERE team_id = 1;", "error": {"code": 1451, "message": "Cannot delete or update a parent row: a foreign key constraint fails (`hacknyang_company_lab`.`members`, CONSTRAINT `members_ibfk_1` FOREIGN KEY (`team_id`) REFERENCES `teams` (`team_id`))"}}
+ ],
+ "S08-09": [
+  {"sql": "CREATE TABLE teams (\n  team_id    INT PRIMARY KEY,\n  team_name  VARCHAR(20) NOT NULL\n);", "done": true},
+  {"sql": "CREATE TABLE members (\n  member_id  INT PRIMARY KEY,\n  team_id    INT\n);", "done": true},
+  {"sql": "INSERT INTO teams\nVALUES (1, '가'), (2, '나');", "changed": 2},
+  {"sql": "INSERT INTO members\nVALUES (11, 1), (12, 1), (21, 2);", "changed": 3},
+  {"sql": "ALTER TABLE members\n  ADD FOREIGN KEY (team_id) REFERENCES teams (team_id)\n  ON DELETE RESTRICT ON UPDATE RESTRICT;", "done": true},
+  {"sql": "UPDATE teams SET team_id = 9 WHERE team_id = 1;", "error": {"code": 1451, "message": "Cannot delete or update a parent row: a foreign key constraint fails (`hacknyang_company_lab`.`members`, CONSTRAINT `members_ibfk_1` FOREIGN KEY (`team_id`) REFERENCES `teams` (`team_id`))"}}
+ ],
+ "S08-10": [
+  {"sql": "CREATE TABLE teams (\n  team_id    INT PRIMARY KEY,\n  team_name  VARCHAR(20) NOT NULL\n);", "done": true},
+  {"sql": "CREATE TABLE members (\n  member_id  INT PRIMARY KEY,\n  team_id    INT\n);", "done": true},
+  {"sql": "INSERT INTO teams\nVALUES (1, '가'), (2, '나');", "changed": 2},
+  {"sql": "INSERT INTO members\nVALUES (11, 1), (12, 1), (21, 2);", "changed": 3},
+  {"sql": "ALTER TABLE members\n  ADD FOREIGN KEY (team_id) REFERENCES teams (team_id)\n  ON DELETE CASCADE ON UPDATE CASCADE;", "done": true},
+  {"sql": "DELETE FROM teams WHERE team_id = 1;", "changed": 1},
+  {"sql": "SELECT member_id, team_id FROM members\nORDER  BY member_id;", "columns": ["member_id", "team_id"], "rows": [
+   ["21", "2"]
+  ]}
+ ],
+ "S08-11": [
+  {"sql": "CREATE TABLE teams (\n  team_id    INT PRIMARY KEY,\n  team_name  VARCHAR(20) NOT NULL\n);", "done": true},
+  {"sql": "CREATE TABLE members (\n  member_id  INT PRIMARY KEY,\n  team_id    INT\n);", "done": true},
+  {"sql": "INSERT INTO teams\nVALUES (1, '가'), (2, '나');", "changed": 2},
+  {"sql": "INSERT INTO members\nVALUES (11, 1), (12, 1), (21, 2);", "changed": 3},
+  {"sql": "ALTER TABLE members\n  ADD FOREIGN KEY (team_id) REFERENCES teams (team_id)\n  ON DELETE CASCADE ON UPDATE CASCADE;", "done": true},
+  {"sql": "UPDATE teams SET team_id = 9 WHERE team_id = 1;", "changed": 1},
+  {"sql": "SELECT member_id, team_id FROM members\nORDER  BY member_id;", "columns": ["member_id", "team_id"], "rows": [
+   ["11", "9"],
+   ["12", "9"],
+   ["21", "2"]
+  ]}
+ ],
+ "S08-12": [
+  {"sql": "CREATE TABLE teams (\n  team_id    INT PRIMARY KEY,\n  team_name  VARCHAR(20) NOT NULL\n);", "done": true},
+  {"sql": "CREATE TABLE members (\n  member_id  INT PRIMARY KEY,\n  team_id    INT\n);", "done": true},
+  {"sql": "INSERT INTO teams\nVALUES (1, '가'), (2, '나');", "changed": 2},
+  {"sql": "INSERT INTO members\nVALUES (11, 1), (12, 1), (21, 2);", "changed": 3},
+  {"sql": "ALTER TABLE members\n  ADD FOREIGN KEY (team_id) REFERENCES teams (team_id)\n  ON DELETE SET NULL ON UPDATE SET NULL;", "done": true},
+  {"sql": "DELETE FROM teams WHERE team_id = 1;", "changed": 1},
+  {"sql": "SELECT member_id, team_id FROM members\nORDER  BY member_id;", "columns": ["member_id", "team_id"], "rows": [
+   ["11", null],
+   ["12", null],
+   ["21", "2"]
+  ]}
+ ],
+ "S08-13": [
+  {"sql": "CREATE TABLE teams (\n  team_id    INT PRIMARY KEY,\n  team_name  VARCHAR(20) NOT NULL\n);", "done": true},
+  {"sql": "CREATE TABLE members (\n  member_id  INT PRIMARY KEY,\n  team_id    INT\n);", "done": true},
+  {"sql": "INSERT INTO teams\nVALUES (1, '가'), (2, '나');", "changed": 2},
+  {"sql": "INSERT INTO members\nVALUES (11, 1), (12, 1), (21, 2);", "changed": 3},
+  {"sql": "ALTER TABLE members\n  ADD FOREIGN KEY (team_id) REFERENCES teams (team_id)\n  ON DELETE SET NULL ON UPDATE SET NULL;", "done": true},
+  {"sql": "UPDATE teams SET team_id = 9 WHERE team_id = 1;", "changed": 1},
+  {"sql": "SELECT member_id, team_id FROM members\nORDER  BY member_id;", "columns": ["member_id", "team_id"], "rows": [
+   ["11", null],
+   ["12", null],
+   ["21", "2"]
+  ]}
+ ],
+ "S08-14": [
+  {"sql": "CREATE TEMPORARY TABLE pay (\n  a DOUBLE,\n  b DECIMAL(10,2)\n);", "done": true},
+  {"sql": "INSERT INTO pay\nVALUES (0.1, 0.1), (0.2, 0.2);", "changed": 2},
+  {"sql": "SELECT SUM(a), SUM(b),\n       SUM(a) = 0.3, SUM(b) = 0.3\nFROM   pay;", "columns": ["SUM(a)", "SUM(b)", "SUM(a) = 0.3", "SUM(b) = 0.3"], "rows": [
+   ["0.30000000000000004", "0.30", "0", "1"]
+  ]}
+ ],
+ "S08-15": [
+  {"sql": "CREATE TEMPORARY TABLE visits (\n  small INT,\n  big   BIGINT\n);", "done": true},
+  {"sql": "INSERT INTO visits (big)\nVALUES (2147483648);", "changed": 1},
+  {"sql": "INSERT INTO visits (small)\nVALUES (2147483648);", "error": {"code": 1264, "message": "Out of range value for column 'small' at row 1"}}
+ ],
+ "S08-16": [
+  {"sql": "CREATE TABLE notices (\n  notice_id  INT AUTO_INCREMENT PRIMARY KEY,\n  title      VARCHAR(100) NOT NULL,\n  body       TEXT,\n  posted_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP\n);", "done": true},
+  {"sql": "DESCRIBE notices;", "columns": ["Field", "Type", "Null", "Key", "Default", "Extra"], "rows": [
+   ["notice_id", "int(11)", "NO", "PRI", null, "auto_increment"],
+   ["title", "varchar(100)", "NO", "", null, ""],
+   ["body", "text", "YES", "", null, ""],
+   ["posted_at", "datetime", "NO", "", "current_timestamp()", ""]
+  ]}
+ ],
+ "S08-17": [
+  {"sql": "ALTER TABLE employees\n  ADD COLUMN work_type VARCHAR(10) NOT NULL DEFAULT '정규';", "done": true},
+  {"sql": "SELECT emp_id, emp_name, work_type\nFROM   employees\nWHERE  emp_id <= 3\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "work_type"], "rows": [
+   ["1", "한지우", "정규"],
+   ["2", "오세린", "정규"],
+   ["3", "김서준", "정규"]
+  ]}
+ ],
+ "S08-18": [
+  {"sql": "CREATE TABLE my_courses (\n  course_id      INT          PRIMARY KEY,\n  course_name    VARCHAR(50)  NOT NULL,\n  instructor_id  INT          NOT NULL,\n  FOREIGN KEY (instructor_id)\n    REFERENCES my_instructors (instructor_id)\n);", "error": {"code": 1005, "message": "Can't create table `hacknyang_academy_lab`.`my_courses` (errno: 150 \"Foreign key constraint is incorrectly formed\")"}}
+ ],
+ "S08-19": [
+  {"sql": "CREATE TABLE products (\n  product_id    INT           AUTO_INCREMENT PRIMARY KEY,\n  product_name  VARCHAR(20)   NOT NULL UNIQUE,\n  price         DECIMAL(10,2) NOT NULL CHECK (price >= 0),\n  status        VARCHAR(10)   NOT NULL DEFAULT '판매',\n  made_on       DATE,\n  created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP\n);", "done": true},
+  {"sql": "INSERT INTO products (product_name, price)\nVALUES ('키보드', 45000), ('마우스', 19900);", "changed": 2},
+  {"sql": "DELETE FROM products WHERE product_id = 2;", "changed": 1},
+  {"sql": "INSERT INTO products (product_name, price)\nVALUES ('모니터', 210000);", "changed": 1},
+  {"sql": "SELECT product_id, product_name\nFROM   products\nORDER  BY product_id;", "columns": ["product_id", "product_name"], "rows": [
+   ["1", "키보드"],
+   ["3", "모니터"]
+  ]}
+ ],
+ "S08-20": [
+  {"sql": "SET SESSION time_zone = '+09:00';", "done": true},
+  {"sql": "CREATE TEMPORARY TABLE times (\n  a DATETIME,\n  b TIMESTAMP\n);", "done": true},
+  {"sql": "INSERT INTO times\nVALUES ('2026-12-28 09:00:00', '2026-12-28 09:00:00');", "changed": 1},
+  {"sql": "SET SESSION time_zone = '+00:00';", "done": true},
+  {"sql": "SELECT a, b\nFROM   times;", "columns": ["a", "b"], "rows": [
+   ["2026-12-28 09:00:00", "2026-12-28 00:00:00"]
+  ]}
+ ]
+}}
