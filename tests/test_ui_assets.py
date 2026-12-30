@@ -120,7 +120,7 @@ def test_index_load_order_and_csp_rules():
     assert pos == sorted(pos), "load order: fonts → foundation → brand → product CSS"
     assert html.index("hn/dist/hn-boot.js") < pos[0] < html.index("hn/dist/hn-foundation.js") < html.index("/static/app.js")
     assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", html), "inline <script> is blocked by the CSP"
-    for f in ("index.html", "trust.html", "app.js", "explorer.js", "proxy.js", "trust.js", "trust-public.js"):
+    for f in ("index.html", "trust.html", "app.js", "explorer.js", "proxy.js", "basics.js", "trust.js", "trust-public.js"):
         assert not re.search(r"""\sstyle\s*=\s*["'`$]""", (STATIC / f).read_text()), f"style= attribute in {f} (CSP style-src 'self')"
     for ref in re.findall(r'(?:href|src)="/static/([^"?]+)"', html):
         assert (STATIC / ref).is_file(), ref
@@ -212,7 +212,7 @@ def test_views_only_touch_their_own_container():
     assert "timers.push(setInterval(" not in js, "start view timers with tick(v, fn, ms) so they stop with their container"
     assert "prev.replaceWith(v)" in js
     assert not re.search(r"proxyMod\((?!v, )", js), "every proxyMod call passes its view container first"
-    for name in ("proxy.js", "explorer.js"):
+    for name in ("proxy.js", "explorer.js", "basics.js"):
         mod = (STATIC / name).read_text()
         assert not re.search(r"document\.(querySelector|querySelectorAll|getElementById)\(", mod), name
 

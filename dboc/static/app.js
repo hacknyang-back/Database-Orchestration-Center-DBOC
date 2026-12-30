@@ -172,6 +172,7 @@ const ICON = {
   jobs: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
   sql: '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/>',
   audit: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  basics: '<path d="M12 6.5C10.2 5 7.6 4.5 4 4.5v13c3.6 0 6.2.5 8 2 1.8-1.5 4.4-2 8-2v-13c-3.6 0-6.2.5-8 2zM12 6.5v13"/>',
   explore: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><path d="M10 6.5h4.5a3 3 0 0 1 3 3V14M6.5 10v4.5a3 3 0 0 0 3 3H14"/>',
   compare: '<path d="M12 3v18M4 7h5M4 12h5M4 17h5M15 7h5M15 12h5M15 17h5"/>',
   design: '<path d="M4 20h16M6 16l9.5-9.5 3 3L9 19H6z"/><path d="m13.5 8.5 3 3"/>',
@@ -184,7 +185,7 @@ const ICON = {
 };
 const NAV = [      /* group, its icon (all that the rail of two designs shows), pages */
   ["운영", "overview", [["overview", "개요"], ["inventory", "서버"], ["topology", "클러스터"], ["proxy", "접속 계층"], ["monitor", "모니터"], ["events", "이벤트"]]],
-  ["학습·설계", "academy", [["explore", "아키텍처 탐색"], ["compare", "비교"], ["design", "설계"], ["academy", "학습 과제·용어"]]],
+  ["학습·설계", "academy", [["basics", "DB 기초"], ["explore", "아키텍처 탐색"], ["compare", "비교"], ["design", "설계"], ["academy", "학습 과제·용어"]]],
   ["변경", "deploy", [["deploy", "구축"], ["import", "가져오기"], ["jobs", "작업"]]],
   ["데이터 보호", "backup", [["backup", "백업"]]],
   ["도구", "sql", [["sql", "SQL 콘솔"], ["audit", "감사 로그"]]],
@@ -358,6 +359,7 @@ const routes = {
   overview: viewOverview, inventory: viewInventory, hosts: viewHost, deploy: viewDeploy, import: viewImport,
   topology: viewTopology, monitor: viewMonitor, jobs: viewJobs, sql: viewSQL, audit: viewAudit, about: viewAbout, backup: viewBackups,
   password: viewPassword,
+  basics: (v, arg) => basics(v, arg),
   explore: explorer("viewExplore"), compare: explorer("viewCompare"), design: explorer("viewDesign"), academy: explorer("viewAcademy"),
   proxy: (v, arg) => proxyMod(v, (m, h) => (arg ? m.viewProxy(v, arg, h) : m.viewProxyList(v, arg, h))), events: (v, arg) => proxyMod(v, (m, h) => m.viewEvents(v, arg, h)),
 };
@@ -377,6 +379,12 @@ function explorer(fn) {
     return m[fn](v, arg, { esc, api, page, toast });
   };
 }
+/* DB 기초: the course for beginners. Its files are loaded on first use. It is not given the API: it only shows files. */
+let BASICS = null;
+async function basics(v, arg) {
+  BASICS = BASICS || import("/static/basics.js").catch((e) => { BASICS = null; throw e; });
+  return (await BASICS).viewBasics(v, arg, { esc, page, toast });
+}
 function route() {
   clearTimers();
   closeFrame();
@@ -395,9 +403,10 @@ window.addEventListener("hashchange", () => ME && route());
 /* Where we are. A page under a menu entry (a server, a job …) marks that entry and adds its own name to the path of the top bar. */
 const safeDecode = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
 let PLACE = "";
+const UNIT_NAME = (arg) => (arg === "lab" ? "실습 준비" : safeDecode(arg).split(":")[0].replace(/^T/, "이론 ").replace(/^S/, "SQL "));
 function markPlace(name, arg) {
   const id = name === "hosts" ? "inventory" : routes[name] ? name : "overview";
-  PLACE = !arg || ["about", "password"].includes(name) ? "" : name === "hosts" ? `서버 #${arg}` : name === "jobs" ? `작업 #${arg}` : safeDecode(arg);
+  PLACE = !arg || ["about", "password"].includes(name) ? "" : name === "hosts" ? `서버 #${arg}` : name === "jobs" ? `작업 #${arg}` : name === "basics" ? UNIT_NAME(arg) : safeDecode(arg);
   SHELL.setActive(id); paintPlace();
 }
 function paintPlace() {

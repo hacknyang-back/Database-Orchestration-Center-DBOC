@@ -1,0 +1,216 @@
+"""DB 기초: what can be checked without a MariaDB. Whether every result is what a real server gives is checked by `scripts/basics_sql.py check`."""
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+STATIC = ROOT / "dboc" / "static"
+BASE = STATIC / "basics"
+INDEX = json.loads((BASE / "index.json").read_text("utf-8"))
+UNITS = [u for p in INDEX["parts"] for u in p["units"]]
+READY = [u["id"] for u in UNITS if u.get("ready")]
+JS = (STATIC / "basics.js").read_text("utf-8")
+APP = (STATIC / "app.js").read_text("utf-8")
+SQL = {p.name: p.read_text("utf-8") for p in (BASE / "sql").glob("*.sql")}
+
+
+def unit(i):
+    return json.loads((BASE / "units" / f"{i}.json").read_text("utf-8"))
+
+
+def results(i):
+    return json.loads((BASE / "results" / f"{i}.json").read_text("utf-8"))
+
+
+def walk(x):
+    if isinstance(x, dict):
+        yield x
+        for v in x.values():
+            yield from walk(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from walk(v)
+
+
+def used(doc):
+    return {d[k] for d in walk(doc) for k in ("ex", "ex2") if k in d}
+
+
+def table(i, ex, step=0):
+    return results(i)["examples"][ex][step]
+
+
+# ---------- contents ----------
+def test_the_contents_has_seventeen_units_in_order():
+    assert [p["id"] for p in INDEX["parts"]] == ["T", "S"]
+    assert [[u["no"] for u in p["units"]] for p in INDEX["parts"]] == [[f"{n:02d}" for n in range(1, k + 1)] for k in (7, 10)]
+    for p in INDEX["parts"]:
+        assert all(u["id"] == p["id"] + u["no"] for u in p["units"])
+
+
+def test_a_unit_that_is_not_ready_has_no_link_and_no_files():
+    assert not [u["id"] for u in UNITS if not u.get("ready") and ("href" in u or (BASE / "units" / f"{u['id']}.json").exists())]
+    assert {p.stem for p in (BASE / "units").glob("*.json")} == {p.stem for p in (BASE / "results").glob("*.json")} == set(READY)
+    assert re.search(r"u\.ready \? `<li><a href=", JS), "only a ready unit is drawn as a link"
+    links = {d["href"] for i in READY for d in walk(unit(i)) if "href" in d}
+    allowed = {"#/basics", "#/basics/lab"} | {f"#/basics/{i}" for i in READY}
+    assert links <= allowed | {s["href"] for s in INDEX["ops"]["steps"]}
+
+
+def test_the_way_to_operations_leads_to_screens_that_exist():
+    arch = (STATIC / "arch-data.js").read_text("utf-8")
+    for s in INDEX["ops"]["steps"]:
+        m = re.fullmatch(r"#/explore/([\w-]+):([\w-]+)", s["href"])
+        assert m, s["href"]
+        assert f'id: "{m[1]}"' in arch, s["href"]
+        assert m[2] == "learn" or f'id: "{m[2]}"' in arch, s["href"]
+
+
+# ---------- the lessons and their results ----------
+@pytest.mark.parametrize("i", READY)
+def test_every_example_is_shown_and_numbered_without_a_gap(i):
+    ex = results(i)["examples"]
+    assert used(unit(i)) == set(ex)
+    assert list(ex) == [f"{i}-{n:02d}" for n in range(1, len(ex) + 1)]
+
+
+@pytest.mark.parametrize("i", READY)
+def test_a_lesson_has_every_part_it_must_have(i):
+    doc = unit(i)
+    kinds = [b["type"] for b in doc["blocks"]]
+    assert doc["id"] == i and doc["goal"] and doc["next"]["href"] and kinds[-1] == "refs"
+    if i[0] == "T":
+        quiz = next(b for b in doc["blocks"] if b["type"] == "quiz")["items"]
+        assert "confuse" in kinds and len(quiz) == 2 and sum(bool(q.get("interview")) for q in quiz) == 1
+    else:
+        tries = next(b for b in doc["blocks"] if b["type"] == "try")["items"]
+        assert "mistake" in kinds and len(tries) == 2 and all(t["ex"] for t in tries)
+    for b in doc["blocks"]:
+        assert re.search(rf"^  {b['type']}: \(b\) =>", JS, re.M), f"basics.js draws no {b['type']}"
+
+
+@pytest.mark.parametrize("path", [*sorted((BASE / "results").glob("*.json")), ROOT / "tests" / "basics_facts.json"], ids=lambda p: p.stem)
+def test_result_files_have_one_shape(path):
+    doc = json.loads(path.read_text("utf-8"))
+    assert re.fullmatch(r"MariaDB 11\.8\.\d+", doc["server"]) and re.fullmatch(r"\d{4}-\d\d-\d\d", doc["made"])
+    for ex, steps in doc["examples"].items():
+        assert steps, ex
+        for s in steps:
+            assert len({"rows", "changed", "done", "error", "exit"} & set(s)) == 1, (ex, s)
+            assert s.get("sql") or s.get("sh"), ex
+            if "rows" in s:
+                assert all(len(r) == len(s["columns"]) for r in s["rows"]), ex
+                # an empty value is null; the four letters would be a text
+                assert not [c for r in s["rows"] for c in r if c == "NULL"], ex
+                assert all(c is None or isinstance(c, str) for r in s["rows"] for c in r), ex
+                if len(s["rows"]) > 1:
+                    assert re.search(r"ORDER\s+BY|EXPLAIN|SHOW|CHECKSUM TABLE", s["sql"]), (ex, "rows without ORDER BY")
+            if "error" in s:
+                assert isinstance(s["error"]["code"], int) and s["error"]["message"], ex
+
+
+def test_splitting_the_table_loses_nothing():
+    flat, joined = table("T06", "T06-02"), table("T06", "T06-14")
+    assert flat["columns"] == joined["columns"] and flat["rows"] == joined["rows"]
+    norm = next(b for b in unit("T06")["blocks"] if b["type"] == "norm")
+    for stage in norm["stages"][1:]:
+        for t in stage["tables"]:
+            got = table("T06", t["ex"])
+            at = [flat["columns"].index(c) for c in got["columns"]]
+            assert sorted(got["rows"]) == sorted(map(list, {tuple(r[k] for k in at) for r in flat["rows"]})), (stage["id"], t["name"])
+            for d in t["deps"]:      # the drawn rule must hold in the lines under it
+                a, seen = got["columns"].index(d["from"]), {}
+                for r in got["rows"]:
+                    to = [r[got["columns"].index(c)] for c in d["to"]]
+                    assert seen.setdefault(r[a], to) == to, (stage["id"], d)
+
+
+def test_join_results_are_what_the_two_tables_say():
+    b = next(b for b in unit("S05")["blocks"] if b["type"] == "join")
+    emp, dept = table("S05", b["left"]["ex"])["rows"], table("S05", b["right"]["ex"])["rows"]
+    both = {(e[0], d[0]) for e in emp for d in dept if e[2] == d[0]}
+    left, right = {(e[0], None) for e in emp if e[2] is None}, {(None, d[0]) for d in dept if d[0] not in {e[2] for e in emp}}
+    want = {"inner": both, "left": both | left, "right": both | right, "cross": {(e[0], d[0]) for e in emp for d in dept}}
+    for k in b["kinds"]:
+        t = table("S05", k["ex"])
+        got = [(r[t["columns"].index("emp_id")], r[t["columns"].index("dept_id")]) for r in t["rows"]]
+        assert len(got) == len(set(got)) and set(got) == want[k["id"]], k["id"]
+    assert {k["id"]: len(want[k["id"]]) for k in b["kinds"]} == {"inner": 8, "left": 10, "right": 9, "cross": 60}
+
+
+# ---------- sources ----------
+def test_every_source_was_read_and_says_what_it_proves():
+    asked = {i for u in READY for b in unit(u)["blocks"] if b["type"] == "refs" for i in b["ids"]} | set(INDEX["lab"]["refs"])
+    assert asked <= set(INDEX["refs"])
+    plain = {"http://www.bkent.net/Doc/simple5.htm"}        # the author's own page has no https
+    for r in INDEX["refs"].values():
+        assert r["url"].startswith("https://") or r["url"] in plain
+        assert r["t"] and r["prod"] and r["checked"] and re.fullmatch(r"\d{4}-\d\d-\d\d", r["date"])
+
+
+# ---------- the files a student downloads ----------
+LAB_DBS = {"hacknyang_company_lab", "hacknyang_academy_lab"}
+
+
+def code_of(text):
+    return re.sub(r"--[^\n]*", "", text)
+
+
+def test_the_lab_page_lists_every_file():
+    assert {f["name"] for f in INDEX["lab"]["files"]} == set(SQL) == {"company.sql", "company-reset.sql", "academy.sql", "academy-reset.sql", "index-lab.sql"}
+    assert {f["name"] for f in INDEX["lab"]["files"] if f.get("erases")} == {n for n in SQL if "reset" in n}
+
+
+@pytest.mark.parametrize("name", sorted(SQL))
+def test_a_practice_file_touches_only_its_own_database(name):
+    code = code_of(SQL[name])
+    names = set(re.findall(r"hacknyang_[a-z_]+", code))
+    assert len(names) == 1 and names <= LAB_DBS and set(re.findall(r"DATABASE (?:IF (?:NOT )?EXISTS )?`?(\w+)", code, re.A)) <= names
+    assert not re.search(r"\b(GRANT|REVOKE|CREATE\s+USER|DROP\s+USER|ALTER\s+USER|SET\s+PASSWORD|SET\s+GLOBAL|LOAD\s+DATA|OUTFILE|DUMPFILE|INSTALL)\b", code, re.I)
+    assert not re.search(r"\b(mysql|sys|performance_schema)\s*\.", code, re.I)
+    assert all(m.endswith("@example.com") for m in re.findall(r"[\w.+-]+@[\w.-]+", code))
+    assert SQL[name].startswith("--"), "the top of the file says what it does"
+    if "reset" in name:
+        does = [c.strip() for c in code.split(";") if c.strip() and not c.strip().startswith(("SET NAMES", "SELECT '"))]
+        assert does == [f"DROP DATABASE IF EXISTS {names.pop()}"]
+        assert "지워지는 것" in SQL[name].split("DROP DATABASE")[0], "the top says what is lost"
+    else:
+        assert not re.search(r"\b(DROP|DELETE|TRUNCATE|REPLACE|UPDATE)\b", code, re.I)
+        assert "SIGNAL" in code and code.index("SIGNAL") < min(code.index(w) for w in ("CREATE DATABASE", "CREATE TABLE") if w in code), "it looks before it changes anything"
+
+
+def test_the_practice_server_is_not_open_to_the_network():
+    lab = json.dumps(INDEX["lab"], ensure_ascii=False)
+    assert "-p 127.0.0.1:" in lab and not re.search(r"-p \d+:\d+", lab)
+    assert "mariadb:11.8" in lab and "NOT RUN" in JS and "운영 DB" in JS
+
+
+# ---------- it shows files and does nothing else ----------
+def test_the_course_never_talks_to_the_api_or_a_server():
+    assert not re.search(r"/api/|\bapi\b\s*[(,}]|WebSocket|EventSource|XMLHttpRequest|sendBeacon", JS)
+    assert len(re.findall(r"\bfetch\(", JS)) == 1 and 'fetch(BASE + path, { credentials: "omit" })' in JS and 'const BASE = "/static/basics/"' in JS
+    call = re.search(r"viewBasics\(v, arg, \{([^}]*)\}\)", APP)
+    assert {w.strip() for w in call[1].split(",")} == {"esc", "page", "toast"}, "the course is not given the api"
+    assert not [p.name for p in (ROOT / "dboc").rglob("*.py") if "basics" in p.read_text("utf-8")], "no server code belongs to the course"
+
+
+def test_the_course_is_loaded_only_when_it_is_opened():
+    page = (STATIC / "index.html").read_text("utf-8")
+    assert "basics" not in page and 'import("/static/basics.js")' in APP and not re.search(r"^import .*basics", APP, re.M)
+    assert '["학습·설계", "academy", [["basics", "DB 기초"],' in APP
+
+
+def test_the_course_stays_inside_the_content_policy():
+    css = (STATIC / "basics.css").read_text("utf-8")
+    assert not re.search(r"\sstyle=|\son\w+=\"|javascript:|document\.(querySelector|getElementById)", JS)
+    assert not re.search(r"https?://|@import|@font-face|url\(", css) and not re.search(r"https?://", JS)
+    for name in sorted(p.name for p in BASE.rglob("*.json")):
+        text = next(BASE.rglob(name)).read_text("utf-8")
+        assert not re.search(r"<\w+[^>]*>|javascript:", text), f"{name}: the lessons are plain text, the page does the drawing"
+
+
+def test_the_page_says_the_results_were_made_before():
+    assert "지금 실행한 것이 아니고" in JS and "${e(res.server)}" in JS and "${e(res.made)}" in JS
+    assert "달라질 수 있음" in JS
