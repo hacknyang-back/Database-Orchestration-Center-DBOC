@@ -89,13 +89,13 @@ function viewUnit(v, part, unit, doc, res, at) {
 }
 
 /* ---------- SQL and what it gave ---------- */
-const cell = (x) => (x === null ? `<span class="b-null">NULL</span>` : e(x));
+const cell = (x) => (x === null ? `<span class="b-null">NULL</span>` : x.includes("\n") ? `<pre class="b-cell">${e(x)}</pre>` : e(x));
 const label = (c) => INDEX.labels[c];
 function rowsHTML(st, o = {}) {
   const vary = new Set(st.vary || []);
   if (!st.rows.length) return `<p class="b-out"><b>결과 0줄</b> <span class="muted">남은 줄이 없습니다.</span></p>`;
   return `<div class="tablewrap b-res${st.rows.length > 12 ? " tall" : ""}" tabindex="0" role="group" aria-label="결과 표"><table class="x-tbl"><thead><tr>${st.columns.map((c) => `<th scope="col">${e(c)}${vary.has(c) ? `<span class="b-lab">달라질 수 있음</span>` : o.labels && label(c) ? `<span class="b-lab">${e(label(c))}</span>` : ""}</th>`).join("")}</tr></thead>
-    <tbody>${st.rows.map((r) => `<tr${r.includes(null) ? ` class="hasnull"` : ""}>${r.map((x) => `<td>${cell(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div><p class="b-n">결과 ${st.rows.length}줄</p>`;
+    <tbody>${st.rows.map((r) => `<tr${r.includes(null) ? ` class="hasnull"` : ""}>${r.map((x) => `<td>${cell(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div><p class="b-n">결과 ${st.rows.length}줄${st.loose ? ". <b>순서는 달라질 수 있음</b>" : ""}</p>`;
 }
 function outHTML(st, o) {
   if (st.error) return `<div class="b-err"><span class="st bad"><i aria-hidden="true">✕</i>오류 ${st.error.code}</span><code>${e(st.error.message)}</code></div>`;
@@ -140,6 +140,8 @@ const BLOCK = {
   tabs: (b) => panel(b.title, `${b.lead ? `<p>${fmt(b.lead)}</p>` : ""}<div data-live></div>`),
   norm: (b) => panel(b.title, `<div class="b-rules"><h3>${e(b.rules.title)}</h3><ul>${b.rules.items.map(([r, w]) => `<li><b>${e(r)}</b><span class="muted">${e(w)}</span></li>`).join("")}</ul><p>${fmt(b.rules.note)}</p></div><div data-live></div>`),
   join: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
+  sift: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
+  order: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>${sqlFold([...new Set(b.stages.map((s) => s.ex))])}`),
   rejoin: (b) => panel(b.title, `${paras(b.body)}<div class="beside">${exHTML(b.ex)}</div>`),
   /* pieces of text, each with its own SQL if it has one, next to each other */
   cards: (b) => panel(b.title, `${b.lead ? `<p>${fmt(b.lead)}</p>` : ""}<div class="b-three${b.two ? " two" : ""}">${b.items.map((c) => `<div class="b-side">${c.title ? `<h3>${fmt(c.title)}</h3>` : ""}${c.text ? paras(c.text) : ""}${c.ex ? exHTML(c.ex, c.fold) : ""}${c.says ? `<p>${fmt(c.says)}</p>` : ""}${c.ex2 ? exHTML(c.ex2) : ""}${c.says2 ? `<p>${fmt(c.says2)}</p>` : ""}</div>`).join("")}</div>${paras(b.after)}`),
@@ -153,7 +155,7 @@ const BLOCK = {
   erd: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div class="b-erdrow">${erdHTML(b.tables, { foot: true })}<div class="b-foot">${b.signs.map(([lo, hi, says]) => `<div>${footSVG(lo, hi)}<span>${e(says)}</span></div>`).join("")}</div></div>${paras(b.after)}${sqlFold(b.tables.map((t) => t.ex))}`),
   links: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>${paras(b.after)}${sqlFold(b.tables.map((t) => t.ex))}`),
   confuse: (b) => panel(b.title, `<div class="b-prose">${paras(b.body)}</div>${b.grid ? gridHTML(b.grid) : ""}`, "b-warn"),
-  mistake: (b) => panel(b.title, `<div class="b-prose">${paras(b.body)}</div><div class="b-three">${b.cells.map((c) => `<div class="b-side">${exHTML(c.ex)}<p>${fmt(c.says)}</p></div>`).join("")}</div>${paras(b.after)}`, "b-warn"),
+  mistake: (b) => panel(b.title, `<div class="b-prose">${paras(b.body)}</div><div class="b-three${b.cells.length === 2 ? " two" : ""}">${b.cells.map((c) => `<div class="b-side">${exHTML(c.ex)}<p>${fmt(c.says)}</p></div>`).join("")}</div>${paras(b.after)}`, "b-warn"),
   quiz: (b) => panel("확인 문제", `<ol class="b-qs">${b.items.map((q) => `<li>${q.interview ? `<span class="tag">면접에서 이렇게 물으면</span> ` : ""}<b>${fmt(q.q)}</b>${answer(paras(q.a))}</li>`).join("")}</ol>`),
   try: (b) => panel("해 보기", `<ol class="b-qs two">${b.items.map((q) => `<li><b>${fmt(q.q)}</b>${answer(`<p>${fmt(q.a)}</p>${exHTML(q.ex)}`)}</li>`).join("")}</ol>`),
   more: (b) => `<div class="b-more"><h2>${b.items.length ? "보충과 근거" : "근거"}</h2><div class="b-folds">${b.items.map((m) => fold(m.title, `<div class="b-prose">${paras(m.body)}</div>${m.grid ? gridHTML(m.grid) : ""}${m.ex ? exHTML(m.ex, m.fold) : ""}${`<div class="b-prose">${paras(m.after)}</div>`}${m.ex2 ? exHTML(m.ex2, m.fold2) : ""}`)).join("")}${refsHTML(b)}</div></div>`,
@@ -186,6 +188,8 @@ const LIVE = {
   links: (el, b) => live(el, b.title, RES.examples[b.tables[0].ex][0].rows.map((r) => ({ label: `${r[0]} ${r[1]}`, id: r[0] })), 0, (s) => chainHTML(b, s.id)),
   tabs: (el, b) => live(el, b.title, b.tabs, 0, (t) => `<p>${fmt(t.lead)}</p><div class="b-two">${side(t.left)}${side(t.right)}</div>`),
   norm: (el, b, at) => live(el, b.title, b.stages, startAt(b.stages, at), (s, i) => normHTML(s, b.stages[i - 1])),
+  sift: (el, b, at) => live(el, b.title, b.steps, startAt(b.steps, at), (s) => siftHTML(b, s)),
+  order: (el, b, at) => live(el, b.title, b.stages, startAt(b.stages, at), (s, i) => orderHTML(b, s, i)),
   join: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), (k) => joinHTML(b, k)),
 };
 
@@ -272,6 +276,25 @@ function partsHTML(b, k) {
     return `<div class="b-side"><h3><code>${e(t.name)}</code>${many ? ` <span class="tag">${many}</span>` : ""}</h3><div class="tablewrap b-res" tabindex="0" role="group" aria-label="${e(t.name)} 표"><table class="x-tbl b-parts-t"><thead><tr>${st.columns.map((c, x) => `<th scope="col"${m.all || m.count === "cols" || m.cols?.includes(c) ? ` class="on"` : ""}>${m.count === "cols" ? no(x) : ""}${e(c)}<span class="b-lab">${e(label(c) || "")}</span></th>`).join("")}</tr></thead><tbody>${st.rows.map((r, y) => `<tr>${r.map((x, c) => `<td${on(y, c, x) || (m.count === "rows" && !c) ? ` class="on"` : ""}>${m.count === "rows" && !c ? no(y) : ""}${cell(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div></div>`;
   };
   return `<p>${fmt(k.says)}</p><div class="b-two">${b.tables.map(table).join("")}</div>`;
+}
+
+/* the whole table, and in it the cells one statement keeps: the columns it names and the lines whose key is in its result */
+function siftHTML(b, s) {
+  const all = RES.examples[b.table.ex][0], res = RES.examples[s.ex][0], key = all.columns.indexOf(b.table.key), at = res.rows.map((r) => r[res.columns.indexOf(b.table.key)]);
+  const col = (c) => res.columns.includes(c), kept = res.columns.length * res.rows.length, whole = all.columns.length * all.rows.length;
+  return `<p>${fmt(s.says)}</p><div class="b-sum"><div><b>열</b> ${res.columns.length}개</div><div><b>줄</b> ${res.rows.length}개</div><div class="eq"><b>받는 칸</b> ${kept}칸 / 전체 ${whole}칸</div></div>
+    <div class="b-sift"><div><h3><code>${e(b.table.name)}</code> <span class="muted small">줄을 그은 칸은 받지 않습니다</span></h3><div class="tablewrap b-res" tabindex="0" role="group" aria-label="${e(b.table.name)} 표에서 남는 칸"><table class="x-tbl"><thead><tr>${all.columns.map((c) => `<th scope="col"${col(c) ? "" : ` class="off"`}>${e(c)}</th>`).join("")}</tr></thead>
+      <tbody>${all.rows.map((r) => { const n = at.indexOf(r[key]); return `<tr>${r.map((x, i) => `<td class="${n >= 0 && col(all.columns[i]) ? "keep" : "off"}">${s.numbered && i === key && n >= 0 ? `<span class="b-count">${n + 1}</span>` : ""}${cell(x)}</td>`).join("")}</tr>`; }).join("")}</tbody></table></div>${s.numbered ? `<p class="b-n">검은 숫자는 결과에 나오는 순서입니다.</p>` : ""}</div><div>${exHTML(s.ex)}</div></div>`;
+}
+
+/* one statement, taken apart in the order it is worked out: which line is at work, and which lines of the table are left. Each step is a statement that was run */
+function orderHTML(b, s, i) {
+  const now = RES.examples[s.ex][0], was = i ? RES.examples[b.stages[i - 1].ex][0] : null, lines = RES.examples[b.whole][0].sql.split("\n");
+  let step = 0; const nums = lines.map((l) => { const k = b.stages.findIndex((x) => x.word && l.startsWith(x.word)); if (k >= 0) step = k; return [k >= 0, step]; });
+  const same = was && was.columns.join() === now.columns.join(), keys = new Set(now.rows.map((r) => r[0])), rows = same && was.rows.length > now.rows.length ? was.rows : now.rows;
+  return `<p>${fmt(s.says)}</p><div class="b-two b-orderrow"><div><ol class="b-lines" aria-label="쓰는 순서와 처리되는 순서">${lines.map((l, k) => { const [first, n] = nums[k]; return `<li class="${n === i ? "now" : n < i ? "done" : "wait"}"><span>${first ? `<b class="b-count">${n + 1}</b>` : ""}</span><code>${e(l)}</code>${n === i && first ? `<span class="b-here">◀ 지금</span>` : ""}</li>`; }).join("")}</ol>${paras(b.after)}</div>
+    <div><div class="b-sum"><div class="eq"><b>남은 ${s.group ? "묶음" : "줄"}</b> ${was && was.rows.length !== now.rows.length ? `${was.rows.length} → ` : ""}${now.rows.length}</div></div><div class="tablewrap b-res" tabindex="0" role="group" aria-label="이 단계에 남은 줄"><table class="x-tbl"><thead><tr>${now.columns.map((c) => `<th scope="col">${e(c)}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map((r) => `<tr>${r.map((x, k) => `<td${keys.has(r[0]) ? "" : ` class="off"`}>${cell(x)}${!k && !keys.has(r[0]) ? `<span class="b-mark">빠짐</span>` : ""}</td>`).join("")}</tr>`).join("")}</tbody></table></div></div></div>`;
 }
 
 /* a small drawing of how one kind of database holds its data: boxes [x, y, width, text] and lines between them [from, to] */

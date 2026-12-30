@@ -11,7 +11,7 @@
       {"id": "T07", "no": "07", "title": "여러 가지 데이터베이스", "line": "문서형, 키-값, 그래프 등", "ready": true}
     ]},
     {"id": "S", "no": "PART 02", "title": "SQL 기초와 실습", "line": "연습 자료에 SQL을 쳐 보며 찾고, 잇고, 고치고, 지키는 법을 배웁니다.", "units": [
-      {"id": "S01", "no": "01", "title": "DB와 표 확인", "line": "무엇이 들어 있는지 보기", "ready": false},
+      {"id": "S01", "no": "01", "title": "DB와 표 확인", "line": "무엇이 들어 있는지 보기", "ready": true},
       {"id": "S02", "no": "02", "title": "SELECT로 찾기", "line": "SELECT, WHERE, ORDER BY", "ready": false},
       {"id": "S03", "no": "03", "title": "조건과 NULL", "line": "참, 거짓, 알 수 없음", "ready": false},
       {"id": "S04", "no": "04", "title": "묶어서 세기", "line": "COUNT, GROUP BY, HAVING", "ready": false},
@@ -38,12 +38,9 @@
     "student_id": "학생번호", "student_name": "이름", "email": "이메일", "course_id": "과목번호", "course_name": "과목명", "instructor_id": "강사번호", "instructor_name": "강사명",
     "course_ids": "과목번호들", "course_names": "과목명들", "instructor_ids": "강사번호들", "instructor_names": "강사명들",
     "emp_id": "직원번호", "emp_name": "직원 이름", "dept_id": "부서번호", "dept_name": "부서 이름", "location": "위치", "place": "장소", "manager_name": "관리자 이름", "emp_count": "직원 수",
-    "customer_id": "고객번호", "customer_name": "고객 이름", "order_id": "주문번호", "amount": "금액"
+    "customer_id": "고객번호", "customer_name": "고객 이름", "city": "도시", "order_id": "주문번호", "amount": "금액"
   },
   "refs": {
-    "codd-1970": {"t": "E. F. Codd, A Relational Model of Data for Large Shared Data Banks", "url": "https://www.engineering.upenn.edu/~zives/03f/cis550/codd.pdf", "kind": "paper", "prod": "1970", "checked": "1.4절: 값이 더 나뉘지 않는 표로 만드는 것을 normalization이라 부름. 2.1.3절: 두 릴레이션을 공통 열로 합치는 join", "date": "2026-12-30"},
-    "codd-1971": {"t": "E. F. Codd, Further Normalization of the Data Base Relational Model", "url": "https://forum.thethirdmanifesto.com/wp-content/uploads/asgarosforum/987737/00-efc-further-normalization.pdf", "kind": "paper", "prod": "1971", "checked": "함수 종속(1.2절), 후보키(1.3절), 주요 속성(2.3절), 2NF(2.5절)와 3NF(3.3절)의 정의, 삽입·갱신·삭제 때의 문제, 나눈 표를 자연 조인으로 되살림(2.1절)", "date": "2026-12-30"},
-    "kent-1983": {"t": "William Kent, A Simple Guide to Five Normal Forms in Relational Database Theory", "url": "http://www.bkent.net/Doc/simple5.htm", "kind": "paper", "prod": "1983", "checked": "1NF~5NF의 쉬운 설명, 정규화가 갱신 이상을 막는 대신 조회가 느려질 수 있다는 점", "date": "2026-12-30"},
     "mdb-bcnf": {"t": "Database Normalization: Boyce-Codd Normal Form", "url": "https://mariadb.com/docs/general-resources/database-theory/database-normalization/database-normalization-boyce-codd-normal-form", "prod": "MariaDB 문서", "checked": "3NF이면서 모든 결정자가 후보키인 상태. 4NF와 다름", "date": "2026-12-30"},
     "mdb-denorm": {"t": "Understanding Denormalization", "url": "https://mariadb.com/docs/general-resources/database-theory/database-normalization/understanding-denormalization", "prod": "MariaDB 문서", "checked": "성능 때문에 정규화를 되돌리는 일. 정규화한 구조의 성능이 괜찮으면 하지 말라는 권고", "date": "2026-12-30"},
     "mdb-except": {"t": "EXCEPT", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/set-operations/except", "prod": "MariaDB Server", "checked": "왼쪽 결과에서 오른쪽 결과에 있는 줄을 뺌. 같은 줄은 하나로 봄", "date": "2026-12-30"},
@@ -118,6 +115,20 @@
     "qdrant": {"t": "Qdrant overview", "url": "https://qdrant.tech/documentation/overview/", "prod": "Qdrant", "checked": "글, 그림, 소리를 벡터로 바꿔 뜻이 가까운 것을 찾음", "date": "2026-12-30"},
     "milvus": {"t": "What is Milvus?", "url": "https://milvus.io/docs/overview.md", "prod": "Milvus", "checked": "임베딩(뜻을 나타낸 숫자 묶음)을 저장하고 찾는 벡터 데이터베이스. RAG와 뜻으로 찾기에 씀", "date": "2026-12-30"},
     "tidb": {"t": "What is TiDB Self-Managed", "url": "https://docs.pingcap.com/tidb/stable/overview", "prod": "TiDB", "checked": "분산 SQL 데이터베이스. 서버를 늘려 확장하고, 자료를 셋 이상 복제하며, MySQL 프로토콜과 호환됨", "date": "2026-12-30"},
+    "mdb-showdb": {"t": "SHOW DATABASES", "url": "https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-databases", "prod": "MariaDB Server", "checked": "권한이 있는 데이터베이스의 이름만 보임", "date": "2026-12-30"},
+    "mdb-use": {"t": "USE", "url": "https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/use-database", "prod": "MariaDB Server", "checked": "앞으로 쓸 데이터베이스를 고름. 접속을 끊거나 다시 USE를 할 때까지 그대로임", "date": "2026-12-30"},
+    "mdb-showtables": {"t": "SHOW TABLES", "url": "https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-tables", "prod": "MariaDB Server", "checked": "고른 데이터베이스의 표를 보임", "date": "2026-12-30"},
+    "mdb-describe": {"t": "DESCRIBE", "url": "https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/describe", "prod": "MariaDB Server", "checked": "SHOW COLUMNS의 짧은 이름. 표의 열을 보임", "date": "2026-12-30"},
+    "mdb-showcolumns": {"t": "SHOW COLUMNS", "url": "https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-columns", "prod": "MariaDB Server", "checked": "Null과 Key 열의 뜻. PRI, UNI, MUL", "date": "2026-12-30"},
+    "mdb-showcreate": {"t": "SHOW CREATE TABLE", "url": "https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-create-table", "prod": "MariaDB Server", "checked": "표를 만드는 CREATE TABLE 문장을 보임", "date": "2026-12-30"},
+    "mdb-database": {"t": "DATABASE", "url": "https://mariadb.com/docs/server/reference/sql-functions/secondary-functions/information-functions/database", "prod": "MariaDB Server", "checked": "고른 데이터베이스가 없으면 NULL", "date": "2026-12-30"},
+    "mdb-version": {"t": "VERSION", "url": "https://mariadb.com/docs/server/reference/sql-functions/secondary-functions/information-functions/version", "prod": "MariaDB Server", "checked": "서버의 버전 글자. 뒤에 다른 글자가 붙을 수 있음", "date": "2026-12-30"},
+    "mdb-case": {"t": "Identifier Case Sensitivity", "url": "https://mariadb.com/docs/server/reference/sql-structure/sql-language-structure/identifier-case-sensitivity", "prod": "MariaDB Server", "checked": "유닉스 계열에서는 데이터베이스와 표의 이름이 대소문자를 가리고, 열의 이름은 가리지 않음", "date": "2026-12-30"},
+    "mdb-client": {"t": "mariadb Command-Line Client", "url": "https://mariadb.com/docs/server/clients-and-utilities/mariadb-client/mariadb-command-line-client", "prod": "MariaDB Server", "checked": "문장 끝의 \\\\G는 결과를 세로로 보여 줌", "date": "2026-12-30"},
+    "mdb-infoschema": {"t": "Information Schema", "url": "https://mariadb.com/docs/server/reference/system-tables/information-schema", "prod": "MariaDB Server", "checked": "모든 데이터베이스, 표, 열의 정보를 담음", "date": "2026-12-30"},
+    "mdb-perf": {"t": "Performance Schema Overview", "url": "https://mariadb.com/docs/server/reference/system-tables/performance-schema/performance-schema-overview", "prod": "MariaDB Server", "checked": "서버의 성능을 지켜보는 기능", "date": "2026-12-30"},
+    "mdb-sys": {"t": "Sys Schema", "url": "https://mariadb.com/docs/server/reference/system-tables/sys-schema", "prod": "MariaDB Server", "checked": "Performance Schema와 Information Schema를 읽기 쉽게 보여 줌", "date": "2026-12-30"},
+    "mdb-mysqldb": {"t": "The mysql Database Tables", "url": "https://mariadb.com/docs/server/reference/system-tables/the-mysql-database-tables", "prod": "MariaDB Server", "checked": "계정의 권한과 서버의 설정을 담음", "date": "2026-12-30"},
     "mdb-json": {"t": "JSON Data Type", "url": "https://mariadb.com/docs/server/reference/data-types/string-data-types/json", "prod": "MariaDB Server", "checked": "JSON은 LONGTEXT의 다른 이름. JSON_VALID로 모양을 확인함", "date": "2026-12-30"}
   },
   "lab": {

@@ -7,6 +7,8 @@ A step is a statement, or S(statement, ...) with
     who="B"         a second session (the first one is "A"); user="…" signs that session in as somebody else
     waits=True      the statement must be seen waiting for a lock before the next step runs
     vary=("rows",)  columns whose values differ from run to run: stored, shown as "달라질 수 있음", not compared
+    loose=True      no ORDER BY on purpose: the order is stored and shown as "순서는 달라질 수 있음", and not compared
+E(…, outside=True)  the session starts without a database, as after `mariadb -u root -p`
 Q(command)          a shell command (backup and restore), run as it is written
 The numbers of a unit have no gaps. Unit F is not a lesson: what the lessons of a later step will say, already checked."""
 
@@ -19,8 +21,8 @@ def Q(command, **kw):
     return {"sh": command, **kw}
 
 
-def E(number, db, *steps, needs=()):
-    return {"id": number, "unit": number.split("-")[0], "db": db, "needs": needs, "steps": [S(s) if isinstance(s, str) else s for s in steps]}
+def E(number, db, *steps, needs=(), outside=False):
+    return {"id": number, "unit": number.split("-")[0], "db": db, "needs": needs, "outside": outside, "steps": [S(s) if isinstance(s, str) else s for s in steps]}
 
 
 JOINED = """SELECT s.student_id, s.student_name, s.email,
@@ -116,6 +118,85 @@ T06 = [
       S("SELECT * FROM class_sheet EXCEPT SELECT * FROM rebuilt;", rows=0), S("SELECT * FROM rebuilt EXCEPT SELECT * FROM class_sheet;", rows=0)),
 ]
 
+S01 = [
+    E("S01-01", "company", S("SHOW DATABASES;", rows=6), needs=("academy",), outside=True),
+    E("S01-02", "company", S("SELECT DATABASE();", rows=1), "USE hacknyang_company_lab;", S("SELECT DATABASE();", rows=1), outside=True),
+    E("S01-03", "company", S("SELECT VERSION();", rows=1, vary=("VERSION()",))),
+    E("S01-04", "company", S("SHOW TABLES;", rows=4)),
+    E("S01-05", "company", S("DESCRIBE employees;", rows=7)),
+    E("S01-06", "company", S("SHOW CREATE TABLE employees;", rows=1)),
+    E("S01-07", "company", S("SHOW TABLES;", err=1046), outside=True),
+    E("S01-08", "company", S("SELECT * FROM Employees;", err=1146)),
+    E("S01-09", "company", S("SELEC * FROM employees;", err=1064)),
+    E("S01-10", "company", S("SHOW CREATE TABLE orders;", rows=1)),
+    E("S01-11", "company", S("DESCRIBE customers;", rows=4)),
+]
+
+STAFF = "SELECT emp_id, emp_name, salary\nFROM   employees\n"
+S02 = [
+    # one statement that grows: columns first, then lines, order and how many
+    E("S02-01", "company", S("SELECT *\nFROM   employees\nORDER  BY emp_id;", rows=10)),
+    E("S02-02", "company", S(STAFF + "ORDER  BY emp_id;", rows=10)),
+    E("S02-03", "company", S(STAFF + "WHERE  salary >= 4200000\nORDER  BY emp_id;", rows=6)),
+    E("S02-04", "company", S(STAFF + "WHERE  salary >= 4200000\nORDER  BY salary DESC, emp_id;", rows=6)),
+    E("S02-05", "company", S(STAFF + "WHERE  salary >= 4200000\nORDER  BY salary DESC, emp_id\nLIMIT  3;", rows=3)),
+    E("S02-06", "company", S("SELECT emp_id, emp_name\nFROM   employees\nWHERE  emp_name LIKE '김%'\nORDER  BY emp_id;", rows=2)),
+    E("S02-07", "company", S("SELECT customer_id, city\nFROM   customers\nWHERE  city IN ('서울', '부산')\nORDER  BY customer_id;", rows=4)),
+    E("S02-08", "company", S("SELECT order_id, order_date\nFROM   orders\nWHERE  order_date BETWEEN '2026-10-01'\n                      AND '2026-10-31'\nORDER  BY order_id;", rows=3)),
+    E("S02-09", "company", S("SELECT DISTINCT status\nFROM   orders\nORDER  BY status;", rows=4)),
+    E("S02-10", "company", S("SELECT emp_id,\n       salary * 12 AS yearly_pay\nFROM   employees\nWHERE  emp_id <= 3\nORDER  BY yearly_pay DESC;", rows=3)),
+    # the same table without ORDER BY, twice: one column less, another order
+    E("S02-11", "company", S("SELECT dept_id, dept_name, location\nFROM   departments;", rows=6, loose=True)),
+    E("S02-12", "company", S("SELECT dept_id, dept_name\nFROM   departments;", rows=6, loose=True)),
+    E("S02-13", "company", S(STAFF + "ORDER  BY salary, emp_id\nLIMIT  3;", rows=3)),
+    E("S02-14", "company", S("SELECT order_id, order_date, status\nFROM   orders\nWHERE  status IN ('접수', '취소')\nORDER  BY order_date DESC, order_id;", rows=3)),
+    E("S02-15", "company", S("SELECT @@collation_database,\n       'k' = 'K';", rows=1)),
+    E("S02-16", "company", S("SELECT emp_id, emp_name\nFROM   employees\nORDER  BY emp_id\nLIMIT  3 OFFSET 3;", rows=3)),
+]
+
+S03 = [
+    E("S03-01", "company", S("SELECT customer_id, customer_name, city, email\nFROM   customers\nORDER  BY customer_id;", rows=8)),
+    E("S03-02", "company", S("SELECT 0 IS NULL, '' IS NULL, NULL IS NULL;", rows=1)),
+    # true, false, unknown: 1, 0, NULL
+    E("S03-03", "company", S("SELECT customer_id, city,\n       city = '서울'     AS is_seoul,\n       NOT city = '서울' AS not_seoul\nFROM   customers\nORDER  BY customer_id;", rows=8)),
+    E("S03-04", "company", S("SELECT TRUE AND NULL, FALSE AND NULL,\n       TRUE OR NULL,  FALSE OR NULL;", rows=1)),
+    E("S03-05", "company", S("SELECT customer_id, city, email\nFROM   customers\nWHERE  city = '서울'\n   OR  city = '부산'\n  AND  email IS NOT NULL\nORDER  BY customer_id;", rows=4)),
+    E("S03-06", "company", S("SELECT customer_id, city, email\nFROM   customers\nWHERE  (city = '서울'\n   OR   city = '부산')\n  AND  email IS NOT NULL\nORDER  BY customer_id;", rows=3)),
+    E("S03-07", "company", S("SELECT customer_id,\n       COALESCE(city, '모름') AS city_shown\nFROM   customers\nWHERE  customer_id IN (4, 5)\nORDER  BY customer_id;", rows=2)),
+    E("S03-08", "company", S("SELECT customer_id, city\nFROM   customers\nWHERE  city = NULL;", rows=0)),
+    E("S03-09", "company", S("SELECT customer_id, city\nFROM   customers\nWHERE  city IS NULL\nORDER  BY customer_id;", rows=1)),
+    E("S03-10", "company", S("SELECT customer_id, city\nFROM   customers\nWHERE  NOT city = '서울'\nORDER  BY customer_id;", rows=5)),
+    E("S03-11", "company", S("SELECT customer_id, city\nFROM   customers\nWHERE  NOT city = '서울'\n   OR  city IS NULL\nORDER  BY customer_id;", rows=6)),
+    E("S03-12", "company", S("SELECT emp_id, emp_name,\n       COALESCE(email, '없음') AS email_shown\nFROM   employees\nWHERE  dept_id IS NULL\nORDER  BY emp_id;", rows=2)),
+    E("S03-13", "company", S("SELECT dept_id, location\nFROM   departments\nORDER  BY location, dept_id;", rows=6)),
+]
+
+KEPT = "FROM   orders\nWHERE  status <> '취소'\nGROUP  BY customer_id\n"
+LINES = "SELECT customer_id,\n       GROUP_CONCAT(order_id ORDER BY order_id\n                    SEPARATOR ', ') AS order_ids,\n       COUNT(*)    AS order_count,\n       SUM(amount) AS total\n"
+SUMMED = "SELECT customer_id,\n       COUNT(*)    AS order_count,\n       SUM(amount) AS total\n"
+S04 = [
+    E("S04-01", "company", S("SELECT COUNT(*), COUNT(note),\n       COUNT(DISTINCT customer_id)\nFROM   orders;", rows=1)),
+    E("S04-02", "company", S("SELECT SUM(amount), AVG(amount),\n       MIN(amount), MAX(amount)\nFROM   orders;", rows=1)),
+    # what is left after each step of the statement S04-09
+    E("S04-03", "company", S("SELECT order_id, customer_id, amount, status\nFROM   orders\nORDER  BY order_id;", rows=12)),
+    E("S04-04", "company", S("SELECT order_id, customer_id, amount, status\nFROM   orders\nWHERE  status <> '취소'\nORDER  BY order_id;", rows=11)),
+    E("S04-05", "company", S(LINES + KEPT + "ORDER  BY customer_id;", rows=5)),
+    E("S04-06", "company", S(LINES + KEPT + "HAVING COUNT(*) >= 2\nORDER  BY customer_id;", rows=4)),
+    E("S04-07", "company", S(SUMMED + KEPT + "HAVING COUNT(*) >= 2\nORDER  BY customer_id;", rows=4)),
+    E("S04-08", "company", S(SUMMED + KEPT + "HAVING COUNT(*) >= 2\nORDER  BY total DESC;", rows=4)),
+    E("S04-09", "company", S(SUMMED + KEPT + "HAVING COUNT(*) >= 2\nORDER  BY total DESC\nLIMIT  3;", rows=3)),
+    # a condition on the lines, a condition on the groups
+    E("S04-10", "company", S("SELECT customer_id, COUNT(*), SUM(amount)\nFROM   orders\nWHERE  amount >= 1000000\nGROUP  BY customer_id\nORDER  BY customer_id;", rows=3)),
+    E("S04-11", "company", S("SELECT customer_id, COUNT(*), SUM(amount)\nFROM   orders\nGROUP  BY customer_id\nHAVING SUM(amount) >= 1000000\nORDER  BY customer_id;", rows=3)),
+    E("S04-12", "company", S("SELECT dept_id, emp_name, COUNT(*)\nFROM   employees\nGROUP  BY dept_id\nORDER  BY dept_id;", rows=6, vary=("emp_name",))),
+    E("S04-13", "company", "SET SESSION sql_mode =\n  CONCAT(@@sql_mode, ',ONLY_FULL_GROUP_BY');", S("SELECT dept_id, emp_name, COUNT(*)\nFROM   employees\nGROUP  BY dept_id\nORDER  BY dept_id;", err=1055)),
+    E("S04-14", "company", S("SELECT city, COUNT(*)\nFROM   customers\nGROUP  BY city\nORDER  BY COUNT(*) DESC, city;", rows=6)),
+    E("S04-15", "company", S("SELECT dept_id, COUNT(*), AVG(salary)\nFROM   employees\nWHERE  dept_id IS NOT NULL\nGROUP  BY dept_id\nHAVING COUNT(*) >= 2\nORDER  BY dept_id;", rows=2)),
+    E("S04-16", "company", "CREATE TEMPORARY TABLE scores (\n  name VARCHAR(10), score INT\n);", "INSERT INTO scores\nVALUES ('가', 80), ('나', NULL), ('다', 100);",
+      S("SELECT COUNT(*), COUNT(score), SUM(score),\n       AVG(score),\n       AVG(COALESCE(score, 0))\nFROM   scores;", rows=1)),
+    E("S04-17", "company", S("SELECT COUNT(*), SUM(amount)\nFROM   orders\nWHERE  status = '환불';", rows=1)),
+]
+
 S05 = [
     E("S05-01", "company", S("SELECT emp_id, emp_name, dept_id\nFROM   employees\nORDER  BY emp_id;", rows=10)),
     E("S05-02", "company", S("SELECT dept_id, dept_name\nFROM   departments\nORDER  BY dept_id;", rows=6)),
@@ -203,4 +284,4 @@ F = [
         "SELECT e.emp_id, d.dept_id FROM departments AS d LEFT JOIN employees AS e ON e.dept_id = d.dept_id;", rows=0)),
 ]
 
-EXAMPLES = T01 + T03 + T04 + T05 + T06 + S05 + F
+EXAMPLES = T01 + T03 + T04 + T05 + T06 + S01 + S02 + S03 + S04 + S05 + F

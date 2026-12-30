@@ -1,0 +1,103 @@
+{
+  "id": "S01",
+  "goal": "처음 보는 서버에 무엇이 들어 있는지 확인하고, 표의 열과 키를 읽을 수 있습니다.",
+  "db": "company",
+  "reads": {
+    "S01-01": [["SHOW DATABASES", "내가 볼 수 있는 데이터베이스의 이름을 모두 보여 줍니다."]],
+    "S01-02": [["SELECT DATABASE()", "지금 고른 데이터베이스의 이름을 보여 줍니다. 고르지 않았으면 NULL입니다."], ["USE hacknyang_company_lab", "앞으로 쓸 데이터베이스를 고릅니다."]],
+    "S01-03": [["SELECT VERSION()", "서버의 버전을 보여 줍니다."]],
+    "S01-04": [["SHOW TABLES", "고른 데이터베이스에 든 표의 이름을 보여 줍니다."]],
+    "S01-05": [["DESCRIBE employees", "이 표의 열을 한 줄에 하나씩 보여 줍니다. DESC라고 줄여 써도 같습니다."]],
+    "S01-06": [["SHOW CREATE TABLE employees", "이 표를 만드는 문장을 보여 줍니다. 키와 제약이 모두 나옵니다."]]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "title": "무엇을 왜 하는가",
+      "body": ["남이 만든 서버를 맡으면 무엇이 들어 있는지부터 봅니다. 자료를 바꾸지 않는 문장만으로 **어떤 DB가 있고, 어떤 표(테이블, table)가 있고, 표마다 열(column)과 키가 무엇인지** 알 수 있습니다. 줄(행, row)의 값은 다음 단원에서 찾습니다."]
+    },
+    {
+      "type": "cards",
+      "title": "서버에서 DB로, DB에서 표로",
+      "items": [
+        {"title": "1. 어떤 DB가 있나", "ex": "S01-01", "says": "연습용 DB는 위의 두 개입니다. 나머지 넷은 MariaDB가 스스로 쓰는 것이라 고치지 않습니다. 무엇인지는 보충에 있습니다."},
+        {"title": "2. 쓸 DB를 고른다", "ex": "S01-02", "says": "막 접속했을 때는 고른 DB가 없습니다."},
+        {"title": "3. 어떤 표가 있나", "ex": "S01-04", "says": "회사 자료의 표는 네 개입니다.", "ex2": "S01-03", "says2": "버전에 따라 되는 일이 다르니 함께 봐 둡니다. 뒤에 붙는 글자는 설치한 방법마다 다릅니다."}
+      ]
+    },
+    {
+      "type": "cards",
+      "two": true,
+      "title": "표의 열과 키 읽기",
+      "items": [
+        {
+          "title": "짧게 보기",
+          "ex": "S01-05",
+          "says": "**Null**이 YES면 비워 둘 수 있는 열입니다. **Key**의 PRI는 기본 키, UNI는 UNIQUE입니다. MUL은 값이 겹쳐도 되는 인덱스가 있다는 뜻입니다. 외래 키 열에도 인덱스가 있어 MUL로 나오지만, **MUL이라고 모두 외래 키는 아닙니다.** 오른쪽에서 확인합니다."
+        },
+        {
+          "title": "정확히 보기",
+          "ex": "S01-06",
+          "says": "`PRIMARY KEY`가 기본 키, `UNIQUE KEY`가 겹치면 안 되는 열, `FOREIGN KEY`가 외래 키와 그것이 가리키는 표, `CHECK`가 업무 규칙입니다. 이론 04에서 어겨 본 규칙이 여기 적혀 있습니다."
+        }
+      ]
+    },
+    {
+      "type": "mistake",
+      "title": "자주 하는 실수: 오류의 번호를 읽지 않는다",
+      "body": ["처음에 가장 많이 만나는 셋입니다. 번호가 다르면 고칠 곳도 다릅니다."],
+      "cells": [
+        {"ex": "S01-07", "says": "DB를 고르지 않았습니다. `USE`부터 합니다."},
+        {"ex": "S01-08", "says": "그런 표가 없습니다. **리눅스에서는 표 이름의 대문자와 소문자를 구별합니다.** `employees`로 씁니다."},
+        {"ex": "S01-09", "says": "문법이 틀렸습니다. `near` 바로 뒤가 읽다가 막힌 자리입니다. `SELECT`의 T가 빠졌습니다."}
+      ]
+    },
+    {
+      "type": "try",
+      "items": [
+        {"q": "`orders` 표의 기본 키는 무엇이고, 외래 키는 어느 표를 가리키나요?", "ex": "S01-10", "a": "기본 키는 `order_id`이고, 외래 키 `customer_id`는 `customers`의 `customer_id`를 가리킵니다."},
+        {"q": "`customers` 표에서 비워 둘 수 있는 열은 무엇인가요?", "ex": "S01-11", "a": "Null이 YES인 `city`와 `email`입니다."}
+      ]
+    },
+    {
+      "type": "more",
+      "items": [
+        {
+          "title": "처음부터 있는 네 DB",
+          "grid": {
+            "columns": ["이름", "들어 있는 것"],
+            "rows": [
+              ["mysql", "계정과 권한처럼 서버가 움직이는 데 필요한 표. 이름만 mysql이고 MariaDB의 것입니다."],
+              ["information_schema", "모든 DB, 표, 열에 대한 정보. SELECT로 읽습니다."],
+              ["performance_schema", "서버 안에서 무엇에 시간이 걸리는지 잰 기록"],
+              ["sys", "위의 둘을 사람이 읽기 쉽게 모은 것"]
+            ]
+          },
+          "body": []
+        },
+        {
+          "title": "결과가 옆으로 길 때",
+          "body": ["`mariadb` 클라이언트에서는 문장 끝에 `;` 대신 `\\G`를 쓰면 열을 한 줄에 하나씩 세로로 보여 줍니다. `SHOW CREATE TABLE employees\\G`처럼 씁니다. SQL이 아니라 이 클라이언트의 기능입니다."]
+        }
+      ],
+      "refs": [
+        "mdb-showdb",
+        "mdb-use",
+        "mdb-showtables",
+        "mdb-describe",
+        "mdb-showcolumns",
+        "mdb-showcreate",
+        "mdb-database",
+        "mdb-version",
+        "mdb-case",
+        "mdb-client",
+        "mdb-infoschema",
+        "mdb-perf",
+        "mdb-sys",
+        "mdb-mysqldb",
+        "mdb-errors"
+      ]
+    }
+  ],
+  "next": {"href": "#/basics/S05", "title": "SQL 05 JOIN", "line": "표 안의 줄을 찾아봅니다."}
+}

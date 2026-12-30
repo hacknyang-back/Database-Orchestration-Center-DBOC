@@ -3,6 +3,7 @@
 .b-part { color: var(--muted); font-size: .72em; font-weight: 700; letter-spacing: .02em; margin-right: 4px; }
 .b-unit h2, .b-parts h2, .b-ops h2 { margin: 0 0 8px; }
 .b-unit h3 { margin: 0 0 6px; font-size: 14px; }
+.b-unit :is(pre, code, th, dt), .b-steps pre { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }      /* >= and <> have to look like what is typed */
 .b-unit p, .b-unit li, .b-steps p { word-break: keep-all; overflow-wrap: anywhere; }
 .b-unit p { margin: 0 0 8px; }
 .b-prose { max-width: 96ch; }
@@ -48,6 +49,7 @@
 .b-unit .b-out { margin: 0 0 8px; font-size: 13px; }
 .b-err { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; border: 1px solid var(--hn-err-ring); background: var(--hn-err-soft); border-radius: var(--r-m); padding: 7px 12px; margin: 0 0 8px; }
 .b-err code { overflow-wrap: anywhere; }
+.b-cell { margin: 0; font: 500 12.5px/1.5 var(--mono); white-space: pre; background: none; border: 0; padding: 0; color: inherit; } .b-res td:has(.b-cell) { vertical-align: top; }
 .b-prep { margin: 0 0 8px; font-size: 13px; } .b-prep > summary { cursor: pointer; color: var(--link); padding: 2px 0; width: fit-content; } .b-prep[open] > summary { margin-bottom: 6px; }
 
 .b-reads { margin: 0 0 8px; font-size: 12.5px; display: grid; grid-template-columns: fit-content(48%) minmax(0, 1fr); gap: 1px 12px; align-content: start; }
@@ -69,6 +71,13 @@
 .b-qs { margin: 0; padding-left: 20px; } .b-qs li { padding: 4px 0; } .b-qs.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 36px; align-items: start; }
 .b-ans { margin-top: 4px; } .b-ans > summary { cursor: pointer; width: fit-content; color: var(--link); font-size: 13px; padding: 2px 0; } .b-ans > div { padding: 6px 0 2px; }
 .b-refs td:nth-child(2) { min-width: 260px; }
+
+/* a table that gets smaller, and a statement taken apart */
+.b-sift { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 8px 20px; align-items: start; } .b-sift .b-res :is(th, td) { padding: 4px 8px; }
+.b-res .off { color: var(--muted); text-decoration: line-through; } .b-res td.keep { background: var(--hn-warn-soft); font-weight: 600; } .b-res .off .b-null { text-decoration: line-through; } .b-res .off .b-mark { display: inline-block; text-decoration: none; }
+.b-lines { list-style: none; margin: 0; padding: 8px 0; border: 1px solid var(--line-soft); border-radius: var(--r-m); background: var(--hn-bg-surface); overflow-x: auto; } .b-lines li { display: grid; grid-template-columns: 26px max-content max-content; gap: 0 8px; align-items: center; padding: 2px 12px; } .b-lines code { white-space: pre; background: none; border: 0; padding: 0; font-size: 13px; }
+.b-orderrow .b-lines { margin-bottom: 10px; } .b-orderrow .b-res :is(th, td) { padding-block: 3px; }
+.b-lines .now { background: var(--hn-warn-soft); box-shadow: inset 3px 0 0 var(--accent); } .b-lines .now code { font-weight: 700; } .b-lines .wait code { color: var(--muted); } .b-here { font-size: 12px; font-weight: 700; } .b-lines .b-count { margin: 0; }
 
 /* normal forms */
 .b-rules { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 28px; margin-bottom: 12px; } .b-rules h3 { grid-column: 1 / -1; }
@@ -114,7 +123,7 @@
 .b-link { fill: none; stroke: var(--accent); stroke-width: 1.7; } .dense .b-link { stroke-width: .8; opacity: .6; }
 .b-chip rect { fill: var(--deck); stroke: var(--line); } .b-chip text { font-size: 11px; font-weight: 650; fill: var(--muted); } .b-chip.fill rect { stroke: var(--accent); stroke-dasharray: 4 3; } .b-chip.fill text { fill: var(--link); }
 
-@media (max-width: 1100px) { .b-join { grid-template-columns: minmax(0, 1fr); } .b-join > :nth-child(2) { grid-area: auto; } .b-erdrow, .beside .b-said { grid-template-columns: minmax(0, 1fr); } .b-sum.tall { flex-direction: row; }
+@media (max-width: 1100px) { .b-sift { grid-template-columns: minmax(0, 1fr); } .b-join { grid-template-columns: minmax(0, 1fr); } .b-join > :nth-child(2) { grid-area: auto; } .b-erdrow, .beside .b-said { grid-template-columns: minmax(0, 1fr); } .b-sum.tall { flex-direction: row; }
   .b-flow { grid-auto-flow: row; gap: 20px; } .b-flow li + li::before { content: "↓↑"; left: 14px; top: -11px; } .b-eras { grid-template-columns: repeat(2, minmax(0, 1fr)); } .b-three { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 860px) { .b-two, .b-three.two, .b-rules, .b-qs.two, .b-unit, .b-folds { grid-template-columns: minmax(0, 1fr); } .b-next { padding: 12px 14px; } }
 @media (max-width: 600px) {

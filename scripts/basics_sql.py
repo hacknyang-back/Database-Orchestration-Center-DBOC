@@ -163,7 +163,7 @@ def run_example(srv, ex):
                 continue
             rec["sql"] = st["sql"]
             if who not in conns:
-                conns[who] = srv.connect(DBS[ex["db"]], st.get("user", "root"), "only-in-this-lab" if "user" in st else "")
+                conns[who] = srv.connect(None if ex["outside"] else DBS[ex["db"]], st.get("user", "root"), "only-in-this-lab" if "user" in st else "")
             if st.get("waits"):
                 rec["waited"] = True
                 t = threads[who] = threading.Thread(target=lambda r=rec, c=conns[who], q=st["sql"]: r.update(run_sql(c, q)), daemon=True)
@@ -177,6 +177,8 @@ def run_example(srv, ex):
                 rec.update(run_sql(conns[who], st["sql"]))
             if st.get("vary"):
                 rec["vary"] = list(st["vary"])
+            if st.get("loose"):
+                rec["loose"] = True
         for who in list(threads):
             join(who)
         for i, (st, rec) in enumerate(zip(ex["steps"], out)):
@@ -285,6 +287,8 @@ def masked(doc):
             for r in st.get("rows", ()):
                 for i in at:
                     r[i] = "*"
+            if st.get("loose"):
+                st["rows"].sort(key=str)
     return doc
 
 
@@ -296,6 +300,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("do", choices=["make", "check"])
     ap.add_argument("--mariadb", required=True, type=Path)
+    ap.add_argument("--only", help="one unit, for example S04: quicker while a lesson is being written")
     a = ap.parse_args()
     ids = [e["id"] for e in EXAMPLES]
     if len(ids) != len(set(ids)):
@@ -310,6 +315,8 @@ def main():
         c.close()
         print(f"MariaDB {version}, 127.0.0.1:{srv.port}")
         for ex in EXAMPLES:
+            if a.only and ex["unit"] != a.only:
+                continue
             try:
                 steps = run_example(srv, ex)
             except Wrong as e:
@@ -320,7 +327,7 @@ def main():
                 count[next(k for k in count if k in st)] += 1
             units.setdefault(ex["unit"], {})[ex["id"]] = steps
         try:
-            files = check_files(srv)
+            files = [] if a.only else check_files(srv)
         except Wrong as e:
             bad += 1
             files = []
