@@ -20,6 +20,9 @@ def unit(i):
     return json.loads((BASE / "units" / f"{i}.json").read_text("utf-8"))
 
 
+WITH_SQL = [i for i in READY if unit(i).get("db")]
+
+
 def results(i):
     return json.loads((BASE / "results" / f"{i}.json").read_text("utf-8"))
 
@@ -34,8 +37,16 @@ def walk(x):
             yield from walk(v)
 
 
+def flat(sql):
+    return re.sub(r"\s+", " ", sql).strip()
+
+
 def used(doc):
     return {d[k] for d in walk(doc) for k in ("ex", "ex2") if k in d}
+
+
+def block(i, kind, n=0):
+    return [b for b in unit(i)["blocks"] if b["type"] == kind][n]
 
 
 def table(i, ex, step=0):
@@ -48,11 +59,14 @@ def test_the_contents_has_seventeen_units_in_order():
     assert [[u["no"] for u in p["units"]] for p in INDEX["parts"]] == [[f"{n:02d}" for n in range(1, k + 1)] for k in (7, 10)]
     for p in INDEX["parts"]:
         assert all(u["id"] == p["id"] + u["no"] for u in p["units"])
+    titles = {u["id"]: u["title"] for u in UNITS}
+    assert titles["S02"] == "SELECT로 찾기" and titles["S06"] == "서브쿼리와 WITH"
 
 
 def test_a_unit_that_is_not_ready_has_no_link_and_no_files():
     assert not [u["id"] for u in UNITS if not u.get("ready") and ("href" in u or (BASE / "units" / f"{u['id']}.json").exists())]
-    assert {p.stem for p in (BASE / "units").glob("*.json")} == {p.stem for p in (BASE / "results").glob("*.json")} == set(READY)
+    assert {p.stem for p in (BASE / "units").glob("*.json")} == set(READY)
+    assert {p.stem for p in (BASE / "results").glob("*.json")} == set(WITH_SQL), "a unit without SQL has no results, and says so by having no db"
     assert re.search(r"u\.ready \? `<li><a href=", JS), "only a ready unit is drawn as a link"
     links = {d["href"] for i in READY for d in walk(unit(i)) if "href" in d}
     allowed = {"#/basics", "#/basics/lab"} | {f"#/basics/{i}" for i in READY}
@@ -66,10 +80,14 @@ def test_the_way_to_operations_leads_to_screens_that_exist():
         assert m, s["href"]
         assert f'id: "{m[1]}"' in arch, s["href"]
         assert m[2] == "learn" or f'id: "{m[2]}"' in arch, s["href"]
+        named = re.findall(r"SQL (\d\d)", s["from"])
+        assert named and all(any(u["id"] == f"S{n}" for u in UNITS) for n in named), "every card says what it stands on"
+    said = " ".join(s["from"] for s in INDEX["ops"]["steps"])
+    assert all(w in said for w in ("트랜잭션", "권한", "인덱스", "백업", "RPO·RTO", "동시 접속"))
 
 
 # ---------- the lessons and their results ----------
-@pytest.mark.parametrize("i", READY)
+@pytest.mark.parametrize("i", WITH_SQL)
 def test_every_example_is_shown_and_numbered_without_a_gap(i):
     ex = results(i)["examples"]
     assert used(unit(i)) == set(ex)
@@ -80,7 +98,7 @@ def test_every_example_is_shown_and_numbered_without_a_gap(i):
 def test_a_lesson_has_every_part_it_must_have(i):
     doc = unit(i)
     kinds = [b["type"] for b in doc["blocks"]]
-    assert doc["id"] == i and doc["goal"] and doc["next"]["href"] and kinds[-1] == "refs"
+    assert doc["id"] == i and doc["goal"] and doc["next"]["href"] and kinds[-1] == "more" and doc["blocks"][-1]["refs"]
     if i[0] == "T":
         quiz = next(b for b in doc["blocks"] if b["type"] == "quiz")["items"]
         assert "confuse" in kinds and len(quiz) == 2 and sum(bool(q.get("interview")) for q in quiz) == 1
@@ -89,6 +107,17 @@ def test_a_lesson_has_every_part_it_must_have(i):
         assert "mistake" in kinds and len(tries) == 2 and all(t["ex"] for t in tries)
     for b in doc["blocks"]:
         assert re.search(rf"^  {b['type']}: \(b\) =>", JS, re.M), f"basics.js draws no {b['type']}"
+
+
+def fks(tables):
+    return {(t["name"], c, to) for t in tables for c, to in t.get("fk", {}).items()}
+
+
+def test_the_page_has_no_number_that_only_looks_like_a_result():
+    for i in READY:
+        for d in walk(unit(i)):
+            if "rows" in d and any(re.fullmatch(r"\d+", c) for r in d["rows"] if isinstance(r, list) for c in r):
+                assert "SQL로 돌린 결과가 아닙니다" in d.get("note", ""), (i, "a table typed by hand says so")
 
 
 @pytest.mark.parametrize("path", [*sorted((BASE / "results").glob("*.json")), ROOT / "tests" / "basics_facts.json"], ids=lambda p: p.stem)
@@ -142,8 +171,15 @@ def test_join_results_are_what_the_two_tables_say():
 
 # ---------- sources ----------
 def test_every_source_was_read_and_says_what_it_proves():
-    asked = {i for u in READY for b in unit(u)["blocks"] if b["type"] == "refs" for i in b["ids"]} | set(INDEX["lab"]["refs"])
-    assert asked <= set(INDEX["refs"])
+    refs, papers = set(INDEX["lab"]["refs"]), set()
+    for u in READY:
+        m = unit(u)["blocks"][-1]
+        assert len(set(m["refs"])) == len(m["refs"]) and INDEX["refs"][m["refs"][0]]["url"].startswith("https://"), u
+        refs |= set(m["refs"])
+        papers |= set(m.get("first", []))
+    assert refs | papers == set(INDEX["refs"]), "every source is used, and every one that is used is described"
+    # a paper only says where a thing first came from: one last line, never on top
+    assert papers == {k for k, r in INDEX["refs"].items() if r.get("kind") == "paper"} and not refs & papers and "처음 나온 곳" in JS
     plain = {"http://www.bkent.net/Doc/simple5.htm"}        # the author's own page has no https
     for r in INDEX["refs"].values():
         assert r["url"].startswith("https://") or r["url"] in plain
@@ -159,8 +195,17 @@ def code_of(text):
 
 
 def test_the_lab_page_lists_every_file():
-    assert {f["name"] for f in INDEX["lab"]["files"]} == set(SQL) == {"company.sql", "company-reset.sql", "academy.sql", "academy-reset.sql", "index-lab.sql"}
+    assert {f["name"] for f in INDEX["lab"]["files"]} == {p.name for p in (BASE / "sql").iterdir()} == set(SQL) | {"lab-guide.txt"}
+    assert set(SQL) == {"company.sql", "company-reset.sql", "academy.sql", "academy-reset.sql", "index-lab.sql"}
     assert {f["name"] for f in INDEX["lab"]["files"] if f.get("erases")} == {n for n in SQL if "reset" in n}
+
+
+def test_the_practice_guide_says_what_the_page_says():
+    guide, lab = (BASE / "sql" / "lab-guide.txt").read_text("utf-8"), INDEX["lab"]
+    for code in [s["code"] for s in lab["steps"]] + [lab["undo"]["code"]]:
+        assert all(f"    {line}" in guide for line in code.split("\n")), code
+    assert all(n in guide for n in SQL if n != "index-lab.sql") and "운영 DB" in guide and "NOT RUN" in guide and "되돌릴 수 없습니다" in guide
+    assert not re.search(r"(?<![\d.])(?!127\.0\.0\.1)\d+\.\d+\.\d+\.\d+", guide)
 
 
 @pytest.mark.parametrize("name", sorted(SQL))

@@ -37,49 +37,51 @@ export async function viewBasics(v, arg, helpers) {
     v.innerHTML = `${X.page("DB 기초", "")}<div class="empty"><b>${unit ? `${e(part.no)} ${e(unit.no)} ${e(unit.title)}: 준비 중입니다` : "없는 단원입니다"}</b><p><a href="#/basics">목차로</a></p></div>`;
     return;
   }
-  const [doc, res] = await Promise.all([load(`units/${id}.json`), load(`results/${id}.json`)]);
-  viewUnit(v, part, unit, doc, res, at);
+  const doc = await load(`units/${id}.json`);
+  viewUnit(v, part, unit, doc, doc.db ? await load(`results/${id}.json`) : null, at);
 }
 
 /* ---------- contents ---------- */
+const ready = () => INDEX.parts.flatMap((p) => p.units).filter((u) => u.ready);
+const named = (u) => `${u.id[0] === "T" ? "이론" : "SQL"} ${u.no} ${u.title}`;
 function viewContents(v) {
   const item = (u) => {
     const body = `<span class="b-no">${e(u.no)}</span><span class="b-t"><b>${e(u.title)}</b><span>${e(u.line)}</span></span>`;
     return u.ready ? `<li><a href="#/basics/${u.id}">${body}<span class="b-go" aria-hidden="true">→</span></a></li>` : `<li class="wait"><div>${body}<span class="tag">준비 중</span></div></li>`;
   };
-  const first = INDEX.parts.flatMap((p) => p.units.map((u) => [p, u])).find(([, u]) => u.ready), o = INDEX.ops;
+  const first = ready()[0], o = INDEX.ops;
   v.innerHTML = `${X.page("DB 기초", "\"데이터베이스가 뭔가\"에서 시작해 \"이 DB가 죽으면 어떻게 하나\"까지 갑니다. 리눅스, 클라우드, 보안을 배우는 사람을 위한 과정입니다.", `<a class="btn ghost" href="#/basics/lab">실습 준비</a>`)}
     <div class="cols even b-parts">${INDEX.parts.map((p) => `<section class="panel flush"><div class="section-head x-pad"><h2><span class="b-part">${e(p.no)}</span> ${e(p.title)}</h2></div>
       <p class="muted small b-line">${e(p.line)}</p><ol class="b-units">${p.units.map(item).join("")}</ol></section>`).join("")}</div>
     <section class="panel b-ops"><div class="section-head"><h2><span class="b-part">${e(o.no)}</span> ${e(o.title)}</h2></div><p class="muted small">${e(o.line)}</p>
-      <ol class="b-path">${o.steps.map((s) => `<li><a href="${e(s.href)}"><b>${e(s.title)}</b><span>${e(s.line)}</span><span class="b-to">→ ${e(s.to)}</span></a></li>`).join("")}</ol></section>
-    ${nextBox({ href: `#/basics/${first[1].id}`, title: `${first[0].id === "T" ? "이론" : "SQL"} ${first[1].no} ${first[1].title}`, line: "지금 볼 수 있는 첫 단원입니다." })}`;
+      <ol class="b-path">${o.steps.map((s) => `<li><a href="${e(s.href)}"><b>${e(s.title)}</b><span>${e(s.line)}</span><span class="b-from"><b>앞에서 배운 것</b> ${e(s.from)}</span><span class="b-to">→ ${e(s.to)}</span></a></li>`).join("")}</ol></section>
+    ${nextBox({ href: `#/basics/${first.id}`, title: named(first), line: "처음이면 여기서 시작합니다." })}`;
 }
 const nextBox = (n) => `<nav class="b-next" aria-label="다음 할 일"><span>다음 할 일</span><a class="btn primary" href="${e(n.href)}">${e(n.title)} →</a><span class="muted">${e(n.line)}</span></nav>`;
 
 /* ---------- practice files ---------- */
 function viewLab(v) {
-  const L = INDEX.lab, all = INDEX.parts.flatMap((p) => p.units);
+  const L = INDEX.lab, first = ready()[0];
   const code = (c) => `<div class="b-code"><button type="button" class="small-btn b-copy">복사</button><pre tabindex="0">${e(c)}</pre></div>`;
   v.innerHTML = `${X.page("실습 준비", "SQL은 이 화면이 아니라 직접 띄운 연습용 MariaDB에서 칩니다.", `<a class="btn ghost" href="#/basics">목차</a>`)}
     <div class="callout bad"><b>일하는 서버(운영 DB)에서 하지 마세요.</b> 지워도 되는 연습용 MariaDB를 따로 띄워서 하세요. 이 과정의 SQL에는 자료를 고치고 지우는 문장이 있습니다.</div>
     <section class="panel"><h2>연습용 MariaDB 띄우기</h2><ol class="b-steps">${L.steps.map((s) => `<li><b>${e(s.title)}</b><p>${fmt(s.text)}</p>${code(s.code)}</li>`).join("")}</ol>
-      <p class="muted small">도커 명령은 도커 공식 문서를 읽고 적었고, 이 과정을 만든 컴퓨터에서는 돌려 보지 않았습니다(NOT RUN). 받는 파일은 MariaDB ${e(INDEX.server)}에서 돌려 확인했습니다.</p></section>
+      <p class="muted small">도커 명령은 도커 공식 문서를 읽고 적었고, 이 과정을 만든 컴퓨터에서는 돌려 보지 않았습니다(NOT RUN). ${fmt(L.names)} 받는 파일은 MariaDB ${e(INDEX.server)}에서 돌려 확인했습니다.</p></section>
     <section class="panel flush"><div class="section-head x-pad"><h2>받는 파일</h2></div><div class="tablewrap"><table class="x-tbl b-files"><thead><tr><th>파일</th><th>하는 일</th><th>멈추는 때와 주의</th></tr></thead><tbody>
       ${L.files.map((f) => `<tr><td class="nowrap"><a class="btn small-btn" href="${BASE}sql/${e(f.name)}" download="${e(f.name)}">받기</a> <code>${e(f.name)}</code></td>
         <td>${f.erases ? `<span class="st bad"><i aria-hidden="true">!</i>지웁니다</span> ` : ""}${fmt(f.does)}</td><td>${fmt(f.stops)}</td></tr>`).join("")}</tbody></table></div></section>
     <section class="panel"><h2>끝난 뒤 치우기</h2><p>${fmt(L.undo.text)}</p>${code(L.undo.code)}</section>
-    <div class="b-block">${refsHTML(L.refs)}</div>${nextBox({ href: `#/basics/${all.find((u) => u.ready).id}`, title: `${all.find((u) => u.ready).title}`, line: "자료가 준비되었으면 단원으로 갑니다." })}`;
+    <div class="b-more">${refsHTML(L)}</div>${nextBox({ href: `#/basics/${first.id}`, title: named(first), line: "자료가 준비되었으면 단원으로 갑니다." })}`;
   bindCopy(v);
 }
 
 /* ---------- one unit ---------- */
-let RES = null;
+let RES = null, DOC = null;
 function viewUnit(v, part, unit, doc, res, at) {
-  RES = res;
-  const kind = part.id === "T" ? "이론" : "SQL";
-  v.innerHTML = `${X.page(`<span class="b-part">${kind} ${e(unit.no)}</span> ${e(unit.title)}`, `<b>마치면</b> ${fmt(doc.goal)}`, `<a class="btn ghost" href="#/basics">목차</a><a class="btn ghost" href="#/basics/lab">실습 준비</a>`)}
-    <p class="b-ran" role="note"><b>미리 돌린 결과</b><span>이 화면의 SQL 결과와 오류는 ${e(res.made)}에 ${e(res.server)} 기본 설정에서 돌려 저장한 것입니다. 지금 실행한 것이 아니고, 등록된 서버와도 관계없습니다.</span><span class="b-hint">화면보다 넓은 표와 그림은 옆으로 밀어서 봅니다.</span></p>
+  RES = res; DOC = doc;
+  const kind = part.id === "T" ? "이론" : "SQL", all = ready(), before = all[all.indexOf(unit) - 1];
+  v.innerHTML = `${X.page(`<span class="b-part">${kind} ${e(unit.no)}</span> ${e(unit.title)}`, `<b>마치면</b> ${fmt(doc.goal)}`, `${before ? `<a class="btn ghost" href="#/basics/${before.id}" title="${e(named(before))}">← 이전 단원</a>` : ""}<a class="btn ghost" href="#/basics">목차</a><a class="btn ghost" href="#/basics/lab">실습 준비</a>`)}
+    ${res ? `<p class="b-ran" role="note"><b>미리 돌린 결과</b><span>이 화면의 SQL 결과와 오류는 ${e(res.made)}에 ${e(res.server)} 기본 설정에서 돌려 저장한 것입니다. 지금 실행한 것이 아니고, 등록된 서버와도 관계없습니다.</span><span class="b-hint">화면보다 넓은 표와 그림은 옆으로 밀어서 봅니다.</span></p>` : ""}
     <div class="b-unit">${doc.blocks.map((b, i) => `<div class="b-block${b.half ? " half" : ""}" data-block="${i}">${BLOCK[b.type](b)}</div>`).join("")}</div>${nextBox(doc.next)}`;
   doc.blocks.forEach((b, i) => { const el = v.querySelector(`[data-block="${i}"]`); if (LIVE[b.type]) LIVE[b.type](el, b, at); });
   bindCopy(v);
@@ -99,11 +101,19 @@ function outHTML(st, o) {
   if (st.rows) return rowsHTML(st, o);
   return `<p class="b-out"><span class="st good"><i aria-hidden="true">✓</i>${"changed" in st ? `${st.changed}줄이 바뀌었습니다` : "실행되었습니다"}</span></p>`;
 }
+const codeHTML = (sql) => `<div class="b-code"><button type="button" class="small-btn b-copy">복사</button><pre tabindex="0">${e(sql)}</pre></div>`;
+/* what each part of a statement does, one line each. Only the parts that stand in this statement are said */
+const flat = (s) => s.replace(/\s+/g, " ").trim();
+function readsHTML(list, sql) {
+  const own = (list || []).filter(([code]) => flat(sql).includes(flat(code)));
+  return own.length ? `<dl class="b-reads" aria-label="구절마다 하는 일">${own.map(([code, says]) => `<div><dt>${e(code)}</dt><dd>${fmt(says)}</dd></div>`).join("")}</dl>` : "";
+}
 /* one example: each statement with its own result right under it; `fold` hides the steps that only prepare */
 function exHTML(id, fold = []) {
-  const steps = RES.examples[id];
+  const steps = RES.examples[id], all = DOC.reads?.[id] || [], said = new Set();       // a part that comes again is not said again
   return `<div class="b-ex" data-ex="${e(id)}">${steps.map((st, i) => {
-    const body = `<div class="b-code"><button type="button" class="small-btn b-copy">복사</button><pre tabindex="0">${e(st.sql)}</pre></div>${outHTML(st)}`;
+    const reads = all.filter((x) => !said.has(x) && flat(st.sql).includes(flat(x[0]))), says = readsHTML(reads, st.sql); reads.forEach((x) => said.add(x));
+    const body = `${says ? `<div class="b-said">${codeHTML(st.sql)}${says}</div>` : codeHTML(st.sql)}${outHTML(st)}`;
     return fold.includes(i) ? `<details class="b-prep"><summary>먼저 임시 표를 만드는 문장 보기</summary>${body}</details>` : body;
   }).join("")}</div>`;
 }
@@ -120,7 +130,7 @@ function bindCopy(v) {
 /* ---------- blocks ---------- */
 const panel = (title, body, cls = "") => `<section class="panel ${cls}">${title ? `<h2>${fmt(title)}</h2>` : ""}${body}</section>`;
 const fold = (title, body, open) => `<details class="fold"${open ? " open" : ""}><summary>${fmt(title)}</summary><div class="body">${body}</div></details>`;
-const side = (s) => `<div class="b-side"><h3>${e(s.title)}</h3>${s.ex ? exHTML(s.ex) : ""}${s.says ? `<p>${fmt(s.says)}</p>` : ""}${paras(s.text)}</div>`;
+const side = (s) => `<div class="b-side"><h3>${e(s.title)}</h3>${s.chain ? chainHTML(s.chain) + sqlFold(s.chain.tables.map((t) => t.ex)) : ""}${s.ex ? exHTML(s.ex) : ""}${s.says ? `<p>${fmt(s.says)}</p>` : ""}${paras(s.text)}</div>`;
 const seg = (name, items, on) => `<div class="seg b-seg" role="group" aria-label="${e(name)}">${items.map((t, i) => `<button type="button" data-i="${i}" aria-pressed="${i === on}" class="${i === on ? "on" : ""}">${e(t.label)}</button>`).join("")}</div>`;
 const answer = (body) => `<details class="b-ans"><summary>정답 보기</summary><div>${body}</div></details>`;
 
@@ -129,20 +139,33 @@ const BLOCK = {
   tabs: (b) => panel(b.title, `${b.lead ? `<p>${fmt(b.lead)}</p>` : ""}<div data-live></div>`),
   norm: (b) => panel(b.title, `<div class="b-rules"><h3>${e(b.rules.title)}</h3><ul>${b.rules.items.map(([r, w]) => `<li><b>${e(r)}</b><span class="muted">${e(w)}</span></li>`).join("")}</ul><p>${fmt(b.rules.note)}</p></div><div data-live></div>`),
   join: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
-  rejoin: (b) => panel(b.title, `${paras(b.body)}<div class="b-two wide"><div class="b-side">${exHTML(b.ex)}</div><div class="b-side"><h3>${e(b.proof.title)}</h3><p>${fmt(b.proof.body)}</p>${exHTML(b.proof.ex, b.proof.fold)}</div></div>`),
-  confuse: (b) => panel(b.title, `<div class="b-prose">${paras(b.body)}</div>`, "b-warn"),
+  rejoin: (b) => panel(b.title, `${paras(b.body)}<div class="beside">${exHTML(b.ex)}</div>`),
+  /* pieces of text, each with its own SQL if it has one, next to each other */
+  cards: (b) => panel(b.title, `${b.lead ? `<p>${fmt(b.lead)}</p>` : ""}<div class="b-three${b.two ? " two" : ""}">${b.items.map((c) => `<div class="b-side">${c.title ? `<h3>${fmt(c.title)}</h3>` : ""}${c.text ? paras(c.text) : ""}${c.ex ? exHTML(c.ex, c.fold) : ""}${c.says ? `<p>${fmt(c.says)}</p>` : ""}${c.ex2 ? exHTML(c.ex2) : ""}${c.says2 ? `<p>${fmt(c.says2)}</p>` : ""}</div>`).join("")}</div>${paras(b.after)}`),
+  grid: (b) => panel(b.title, `${b.lead ? `<p>${fmt(b.lead)}</p>` : ""}${gridHTML(b.grid)}${paras(b.after)}`),
+  flow: (b) => panel(b.title, `${b.lead ? `<p>${fmt(b.lead)}</p>` : ""}<ol class="b-flow">${b.items.map((x) => `<li${x.dbms ? ` class="in"` : ""}><b>${e(x.name)}</b><span>${fmt(x.says)}</span></li>`).join("")}</ol>${paras(b.after)}`),
+  eras: (b) => panel(b.title, `${b.lead ? `<p>${fmt(b.lead)}</p>` : ""}<ol class="b-eras">${b.items.map((x) => `<li><h3>${e(x.title)} <span class="muted small">${e(x.when)}</span></h3>${netSVG(x)}<p>${fmt(x.how)}</p><p><b>${e(x.but[0])}</b> ${fmt(x.but[1])}</p></li>`).join("")}</ol>`),
+  /* one server, the databases in it, the tables in each */
+  boxes: (b) => panel(b.title, `<div class="b-nest"><h3>${e(b.server)}</h3><div class="b-two">${b.dbs.map((d) => `<div class="b-nest"><h3>DB <code>${e(d.name)}</code></h3><p>${d.tables.map((t) => `<span class="tag">${e(t)}</span>`).join(" ")}</p></div>`).join("")}</div></div>${paras(b.after)}`),
+  parts: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>${sqlFold(b.tables.map((t) => t.ex))}`),
+  nest: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div class="b-two"><div>${b.layers.reduceRight((inner, x) => `<div class="b-nest"><h3>${e(x.name)} <span class="muted small">${e(x.en)}</span> <span class="tag">${e(x.rule)}</span></h3><p>${fmt(x.says)}</p><p>${x.sets.map((k) => `<code>${e(k)}</code>`).join(" ")}</p>${inner}</div>`, "")}</div><dl class="b-out-keys">${b.others.map((x) => `<div><dt>${e(x.name)} <span class="muted small">${e(x.en)}</span></dt><dd>${fmt(x.says)}</dd></div>`).join("")}</dl></div>`),
+  erd: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div class="b-erdrow">${erdHTML(b.tables, { foot: true })}<div class="b-foot">${b.signs.map(([lo, hi, says]) => `<div>${footSVG(lo, hi)}<span>${e(says)}</span></div>`).join("")}</div></div>${paras(b.after)}${sqlFold(b.tables.map((t) => t.ex))}`),
+  links: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>${paras(b.after)}${sqlFold(b.tables.map((t) => t.ex))}`),
+  confuse: (b) => panel(b.title, `<div class="b-prose">${paras(b.body)}</div>${b.grid ? gridHTML(b.grid) : ""}`, "b-warn"),
   mistake: (b) => panel(b.title, `<div class="b-prose">${paras(b.body)}</div><div class="b-three">${b.cells.map((c) => `<div class="b-side">${exHTML(c.ex)}<p>${fmt(c.says)}</p></div>`).join("")}</div>${paras(b.after)}`, "b-warn"),
   quiz: (b) => panel("확인 문제", `<ol class="b-qs">${b.items.map((q) => `<li>${q.interview ? `<span class="tag">면접에서 이렇게 물으면</span> ` : ""}<b>${fmt(q.q)}</b>${answer(paras(q.a))}</li>`).join("")}</ol>`),
   try: (b) => panel("해 보기", `<ol class="b-qs two">${b.items.map((q) => `<li><b>${fmt(q.q)}</b>${answer(`<p>${fmt(q.a)}</p>${exHTML(q.ex)}`)}</li>`).join("")}</ol>`),
-  more: (b) => `<div class="b-more"><h2>보충</h2><div class="b-folds">${b.items.map((m) => fold(m.title, `<div class="b-prose">${paras(m.body)}</div>${m.grid ? gridHTML(m.grid) : ""}${m.ex ? exHTML(m.ex, m.fold) : ""}${`<div class="b-prose">${paras(m.after)}</div>`}${m.ex2 ? exHTML(m.ex2) : ""}`)).join("")}</div></div>`,
-  refs: (b) => refsHTML(b.ids),
+  more: (b) => `<div class="b-more"><h2>${b.items.length ? "보충과 근거" : "근거"}</h2><div class="b-folds">${b.items.map((m) => fold(m.title, `<div class="b-prose">${paras(m.body)}</div>${m.grid ? gridHTML(m.grid) : ""}${m.ex ? exHTML(m.ex, m.fold) : ""}${`<div class="b-prose">${paras(m.after)}</div>`}${m.ex2 ? exHTML(m.ex2, m.fold2) : ""}`)).join("")}${refsHTML(b)}</div></div>`,
 };
-const gridHTML = (g) => `<div class="tablewrap b-res" tabindex="0" role="group" aria-label="설명 표"><table class="x-tbl"><thead><tr>${g.columns.map((c) => `<th scope="col">${e(c)}</th>`).join("")}</tr></thead><tbody>${g.rows.map((r) => `<tr>${r.map((x) => `<td>${cell(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div><p class="b-n">${e(g.note)}</p>`;
-/* where each statement comes from: only pages that were opened and read, the form of the evidence tables of the Explorer */
-function refsHTML(ids) {
-  return fold(`근거 ${ids.length}개`, `<div class="tablewrap"><table class="x-tbl b-refs"><thead><tr><th>자료</th><th>확인한 것</th><th>확인한 날</th></tr></thead><tbody>${ids.map((id) => { const r = INDEX.refs[id];
-    return `<tr><td><a href="${e(r.url)}" target="_blank" rel="noopener noreferrer">${e(r.t)}</a><div class="small muted">${e(r.prod)}</div></td><td>${e(r.checked)}</td><td class="nowrap">${e(r.date)}</td></tr>`; }).join("")}</tbody></table></div>
-    <p class="muted small">실제로 열어 읽은 자료만 적었습니다. 링크는 새 탭에서 열립니다.</p>`);
+/* a table of words: on a phone each line becomes a small card, so nothing has to be pushed sideways */
+const gridHTML = (g) => `<div class="tablewrap b-res" tabindex="0" role="group" aria-label="설명 표"><table class="x-tbl b-words"><thead><tr>${g.columns.map((c) => `<th scope="col">${e(c)}</th>`).join("")}</tr></thead><tbody>${g.rows.map((r) => `<tr>${r.map((x, i) => `<td data-h="${e(g.columns[i])}"><div>${fmt(x)}</div></td>`).join("")}</tr>`).join("")}</tbody></table></div>${g.note ? `<p class="b-n">${e(g.note)}</p>` : ""}`;
+const sqlFold = (ids) => `<details class="b-prep"><summary>${ids.length > 1 ? "이 표들을" : "이 표를"} 뽑은 SQL</summary><div class="b-sqls">${ids.map((id) => { const { sql } = RES.examples[id][0]; return `<div>${codeHTML(sql)}${readsHTML(DOC.reads?.[id], sql)}</div>`; }).join("")}</div></details>`;
+/* where each statement comes from: only pages that were opened and read. The papers stand in one last line, "처음 나온 곳" */
+function refsHTML({ refs, first = [] }) {
+  const link = (r) => `<a href="${e(r.url)}" target="_blank" rel="noopener noreferrer">${e(r.t)}</a>`;
+  return fold(`근거 ${refs.length + first.length}개`, `<div class="tablewrap"><table class="x-tbl b-refs"><thead><tr><th>자료</th><th>확인한 것</th><th>확인한 날</th></tr></thead><tbody>${refs.map((id) => { const r = INDEX.refs[id];
+    return `<tr><td>${link(r)}<div class="small muted">${e(r.prod)}</div></td><td>${e(r.checked)}</td><td class="nowrap">${e(r.date)}</td></tr>`; }).join("")}</tbody></table></div>
+    ${first.length ? `<p class="small"><b>처음 나온 곳</b> ${first.map((id) => `${link(INDEX.refs[id])} (${e(INDEX.refs[id].prod)})`).join(", ")}</p>` : ""}<p class="muted small">실제로 열어 읽은 자료만 적었습니다. 링크는 새 탭에서 열립니다.</p>`);
 }
 
 /* the blocks whose buttons change what is drawn. Only the part under the buttons is drawn again, so the focus stays on the button */
@@ -158,13 +181,15 @@ function live(el, name, items, on, draw) {
 }
 const startAt = (items, at) => Math.max(0, items.findIndex((s) => s.id && s.id === at));
 const LIVE = {
+  parts: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), (k) => partsHTML(b, k)),
+  links: (el, b) => live(el, b.title, RES.examples[b.tables[0].ex][0].rows.map((r) => ({ label: `${r[0]} ${r[1]}`, id: r[0] })), 0, (s) => chainHTML(b, s.id)),
   tabs: (el, b) => live(el, b.title, b.tabs, 0, (t) => `<p>${fmt(t.lead)}</p><div class="b-two">${side(t.left)}${side(t.right)}</div>`),
-  norm: (el, b, at) => live(el, b.title, b.stages, startAt(b.stages, at), (s) => normHTML(s)),
+  norm: (el, b, at) => live(el, b.title, b.stages, startAt(b.stages, at), (s, i) => normHTML(s, b.stages[i - 1])),
   join: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), (k) => joinHTML(b, k)),
 };
 
 /* ---------- normal forms: the tables of one step ---------- */
-const DEP = { full: ["키 전체로 정해짐", "✓"], part: ["키의 일부로 정해짐", "!"], via: ["키가 아닌 것을 거쳐 정해짐", "!"] };
+const DEP = { full: ["키 전체로 정해짐 (완전 함수 종속)", "✓"], part: ["키의 일부로 정해짐 (부분 함수 종속)", "!"], via: ["키가 아닌 것을 거쳐 정해짐 (이행 함수 종속)", "!"] };
 /* a cell repeats a fact when the value that decides it has been seen in a line above */
 export function repeats(columns, rows, deps) {
   const out = new Set();
@@ -175,28 +200,89 @@ export function repeats(columns, rows, deps) {
   return out;
 }
 const many = (x) => typeof x === "string" && x.includes(", ");
-function normHTML(s) {
-  let again = 0, packed = 0;
+const repeated = (s) => s.tables.reduce((n, t) => { const st = RES.examples[t.ex][0]; return n + repeats(st.columns, st.rows, t.deps).size; }, 0);
+function normHTML(s, before) {
+  let again = 0, packed = 0; const gone = before && repeated(before) - repeated(s);
   const cards = s.tables.map((t) => {
     const st = RES.examples[t.ex][0], rep = repeats(st.columns, st.rows, t.deps);
     again += rep.size;
     st.rows.forEach((r) => r.forEach((x) => { if (many(x)) packed++; }));
-    const tag = (c) => `${t.key.includes(c) ? `<span class="b-key">PK</span>` : ""}${(t.fk || []).includes(c) ? `<span class="b-key fk">FK</span>` : ""}`;
+    const tag = (c) => `${t.key.includes(c) ? `<span class="b-key">PK</span>` : ""}${t.fk?.[c] ? `<span class="b-key fk">FK</span>` : ""}`;
     return `<div class="b-card"><h3><code>${e(t.name)}</code>${t.note ? ` <span class="muted small">${e(t.note)}</span>` : ""} <span class="muted small">${st.rows.length}줄</span></h3>
       ${t.deps.length ? `<div class="tablewrap" tabindex="0" role="group" aria-label="무엇이 무엇을 정하나">${depSVG(st.columns, t)}</div>` : `<p class="muted small b-nodep">${many(st.rows[0][3] ?? "") ? "한 칸에 값이 여럿이라 무엇이 무엇을 정하는지 따질 수 없습니다." : "키만 있는 표입니다. 누가 무엇을 듣는지만 적습니다."}</p>`}
-      <div class="tablewrap b-res" tabindex="0" role="group" aria-label="${e(t.name)} 표"><table class="x-tbl"><thead><tr>${st.columns.map((c) => `<th scope="col">${tag(c)}${e(c)}<span class="b-lab">${e(label(c) || "")}</span></th>`).join("")}</tr></thead>
-        <tbody>${st.rows.map((r, i) => `<tr>${r.map((x, j) => { const k = rep.has(`${i}:${j}`) ? "again" : many(x) ? "packed" : ""; return `<td${k ? ` class="${k}"` : ""}>${cell(x)}${k ? `<span class="b-mark">${k === "again" ? "되풀이" : "여러 값"}</span>` : ""}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
-      <details class="b-prep"><summary>이 표를 뽑은 SQL</summary>${`<div class="b-code"><button type="button" class="small-btn b-copy">복사</button><pre tabindex="0">${e(st.sql)}</pre></div>`}</details></div>`;
+      <div class="tablewrap b-res" tabindex="0" role="group" aria-label="${e(t.name)} 표"><table class="x-tbl"><thead><tr>${st.columns.map((c) => `<th scope="col">${tag(c)}${e(c)}${t.deps.length ? "" : `<span class="b-lab">${e(label(c) || "")}</span>`}</th>`).join("")}</tr></thead>
+        <tbody>${st.rows.map((r, i) => `<tr>${r.map((x, j) => { const k = rep.has(`${i}:${j}`) ? "again" : many(x) ? "packed" : ""; return `<td${k ? ` class="${k}"` : ""}>${cell(x)}${k ? `<span class="b-mark">${k === "again" ? "되풀이" : "여러 값"}</span>` : ""}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div></div>`;
   }).join("");
   const list = (a, none) => (a.length ? `<ul>${a.map((x) => `<li>${fmt(x)}</li>`).join("")}</ul>` : `<p class="muted">${none}</p>`);
   return `<p>${fmt(s.lead)}</p>
-    <div class="b-sum"><div><b>표</b> ${s.tables.length}개</div><div><b>되풀이해 적은 칸</b> ${packed ? "아직 셀 수 없음" : `${again}칸`}</div>${packed ? `<div><b>값이 여럿인 칸</b> ${packed}칸</div>` : ""}</div>
-    <div class="b-cards n${s.tables.length}">${cards}</div>
+    <div class="b-erdrow">${erdHTML(s.tables, { before: before?.tables })}
+      <div class="b-sum tall"><div><b>표</b> ${s.tables.length}개</div><div><b>표 사이의 관계</b> ${relations(s.tables).length}개</div><div><b>되풀이해 적은 칸</b> ${packed ? "아직 셀 수 없음" : `${again}칸${gone > 0 ? ` (${gone}칸 없어짐)` : ""}`}</div>${packed ? `<div><b>값이 여럿인 칸</b> ${packed}칸</div>` : ""}</div></div>
+    <div class="b-cards n${s.tables.length}">${cards}</div>${sqlFold(s.tables.map((t) => t.ex))}
     <div class="b-two b-done"><div><h3><span class="st good"><i aria-hidden="true">✓</i>풀린 문제</span></h3>${list(s.solved, "아직 없습니다.")}</div><div><h3><span class="st warn"><i aria-hidden="true">!</i>남은 문제</span></h3>${list(s.left, "없습니다.")}</div></div>`;
 }
+/* ---------- tables and the lines between them (ERD): a line goes from a foreign key to the primary key it points at ---------- */
+/* N: many lines may hold the same foreign key. A foreign key that is the whole primary key can stand only once, so that would be 1 */
+export const relations = (tables) => tables.flatMap((t, i) => Object.entries(t.fk || {}).map(([col, to]) => ({ i, j: tables.findIndex((x) => x.name === to), col, many: !(t.key.length === 1 && t.key[0] === col) })));
+const ERD = { wide: { cls: "wide", w: 156, gap: 70 }, narrow: { cls: "narrow", w: 176, gap: 18 } };
+function erdHTML(tables, o = {}) {
+  const rel = relations(tables), was = new Set((o.before || []).map((t) => t.name)), says = rel.map((r) => `${tables[r.i].name}의 ${r.col}이 ${tables[r.j].name}을 가리킴. ${tables[r.j].name} 한 줄에 ${tables[r.i].name} ${r.many ? "여러 줄(1:N)" : "한 줄(1:1)"}`).join(". ");
+  const fresh = (r) => o.before && !(was.has(tables[r.i].name) && was.has(tables[r.j].name));
+  const draw = (z) => {
+    const RH = 18, HEAD = 23, down = z.cls === "narrow", cols = tables.map((t) => { const all = RES.examples[t.ex][0].columns; return all.length > 4 ? t.key : all; }), rest = tables.map((t, i) => RES.examples[t.ex][0].columns.length - cols[i].length);
+    const high = cols.map((c, i) => HEAD + (c.length + (rest[i] ? 1 : 0)) * RH + 5), at = tables.map((_, i) => (down ? [1, 1 + high.slice(0, i).reduce((a, h) => a + h + z.gap, 0)] : [1 + i * (z.w + z.gap), 1]));
+    const rowY = (i, c) => at[i][1] + HEAD + cols[i].indexOf(c) * RH + RH / 2, W = down ? z.w + 62 : tables.length * (z.w + z.gap) - z.gap + 2, H = down ? at.at(-1)[1] + high.at(-1) + 1 : Math.max(...high) + 2;
+    const box = (t, i) => `<g class="b-tbl${o.before && !was.has(t.name) ? " new" : ""}"><rect x="${at[i][0]}" y="${at[i][1]}" width="${z.w}" height="${high[i]}" rx="4"/><path d="M${at[i][0]},${at[i][1] + HEAD - 2}h${z.w}"/><text class="t" x="${at[i][0] + 8}" y="${at[i][1] + 15}">${e(t.name)}</text>
+      ${cols[i].map((c) => `<text class="${t.key.includes(c) ? "k" : ""}" x="${at[i][0] + 8}" y="${rowY(i, c) + 4}">${e(c)}</text><text class="tag" text-anchor="end" x="${at[i][0] + z.w - 7}" y="${rowY(i, c) + 4}">${[t.key.includes(c) && "PK", t.fk?.[c] && "FK"].filter(Boolean).join(" ")}</text>`).join("")}${rest[i] ? `<text class="tag" x="${at[i][0] + 8}" y="${at[i][1] + HEAD + cols[i].length * RH + 13}">+ 열 ${rest[i]}개</text>` : ""}</g>`;
+    const line = (r) => {
+      const to = tables[r.j].key[0], y1 = rowY(r.i, r.col), y2 = rowY(r.j, to), right = down || r.j > r.i, d1 = right ? 1 : -1, d2 = down ? 1 : -d1;
+      const x1 = at[r.i][0] + (right ? z.w : 0), x2 = at[r.j][0] + (down || !right ? z.w : 0), mid = down ? x1 + 44 : (x1 + x2) / 2;
+      return `<g class="b-rel${fresh(r) ? " new" : ""}"><path d="M${x1},${y1}H${mid}V${y2}H${x2}"/>${o.foot ? foot(x1, y1, d1, 0, r.many ? 9 : 1) + foot(x2, y2, d2, 1, 1) : ""}<text x="${x1 + d1 * (o.foot ? 27 : 11)}" y="${y1 - 5}" text-anchor="middle">${r.many ? "N" : "1"}</text><text x="${x2 + d2 * (o.foot ? 25 : 11)}" y="${y2 - 5}" text-anchor="middle">1</text></g>`;
+    };
+    return `<svg class="b-erd ${z.cls}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${e(`표 ${tables.length}개. ${says || "관계 없음"}`)}">${rel.map(line).join("")}${tables.map(box).join("")}</svg>`;
+  };
+  return `<figure class="b-erdfig"><div class="tablewrap" tabindex="0" role="group" aria-label="표의 관계 그림(ERD)">${draw(ERD.wide)}${draw(ERD.narrow)}</div><figcaption>${rel.length ? `선은 외래 키(FK)에서 기본 키(PK)로 갑니다. 1 쪽의 한 줄에 N 쪽의 여러 줄이 이어집니다.${o.before && rel.some(fresh) ? " <b>굵은 것</b>이 이번 단계에 생긴 표와 관계입니다." : ""}` : "표가 하나라 관계가 없습니다."}</figcaption></figure>`;
+}
+/* the end of a line in crow's foot form. Next to the table: how many at most (1 or many), one step away: how few (0 or 1). d: the way out of the table */
+const foot = (x, y, d, lo, hi) => `<path class="f" d="${hi > 1 ? `M${x},${y - 6}L${x + d * 11},${y}L${x},${y + 6}` : `M${x + d * 7},${y - 6}v12`}"/>${lo ? `<path class="f" d="M${x + d * 14},${y - 6}v12"/>` : `<circle class="f" cx="${x + d * 16}" cy="${y}" r="4.5"/>`}`;
+const footSVG = (lo, hi) => `<svg class="b-erd sign" viewBox="0 0 74 22" width="74" height="22" aria-hidden="true"><g class="b-rel"><path d="M1,11H60"/>${foot(60, 11, -1, lo, hi)}</g><g class="b-tbl"><rect x="60" y="1" width="13" height="20" rx="3"/></g></svg>`;
+
+/* the lines of two or three tables next to each other, joined where a number is the same: looked up in the results, not written down.
+   tables: { name, ex, show: the columns written in the box }, on: the pair of columns that joins each table to the next. id: the line of the first table to follow; without it every joined line is marked */
+function chainHTML(b, id) {
+  const T = b.tables.map((t) => { const st = RES.examples[t.ex][0]; return { ...t, rows: st.rows, col: (c) => st.columns.indexOf(c) }; });
+  const links = b.on.map(([x, y], k) => T[k].rows.flatMap((p, i) => T[k + 1].rows.flatMap((q, j) => (p[T[k].col(x)] === q[T[k + 1].col(y)] ? [[i, j]] : []))));
+  const lit = [new Set(T[0].rows.flatMap((r, i) => (id === undefined ? links[0].some(([a]) => a === i) : r[0] === id) ? [i] : []))];
+  links.forEach((l, k) => lit.push(new Set(l.filter(([a]) => lit[k].has(a)).map(([, c]) => c))));
+  const draw = (cls, w, gap) => {
+    const RH = 26, TOP = 38, x = T.map((_, k) => 1 + k * (w + gap)), y = (i) => TOP + i * RH + RH / 2, W = x.at(-1) + w + 1, H = TOP + Math.max(...T.map((t) => t.rows.length)) * RH + 2;
+    const line = (k, [a, c]) => `<path class="b-link${lit[k].has(a) ? " on" : ""}" d="M${x[k] + w},${y(a)}C${x[k] + w + gap / 2},${y(a)} ${x[k + 1] - gap / 2},${y(c)} ${x[k + 1]},${y(c)}"/>`;
+    const row = (t, k, r, i) => `<g class="b-row ${lit[k].has(i) ? "on" : ""}"><rect x="${x[k]}" y="${y(i) - RH / 2 + 2}" width="${w}" height="${RH - 4}" rx="4"/><text x="${x[k] + 8}" y="${y(i) + 4.5}">${e(t.show.map((c) => r[t.col(c)]).join(" · "))}</text></g>`;
+    return `<svg class="b-links ${cls}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${e(T.map((t, k) => `${t.name} ${lit[k].size}줄`).join(", ") + "이 이어짐")}">${T.map((t, k) => `<text class="t" x="${x[k]}" y="14">${e(t.name)}</text><text class="h" x="${x[k]}" y="29">${e(t.show.map(label).join(" · "))}</text>`).join("")}${links.flatMap((l, k) => l.map((p) => line(k, p))).join("")}${T.flatMap((t, k) => t.rows.map((r, i) => row(t, k, r, i))).join("")}</svg>`;
+  };
+  const wide = T.length === 3 ? [134, 48] : [176, 90], small = T.length === 3 ? [94, 22] : [128, 50];
+  return `<div class="b-sum">${T.map((t, k) => `<div><b>${e(t.what)}</b> ${lit[k].size}줄</div>`).join("")}</div><div class="tablewrap" tabindex="0" role="group" aria-label="이어진 줄">${draw("wide", ...wide)}${draw("narrow", ...small)}</div>`;
+}
+
+/* two tables with one part of them marked: lines, columns, the empty places, or all of it. count: number the columns or the lines, and say how many there are */
+function partsHTML(b, k) {
+  const table = (t, i) => {
+    const st = RES.examples[t.ex][0], m = k.mark[i] || {}, on = (r, c, x) => m.all || m.rows?.includes(r) || m.cols?.includes(st.columns[c]) || (m.empty && x === null), no = (n) => `<span class="b-count">${n + 1}</span>`;
+    const many = m.count === "cols" ? `열 ${st.columns.length}개` : m.count === "rows" ? `줄 ${st.rows.length}개` : "";
+    return `<div class="b-side"><h3><code>${e(t.name)}</code>${many ? ` <span class="tag">${many}</span>` : ""}</h3><div class="tablewrap b-res" tabindex="0" role="group" aria-label="${e(t.name)} 표"><table class="x-tbl b-parts-t"><thead><tr>${st.columns.map((c, x) => `<th scope="col"${m.all || m.count === "cols" || m.cols?.includes(c) ? ` class="on"` : ""}>${m.count === "cols" ? no(x) : ""}${e(c)}<span class="b-lab">${e(label(c) || "")}</span></th>`).join("")}</tr></thead><tbody>${st.rows.map((r, y) => `<tr>${r.map((x, c) => `<td${on(y, c, x) || (m.count === "rows" && !c) ? ` class="on"` : ""}>${m.count === "rows" && !c ? no(y) : ""}${cell(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div></div>`;
+  };
+  return `<p>${fmt(k.says)}</p><div class="b-two">${b.tables.map(table).join("")}</div>`;
+}
+
+/* a small drawing of how one kind of database holds its data: boxes [x, y, width, text] and lines between them [from, to] */
+function netSVG(x) {
+  const H = 25, line = ([a, c]) => { const [p, q] = [x.boxes[a], x.boxes[c]], flatLine = p[1] === q[1];
+    return flatLine ? `<path d="M${p[0] + p[2]},${p[1] + H / 2}H${q[0]}"/>` : `<path d="M${p[0] + p[2] / 2},${p[1] + H}L${q[0] + q[2] / 2},${q[1]}"/>`; };
+  return `<svg class="b-net" viewBox="0 0 300 104" role="img" aria-label="${e(x.draws)}">${x.lines.map(line).join("")}${x.boxes.map(([bx, by, w, t]) => `<g><rect x="${bx}" y="${by}" width="${w}" height="${H}" rx="4"/><text x="${bx + w / 2}" y="${by + 17}" text-anchor="middle">${e(t)}</text></g>`).join("")}</svg>`;
+}
+
 /* which column decides which: boxes for the columns, one line under them for each rule. The kind is written on the line, not only drawn */
 function depSVG(columns, t) {
-  const W = 98, GAP = 8, H = 30, x = (c) => columns.indexOf(c) * (W + GAP) + 1, w = columns.length * (W + GAP) - GAP + 2, h = H + t.deps.length * 34 + 8;
+  const W = 98, GAP = 8, H = 30, x = (c) => columns.indexOf(c) * (W + GAP) + 1, said = Math.max(...t.deps.map((d) => x(d.from) + W / 2 + 26 + DEP[d.kind][0].length * 11)), w = Math.max(columns.length * (W + GAP) - GAP + 2, said), h = H + t.deps.length * 34 + 8;
   const box = (c) => `<g class="b-col${t.key.includes(c) ? " key" : ""}"><rect x="${x(c)}" y="1" width="${W}" height="${H - 4}" rx="4"/><text x="${x(c) + W / 2}" y="18" text-anchor="middle">${t.key.includes(c) ? "● " : ""}${e(label(c) || c)}</text></g>`;
   const line = (d, i) => {
     const y = H + 20 + i * 34, a = x(d.from) + W / 2 + (i % 2 ? 10 : 0), to = d.to.map((c) => x(c) + W / 2 - (i % 2 ? 10 : 0)), end = Math.max(...to);
@@ -219,7 +305,7 @@ function joinHTML(b, k) {
   const gone = [goneL ? `${b.left.what} ${goneL}줄` : "", goneR ? `${b.right.what} ${goneR}줄` : ""].filter(Boolean).join(", ") || "없음", filled = p.onlyL.length + p.onlyR.length;
   return `<p>${fmt(k.says)}</p>
     <div class="b-sum"><div><b>이어진 짝</b> ${p.both.length}</div><div><b>NULL로 채운 줄</b> ${filled}</div><div><b>빠진 줄</b> ${gone}</div><div class="eq"><b>결과</b> ${p.both.length} + ${filled} = ${res.rows.length}줄</div></div>
-    <div class="b-join"><div class="tablewrap" tabindex="0" role="group" aria-label="두 표의 이어지는 줄">${joinSVG(b, A, B, p, inL, inR, WIDE)}${joinSVG(b, A, B, p, inL, inR, NARROW)}</div><div>${exHTML(k.ex)}</div></div>`;
+    <div class="b-join"><div class="tablewrap" tabindex="0" role="group" aria-label="두 표의 이어지는 줄">${joinSVG(b, A, B, p, inL, inR, WIDE)}${joinSVG(b, A, B, p, inL, inR, NARROW)}</div><div>${exHTML(k.ex)}</div>${readsHTML(b.reads, res.sql)}</div>`;
 }
 /* the same drawing in two sizes; the stylesheet shows one of them. xl, xr: where each column starts */
 const WIDE = { cls: "wide", LW: 236, RX: 420, RW: 178, xl: [10, 66, 166], xr: [10, 78], chip: 54, head: (n) => n };

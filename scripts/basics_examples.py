@@ -100,6 +100,8 @@ S05 = [
     E("S05-17", "company", S("SELECT e.emp_name, d.dept_name\nFROM   employees AS e\nLEFT JOIN departments AS d ON e.dept_id = d.dept_id\nUNION\n"
                              "SELECT e.emp_name, d.dept_name\nFROM   employees AS e\nRIGHT JOIN departments AS d ON e.dept_id = d.dept_id\n"
                              "ORDER  BY dept_name, emp_name;", rows=10)),
+    E("S05-18", "company", S("SELECT customer_id, customer_name\nFROM   customers\nWHERE  customer_id IN (1, 7)\nORDER  BY customer_id;", rows=2)),
+    E("S05-19", "company", S("SELECT order_id, customer_id, amount\nFROM   orders\nWHERE  customer_id IN (1, 7)\nORDER  BY customer_id, order_id;", rows=4)),
 ]
 
 SUMS = "CHECKSUM TABLE departments, employees, customers, orders;"

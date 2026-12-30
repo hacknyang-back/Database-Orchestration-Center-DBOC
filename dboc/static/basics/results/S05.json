@@ -224,5 +224,19 @@
    ["한지우", "인프라"],
    [null, "품질관리"]
   ]}
+ ],
+ "S05-18": [
+  {"sql": "SELECT customer_id, customer_name\nFROM   customers\nWHERE  customer_id IN (1, 7)\nORDER  BY customer_id;", "columns": ["customer_id", "customer_name"], "rows": [
+   ["1", "푸른별상사"],
+   ["7", "노을여행"]
+  ]}
+ ],
+ "S05-19": [
+  {"sql": "SELECT order_id, customer_id, amount\nFROM   orders\nWHERE  customer_id IN (1, 7)\nORDER  BY customer_id, order_id;", "columns": ["order_id", "customer_id", "amount"], "rows": [
+   ["1001", "1", "1200000"],
+   ["1003", "1", "800000"],
+   ["1006", "1", "450000"],
+   ["1011", "1", "1500000"]
+  ]}
  ]
 }}
