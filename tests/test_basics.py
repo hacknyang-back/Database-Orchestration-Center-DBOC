@@ -1,6 +1,7 @@
 """DB 기초: what can be checked without a MariaDB. Whether every result is what a real server gives is checked by `scripts/basics_sql.py check`."""
 import json
 import re
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -42,7 +43,7 @@ def flat(sql):
 
 
 def used(doc):
-    return {d[k] for d in walk(doc) for k in ("ex", "ex2") if k in d}
+    return {d[k] for d in walk(doc) for k in ("ex", "ex2", "inner", "outer") if isinstance(d.get(k), str)}
 
 
 def block(i, kind, n=0):
@@ -348,6 +349,23 @@ def test_the_steps_of_a_statement_are_in_order_and_add_up():
     assert rows["group"] == want and rows["having"] == [w for w in want if int(w[2]) >= 2]
     assert rows["select"] == [[c, n, s] for c, _, n, s in rows["having"]] == rows["distinct"]
     assert rows["order"] == sorted(rows["select"], key=lambda r: -int(r[2])) and rows["limit"] == rows["order"][:3]
+
+
+def test_the_inner_statement_is_the_one_in_the_brackets():
+    b = block("S06", "inner")
+    assert [k["id"] for k in b["kinds"]] == ["value", "in", "exists", "notexists"]
+    for k in b["kinds"]:
+        inner, outer = table("S06", k["inner"]), table("S06", k["outer"])
+        if k.get("asks"):
+            yes = {r[0] for r in inner["rows"] if r[1] == "1"}
+            want = [r[0] for r in inner["rows"] if (r[0] in yes) == (k["id"] == "exists")]
+            assert [r[0] for r in outer["rows"]] == want and "(SELECT" in inner["sql"]
+        else:
+            alone = re.sub(r" ORDER BY .*", "", flat(inner["sql"]).rstrip(";"))
+            assert f"({alone})" in flat(outer["sql"]), k["id"]
+    a = [Decimal(r[2]) for r in table("S06", "S06-02")["rows"]]
+    assert all(x > Decimal(table("S06", "S06-01")["rows"][0][0]) for x in a)
+    assert {r[0] for r in table("S06", "S06-03")["rows"]} == {r[0] for r in table("S06", "S06-04")["rows"]}
 
 
 # ---------- sources ----------

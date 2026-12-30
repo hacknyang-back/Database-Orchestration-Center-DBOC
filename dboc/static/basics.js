@@ -102,7 +102,15 @@ function outHTML(st, o) {
   if (st.rows) return rowsHTML(st, o);
   return `<p class="b-out"><span class="st good"><i aria-hidden="true">✓</i>${"changed" in st ? `${st.changed}줄이 바뀌었습니다` : "실행되었습니다"}</span></p>`;
 }
-const codeHTML = (sql) => `<div class="b-code"><button type="button" class="small-btn b-copy">복사</button><pre tabindex="0">${e(sql)}</pre></div>`;
+const codeHTML = (sql, inner) => `<div class="b-code"><button type="button" class="small-btn b-copy">복사</button><pre tabindex="0">${inner ? innerMark(sql) : e(sql)}</pre></div>`;
+/* where the statement in brackets begins and ends */
+export function innerOf(sql) {
+  const from = sql.indexOf("(SELECT"); let deep = 0, to = from;
+  if (from < 0) return null;
+  do { if (sql[to] === "(") deep++; if (sql[to] === ")") deep--; to++; } while (deep && to < sql.length);
+  return [from, to];
+}
+const innerMark = (sql) => { const at = innerOf(sql); return at ? `${e(sql.slice(0, at[0]))}<mark>${e(sql.slice(...at)).replaceAll("\n", "</mark>\n<mark>")}</mark>${e(sql.slice(at[1]))}`.replace(/<mark>( +)/g, "$1<mark>") : e(sql); };
 /* what each part of a statement does, one line each. Only the parts that stand in this statement are said */
 const flat = (s) => s.replace(/\s+/g, " ").trim();
 function readsHTML(list, sql) {
@@ -110,11 +118,11 @@ function readsHTML(list, sql) {
   return own.length ? `<dl class="b-reads" aria-label="구절마다 하는 일">${own.map(([code, says]) => `<div><dt>${e(code)}</dt><dd>${fmt(says)}</dd></div>`).join("")}</dl>` : "";
 }
 /* one example: each statement with its own result right under it; `fold` hides the steps that only prepare */
-function exHTML(id, fold = []) {
+function exHTML(id, fold = [], inner = false) {
   const steps = RES.examples[id], all = DOC.reads?.[id] || [], said = new Set();       // a part that comes again is not said again
   return `<div class="b-ex" data-ex="${e(id)}">${steps.map((st, i) => {
     const reads = all.filter((x) => !said.has(x) && flat(st.sql).includes(flat(x[0]))), says = readsHTML(reads, st.sql); reads.forEach((x) => said.add(x));
-    const body = `${says ? `<div class="b-said">${codeHTML(st.sql)}${says}</div>` : codeHTML(st.sql)}${outHTML(st)}`;
+    const body = `${says ? `<div class="b-said">${codeHTML(st.sql, inner)}${says}</div>` : codeHTML(st.sql, inner)}${outHTML(st)}`;
     return fold.includes(i) ? `<details class="b-prep"><summary>먼저 임시 표를 만드는 문장 보기</summary>${body}</details>` : body;
   }).join("")}</div>`;
 }
@@ -142,6 +150,7 @@ const BLOCK = {
   join: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
   sift: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
   order: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>${sqlFold([...new Set(b.stages.map((s) => s.ex))])}`),
+  inner: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
   rejoin: (b) => panel(b.title, `${paras(b.body)}<div class="beside">${exHTML(b.ex)}</div>`),
   /* pieces of text, each with its own SQL if it has one, next to each other */
   cards: (b) => panel(b.title, `${b.lead ? `<p>${fmt(b.lead)}</p>` : ""}<div class="b-three${b.two ? " two" : ""}">${b.items.map((c) => `<div class="b-side">${c.title ? `<h3>${fmt(c.title)}</h3>` : ""}${c.text ? paras(c.text) : ""}${c.ex ? exHTML(c.ex, c.fold) : ""}${c.says ? `<p>${fmt(c.says)}</p>` : ""}${c.ex2 ? exHTML(c.ex2) : ""}${c.says2 ? `<p>${fmt(c.says2)}</p>` : ""}</div>`).join("")}</div>${paras(b.after)}`),
@@ -190,6 +199,7 @@ const LIVE = {
   norm: (el, b, at) => live(el, b.title, b.stages, startAt(b.stages, at), (s, i) => normHTML(s, b.stages[i - 1])),
   sift: (el, b, at) => live(el, b.title, b.steps, startAt(b.steps, at), (s) => siftHTML(b, s)),
   order: (el, b, at) => live(el, b.title, b.stages, startAt(b.stages, at), (s, i) => orderHTML(b, s, i)),
+  inner: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), innerHTML),
   join: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), (k) => joinHTML(b, k)),
 };
 
@@ -295,6 +305,14 @@ function orderHTML(b, s, i) {
   return `<p>${fmt(s.says)}</p><div class="b-two b-orderrow"><div><ol class="b-lines" aria-label="쓰는 순서와 처리되는 순서">${lines.map((l, k) => { const [first, n] = nums[k]; return `<li class="${n === i ? "now" : n < i ? "done" : "wait"}"><span>${first ? `<b class="b-count">${n + 1}</b>` : ""}</span><code>${e(l)}</code>${n === i && first ? `<span class="b-here">◀ 지금</span>` : ""}</li>`; }).join("")}</ol>${paras(b.after)}</div>
     <div><div class="b-sum"><div class="eq"><b>남은 ${s.group ? "묶음" : "줄"}</b> ${was && was.rows.length !== now.rows.length ? `${was.rows.length} → ` : ""}${now.rows.length}</div></div><div class="tablewrap b-res" tabindex="0" role="group" aria-label="이 단계에 남은 줄"><table class="x-tbl"><thead><tr>${now.columns.map((c) => `<th scope="col">${e(c)}</th>`).join("")}</tr></thead>
       <tbody>${rows.map((r) => `<tr>${r.map((x, k) => `<td${keys.has(r[0]) ? "" : ` class="off"`}>${cell(x)}${!k && !keys.has(r[0]) ? `<span class="b-mark">빠짐</span>` : ""}</td>`).join("")}</tr>`).join("")}</tbody></table></div></div></div>`;
+}
+
+/* a statement in a statement: what the inner one gives, and what the outer one makes of it */
+function innerHTML(k) {
+  const st = RES.examples[k.inner][0], given = k.asks ? "" : st.rows.map((r) => r[0]).join(", ");
+  return `<p>${fmt(k.says)}</p><div class="b-inner"><div class="b-in"><h3>① 안쪽 <span class="muted small">${e(k.when)}</span></h3>${exHTML(k.inner, [], !!k.asks)}</div>
+    <div class="b-give"><span aria-hidden="true"></span><b>${e(k.gives)}</b>${given ? `<code>${e(given)}</code>` : ""}</div>
+    <div><h3>② 바깥쪽 <span class="muted small">칠한 곳이 안쪽 질의입니다</span></h3>${exHTML(k.outer, [], true)}</div></div>`;
 }
 
 /* a small drawing of how one kind of database holds its data: boxes [x, y, width, text] and lines between them [from, to] */

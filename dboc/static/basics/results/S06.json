@@ -1,0 +1,128 @@
+{"unit": "S06", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+ "S06-01": [
+  {"sql": "SELECT AVG(salary)\nFROM   employees;", "columns": ["AVG(salary)"], "rows": [
+   ["4420000.0000"]
+  ]}
+ ],
+ "S06-02": [
+  {"sql": "SELECT emp_id, emp_name, salary\nFROM   employees\nWHERE  salary > (SELECT AVG(salary)\n                 FROM   employees)\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "salary"], "rows": [
+   ["1", "한지우", "6200000"],
+   ["2", "오세린", "6000000"],
+   ["6", "윤태오", "5100000"],
+   ["7", "배나은", "4500000"]
+  ]}
+ ],
+ "S06-03": [
+  {"sql": "SELECT customer_id\nFROM   orders\nWHERE  amount >= 1000000\nORDER  BY order_id;", "columns": ["customer_id"], "rows": [
+   ["1"],
+   ["3"],
+   ["5"],
+   ["1"]
+  ]}
+ ],
+ "S06-04": [
+  {"sql": "SELECT customer_id, customer_name\nFROM   customers\nWHERE  customer_id IN (SELECT customer_id\n                       FROM   orders\n                       WHERE  amount >= 1000000)\nORDER  BY customer_id;", "columns": ["customer_id", "customer_name"], "rows": [
+   ["1", "푸른별상사"],
+   ["3", "구름의원"],
+   ["5", "바람건설"]
+  ]}
+ ],
+ "S06-05": [
+  {"sql": "SELECT c.customer_id,\n       EXISTS (SELECT 1\n               FROM   orders AS o\n               WHERE  o.customer_id = c.customer_id)\n         AS has_order\nFROM   customers AS c\nORDER  BY c.customer_id;", "columns": ["customer_id", "has_order"], "rows": [
+   ["1", "1"],
+   ["2", "1"],
+   ["3", "1"],
+   ["4", "1"],
+   ["5", "1"],
+   ["6", "1"],
+   ["7", "0"],
+   ["8", "0"]
+  ]}
+ ],
+ "S06-06": [
+  {"sql": "SELECT c.customer_id, c.customer_name\nFROM   customers AS c\nWHERE  EXISTS (SELECT 1\n               FROM   orders AS o\n               WHERE  o.customer_id = c.customer_id)\nORDER  BY c.customer_id;", "columns": ["customer_id", "customer_name"], "rows": [
+   ["1", "푸른별상사"],
+   ["2", "달빛식품"],
+   ["3", "구름의원"],
+   ["4", "무지개학원"],
+   ["5", "바람건설"],
+   ["6", "이슬서점"]
+  ]}
+ ],
+ "S06-07": [
+  {"sql": "SELECT c.customer_id, c.customer_name\nFROM   customers AS c\nWHERE  NOT EXISTS (SELECT 1\n                   FROM   orders AS o\n                   WHERE  o.customer_id = c.customer_id)\nORDER  BY c.customer_id;", "columns": ["customer_id", "customer_name"], "rows": [
+   ["7", "노을여행"],
+   ["8", "안개카페"]
+  ]}
+ ],
+ "S06-08": [
+  {"sql": "WITH totals AS (\n  SELECT customer_id, SUM(amount) AS total\n  FROM   orders\n  WHERE  status <> '취소'\n  GROUP  BY customer_id\n)\nSELECT c.customer_name, t.total\nFROM   totals AS t\nJOIN   customers AS c ON c.customer_id = t.customer_id\nWHERE  t.total >= 1000000\nORDER  BY t.total DESC;", "columns": ["customer_name", "total"], "rows": [
+   ["바람건설", "5200000"],
+   ["푸른별상사", "3950000"],
+   ["구름의원", "3200000"]
+  ]}
+ ],
+ "S06-09": [
+  {"sql": "SELECT location AS city\nFROM   departments\nWHERE  location IS NOT NULL\nUNION\nSELECT city\nFROM   customers\nWHERE  city IS NOT NULL\nORDER  BY city;", "columns": ["city"], "rows": [
+   ["대전"],
+   ["부산"],
+   ["서울"],
+   ["인천"],
+   ["제주"]
+  ]}
+ ],
+ "S06-10": [
+  {"sql": "SELECT location AS city\nFROM   departments\nWHERE  location IS NOT NULL\nUNION ALL\nSELECT city\nFROM   customers\nWHERE  city IS NOT NULL\nORDER  BY city;", "columns": ["city"], "rows": [
+   ["대전"],
+   ["대전"],
+   ["부산"],
+   ["부산"],
+   ["부산"],
+   ["부산"],
+   ["서울"],
+   ["서울"],
+   ["서울"],
+   ["서울"],
+   ["인천"],
+   ["제주"]
+  ]}
+ ],
+ "S06-11": [
+  {"sql": "SELECT emp_id, emp_name\nFROM   employees\nWHERE  dept_id = (SELECT dept_id\n                  FROM   departments\n                  WHERE  location = '서울');", "error": {"code": 1242, "message": "Subquery returns more than 1 row"}}
+ ],
+ "S06-12": [
+  {"sql": "SELECT emp_id, emp_name\nFROM   employees\nWHERE  dept_id IN (SELECT dept_id\n                   FROM   departments\n                   WHERE  location = '서울')\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name"], "rows": [
+   ["1", "한지우"],
+   ["2", "오세린"],
+   ["3", "김서준"],
+   ["4", "김서준"],
+   ["5", "문가온"]
+  ]}
+ ],
+ "S06-13": [
+  {"sql": "SELECT emp_id, emp_name, salary\nFROM   employees\nWHERE  salary = (SELECT MAX(salary)\n                 FROM   employees)\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "salary"], "rows": [
+   ["1", "한지우", "6200000"]
+  ]}
+ ],
+ "S06-14": [
+  {"sql": "SELECT d.dept_id, d.dept_name\nFROM   departments AS d\nWHERE  NOT EXISTS (SELECT 1\n                   FROM   employees AS e\n                   WHERE  e.dept_id = d.dept_id)\nORDER  BY d.dept_id;", "columns": ["dept_id", "dept_name"], "rows": [
+   ["60", "품질관리"]
+  ]}
+ ],
+ "S06-15": [
+  {"sql": "SELECT dept_id, dept_name\nFROM   departments\nWHERE  dept_id NOT IN (SELECT dept_id\n                       FROM   employees);", "columns": ["dept_id", "dept_name"], "rows": []}
+ ],
+ "S06-16": [
+  {"sql": "SELECT dept_id, dept_name\nFROM   departments\nWHERE  dept_id NOT IN (SELECT dept_id\n                       FROM   employees\n                       WHERE  dept_id IS NOT NULL);", "columns": ["dept_id", "dept_name"], "rows": [
+   ["60", "품질관리"]
+  ]}
+ ],
+ "S06-17": [
+  {"sql": "SELECT c.customer_id, c.customer_name\nFROM   customers AS c\nJOIN   orders AS o ON o.customer_id = c.customer_id\nWHERE  o.amount >= 1000000\nORDER  BY c.customer_id;", "columns": ["customer_id", "customer_name"], "rows": [
+   ["1", "푸른별상사"],
+   ["1", "푸른별상사"],
+   ["3", "구름의원"],
+   ["5", "바람건설"]
+  ]}
+ ]
+}}

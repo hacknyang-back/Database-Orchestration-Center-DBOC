@@ -43,5 +43,5 @@
         "after": ["LEFT와 RIGHT를 `UNION`으로만 합치는 방법도 흔히 보입니다. `UNION`은 겹치는 줄을 하나로 합치므로, 인프라 부서의 이름이 같은 두 직원 김서준이 한 줄이 되어 **10줄**만 나옵니다."], "ex2": "S05-17"}],
       "refs": ["mdb-join-guide", "mdb-join", "mdb-order", "mdb-reserved", "mdb-union", "mdb-count", "mdb-errors"], "first": ["codd-1970"]}
   ],
-  "next": {"href": "#/basics", "title": "목차로", "line": "SQL 06 서브쿼리와 WITH는 준비 중입니다. 나눈 까닭이 궁금하면 이론 06을 봅니다."}
+  "next": {"href": "#/basics/S06", "title": "SQL 06 서브쿼리와 WITH", "line": "질문 안에 다른 질문을 넣어 봅니다."}
 }

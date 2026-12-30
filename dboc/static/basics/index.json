@@ -16,7 +16,7 @@
       {"id": "S03", "no": "03", "title": "조건과 NULL", "line": "참, 거짓, 알 수 없음", "ready": true},
       {"id": "S04", "no": "04", "title": "묶어서 세기", "line": "COUNT, GROUP BY, HAVING", "ready": true},
       {"id": "S05", "no": "05", "title": "JOIN", "line": "나눈 표를 다시 함께 보기", "ready": true},
-      {"id": "S06", "no": "06", "title": "서브쿼리와 WITH", "line": "EXISTS, UNION까지", "ready": false},
+      {"id": "S06", "no": "06", "title": "서브쿼리와 WITH", "line": "EXISTS, UNION까지", "ready": true},
       {"id": "S07", "no": "07", "title": "고치기와 트랜잭션", "line": "두 사람이 동시에 고치면", "ready": false},
       {"id": "S08", "no": "08", "title": "표 만들기", "line": "자료형과 제약", "ready": false},
       {"id": "S09", "no": "09", "title": "인덱스와 EXPLAIN", "line": "10만 줄에서 빨리 찾기", "ready": false},
@@ -153,6 +153,11 @@
     "mdb-sqlmode": {"t": "SQL_MODE", "url": "https://mariadb.com/docs/server/server-management/variables-and-modes/sql_mode", "prod": "MariaDB Server", "checked": "ONLY_FULL_GROUP_BY의 뜻과 접속마다 설정을 바꾸는 법", "date": "2026-12-30"},
     "ms-order": {"t": "SELECT: Logical processing order", "url": "https://learn.microsoft.com/en-us/sql/t-sql/queries/select-transact-sql", "prod": "Microsoft Learn", "checked": "FROM, JOIN, WHERE, GROUP BY, HAVING, SELECT, DISTINCT, ORDER BY의 논리적 순서. 실제 실행 순서는 다를 수 있음", "date": "2026-12-30"},
     "pg-select": {"t": "SELECT", "url": "https://www.postgresql.org/docs/current/sql-select.html", "prod": "PostgreSQL", "checked": "SELECT를 처리하는 일반적인 순서. LIMIT이 마지막", "date": "2026-12-30"},
+    "mdb-scalar": {"t": "Scalar Subqueries", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/subqueries/subqueries-scalar-subqueries", "prod": "MariaDB Server", "checked": "값 하나를 돌려주는 서브쿼리. 여러 줄이면 오류 1242, 줄이 없으면 NULL", "date": "2026-12-30"},
+    "mdb-insub": {"t": "Subqueries with IN and NOT IN", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/subqueries/subqueries-with-in-and-not-in", "prod": "MariaDB Server", "checked": "목록에 NULL이 있으면 NOT IN은 참이 되지 않음. NOT EXISTS를 권함", "date": "2026-12-30"},
+    "mdb-exists": {"t": "Subqueries With EXISTS", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/subqueries/subqueries-and-exists", "prod": "MariaDB Server", "checked": "줄이 하나라도 있으면 참. 안쪽 SELECT의 열은 보지 않음. 상관 서브쿼리", "date": "2026-12-30"},
+    "mdb-with": {"t": "WITH", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/common-table-expressions/with", "prod": "MariaDB Server", "checked": "이름 붙인 결과를 그 문장 안에서 표처럼 씀", "date": "2026-12-30"},
+    "mdb-cte": {"t": "Non-Recursive Common Table Expressions Overview", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/common-table-expressions/non-recursive-common-table-expressions-overview", "prod": "MariaDB Server", "checked": "한 문장 안에서 여러 번 쓸 수 있음. FROM 안의 서브쿼리보다 읽기 쉬움", "date": "2026-12-30"},
     "mdb-json": {"t": "JSON Data Type", "url": "https://mariadb.com/docs/server/reference/data-types/string-data-types/json", "prod": "MariaDB Server", "checked": "JSON은 LONGTEXT의 다른 이름. JSON_VALID로 모양을 확인함", "date": "2026-12-30"}
   },
   "lab": {

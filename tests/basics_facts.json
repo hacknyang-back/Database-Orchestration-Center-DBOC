@@ -123,7 +123,7 @@
  ],
  "F-11": [
   {"sql": "EXPLAIN SELECT * FROM index_lab WHERE city = 'c1';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
-   ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "100001", "Using where"]
+   ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "100000", "Using where"]
   ]},
   {"sql": "CREATE INDEX ix_city ON index_lab (city);", "done": true},
   {"sql": "EXPLAIN SELECT * FROM index_lab WHERE city = 'c1';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
@@ -138,12 +138,6 @@
   ]},
   {"sql": "EXPLAIN SELECT * FROM index_lab WHERE amount = 1000;", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
    ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "100152", "Using where"]
-  ]}
- ],
- "F-12": [
-  {"sql": "SELECT dept_name FROM departments\nWHERE  dept_id NOT IN (SELECT dept_id FROM employees);", "columns": ["dept_name"], "rows": []},
-  {"sql": "SELECT dept_name FROM departments\nWHERE  dept_id NOT IN (SELECT dept_id FROM employees WHERE dept_id IS NOT NULL);", "columns": ["dept_name"], "rows": [
-   ["품질관리"]
   ]}
  ],
  "F-13": [

@@ -228,6 +228,28 @@ S05 = [
 ]
 
 SUMS = "CHECKSUM TABLE departments, employees, customers, orders;"
+S06 = [
+    # the inner statement alone, then the whole one: a value, a list, a question asked for each line
+    E("S06-01", "company", S("SELECT AVG(salary)\nFROM   employees;", rows=1)),
+    E("S06-02", "company", S("SELECT emp_id, emp_name, salary\nFROM   employees\nWHERE  salary > (SELECT AVG(salary)\n                 FROM   employees)\nORDER  BY emp_id;", rows=4)),
+    E("S06-03", "company", S("SELECT customer_id\nFROM   orders\nWHERE  amount >= 1000000\nORDER  BY order_id;", rows=4)),
+    E("S06-04", "company", S("SELECT customer_id, customer_name\nFROM   customers\nWHERE  customer_id IN (SELECT customer_id\n                       FROM   orders\n                       WHERE  amount >= 1000000)\nORDER  BY customer_id;", rows=3)),
+    E("S06-05", "company", S("SELECT c.customer_id,\n       EXISTS (SELECT 1\n               FROM   orders AS o\n               WHERE  o.customer_id = c.customer_id)\n         AS has_order\nFROM   customers AS c\nORDER  BY c.customer_id;", rows=8)),
+    E("S06-06", "company", S("SELECT c.customer_id, c.customer_name\nFROM   customers AS c\nWHERE  EXISTS (SELECT 1\n               FROM   orders AS o\n               WHERE  o.customer_id = c.customer_id)\nORDER  BY c.customer_id;", rows=6)),
+    E("S06-07", "company", S("SELECT c.customer_id, c.customer_name\nFROM   customers AS c\nWHERE  NOT EXISTS (SELECT 1\n                   FROM   orders AS o\n                   WHERE  o.customer_id = c.customer_id)\nORDER  BY c.customer_id;", rows=2)),
+    E("S06-08", "company", S("WITH totals AS (\n  SELECT customer_id, SUM(amount) AS total\n  FROM   orders\n  WHERE  status <> '취소'\n  GROUP  BY customer_id\n)\nSELECT c.customer_name, t.total\nFROM   totals AS t\n"
+                             "JOIN   customers AS c ON c.customer_id = t.customer_id\nWHERE  t.total >= 1000000\nORDER  BY t.total DESC;", rows=3)),
+    E("S06-09", "company", S("SELECT location AS city\nFROM   departments\nWHERE  location IS NOT NULL\nUNION\nSELECT city\nFROM   customers\nWHERE  city IS NOT NULL\nORDER  BY city;", rows=5)),
+    E("S06-10", "company", S("SELECT location AS city\nFROM   departments\nWHERE  location IS NOT NULL\nUNION ALL\nSELECT city\nFROM   customers\nWHERE  city IS NOT NULL\nORDER  BY city;", rows=12)),
+    E("S06-11", "company", S("SELECT emp_id, emp_name\nFROM   employees\nWHERE  dept_id = (SELECT dept_id\n                  FROM   departments\n                  WHERE  location = '서울');", err=1242)),
+    E("S06-12", "company", S("SELECT emp_id, emp_name\nFROM   employees\nWHERE  dept_id IN (SELECT dept_id\n                   FROM   departments\n                   WHERE  location = '서울')\nORDER  BY emp_id;", rows=5)),
+    E("S06-13", "company", S("SELECT emp_id, emp_name, salary\nFROM   employees\nWHERE  salary = (SELECT MAX(salary)\n                 FROM   employees)\nORDER  BY emp_id;", rows=1)),
+    E("S06-14", "company", S("SELECT d.dept_id, d.dept_name\nFROM   departments AS d\nWHERE  NOT EXISTS (SELECT 1\n                   FROM   employees AS e\n                   WHERE  e.dept_id = d.dept_id)\nORDER  BY d.dept_id;", rows=1)),
+    E("S06-15", "company", S("SELECT dept_id, dept_name\nFROM   departments\nWHERE  dept_id NOT IN (SELECT dept_id\n                       FROM   employees);", rows=0)),
+    E("S06-16", "company", S("SELECT dept_id, dept_name\nFROM   departments\nWHERE  dept_id NOT IN (SELECT dept_id\n                       FROM   employees\n                       WHERE  dept_id IS NOT NULL);", rows=1)),
+    E("S06-17", "company", S("SELECT c.customer_id, c.customer_name\nFROM   customers AS c\nJOIN   orders AS o ON o.customer_id = c.customer_id\nWHERE  o.amount >= 1000000\nORDER  BY c.customer_id;", rows=4)),
+]
+
 F = [
     E("F-01", "company", "SELECT @@sql_mode;", S("SELECT dept_id, emp_name, COUNT(*)\nFROM   employees\nGROUP  BY dept_id\nORDER  BY dept_id;", rows=6)),
     E("F-02", "company", "SELECT @@transaction_isolation, @@innodb_snapshot_isolation;"),
@@ -263,8 +285,6 @@ F = [
       S("EXPLAIN SELECT * FROM index_lab WHERE city = 'c1';", vary=("rows",)), S("EXPLAIN SELECT * FROM index_lab WHERE city <> 'c1';", vary=("rows",)),
       "CREATE INDEX ix_date_amount ON index_lab (order_date, amount);", S("EXPLAIN SELECT * FROM index_lab WHERE order_date = '2026-05-01' AND amount > 100000;", vary=("rows",)),
       S("EXPLAIN SELECT * FROM index_lab WHERE amount = 1000;", vary=("rows",)), needs=("index",)),
-    E("F-12", "company", S("SELECT dept_name FROM departments\nWHERE  dept_id NOT IN (SELECT dept_id FROM employees);", rows=0),
-      S("SELECT dept_name FROM departments\nWHERE  dept_id NOT IN (SELECT dept_id FROM employees WHERE dept_id IS NOT NULL);", rows=1)),
     E("F-13", "company", "SELECT @@collation_database, 'k' = 'K';"),
     E("F-14", "company", SUMS, Q("mariadb-dump --single-transaction hacknyang_company_lab > backup.sql"), "DELETE FROM orders;", "SELECT COUNT(*) FROM orders;",
       Q("mariadb hacknyang_company_lab < backup.sql"), "SELECT COUNT(*) FROM orders;", SUMS),
@@ -284,4 +304,4 @@ F = [
         "SELECT e.emp_id, d.dept_id FROM departments AS d LEFT JOIN employees AS e ON e.dept_id = d.dept_id;", rows=0)),
 ]
 
-EXAMPLES = T01 + T03 + T04 + T05 + T06 + S01 + S02 + S03 + S04 + S05 + F
+EXAMPLES = T01 + T03 + T04 + T05 + T06 + S01 + S02 + S03 + S04 + S05 + S06 + F
