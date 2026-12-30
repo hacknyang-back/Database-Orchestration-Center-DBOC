@@ -1,0 +1,139 @@
+{"unit": "S02", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+ "S02-01": [
+  {"sql": "SELECT *\nFROM   employees\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "dept_id", "manager_id", "salary", "hire_date", "email"], "rows": [
+   ["1", "한지우", "10", null, "6200000", "2019-03-04", "jiwoo.han@example.com"],
+   ["2", "오세린", "20", null, "6000000", "2019-08-19", "serin.oh@example.com"],
+   ["3", "김서준", "10", "1", "4200000", "2021-01-11", "seojun.kim@example.com"],
+   ["4", "김서준", "10", "1", "3900000", "2023-05-02", "seojun.kim2@example.com"],
+   ["5", "문가온", "20", "2", "4200000", "2021-09-13", "gaon.moon@example.com"],
+   ["6", "윤태오", "30", "1", "5100000", "2020-02-17", "taeo.yoon@example.com"],
+   ["7", "배나은", "40", null, "4500000", "2020-06-08", "naeun.bae@example.com"],
+   ["8", "서이안", null, null, "3300000", "2026-11-02", null],
+   ["9", "노유찬", "50", "7", "3500000", "2024-04-15", "yuchan.noh@example.com"],
+   ["10", "임다온", null, null, "3300000", "2026-12-01", null]
+  ]}
+ ],
+ "S02-02": [
+  {"sql": "SELECT emp_id, emp_name, salary\nFROM   employees\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "salary"], "rows": [
+   ["1", "한지우", "6200000"],
+   ["2", "오세린", "6000000"],
+   ["3", "김서준", "4200000"],
+   ["4", "김서준", "3900000"],
+   ["5", "문가온", "4200000"],
+   ["6", "윤태오", "5100000"],
+   ["7", "배나은", "4500000"],
+   ["8", "서이안", "3300000"],
+   ["9", "노유찬", "3500000"],
+   ["10", "임다온", "3300000"]
+  ]}
+ ],
+ "S02-03": [
+  {"sql": "SELECT emp_id, emp_name, salary\nFROM   employees\nWHERE  salary >= 4200000\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "salary"], "rows": [
+   ["1", "한지우", "6200000"],
+   ["2", "오세린", "6000000"],
+   ["3", "김서준", "4200000"],
+   ["5", "문가온", "4200000"],
+   ["6", "윤태오", "5100000"],
+   ["7", "배나은", "4500000"]
+  ]}
+ ],
+ "S02-04": [
+  {"sql": "SELECT emp_id, emp_name, salary\nFROM   employees\nWHERE  salary >= 4200000\nORDER  BY salary DESC, emp_id;", "columns": ["emp_id", "emp_name", "salary"], "rows": [
+   ["1", "한지우", "6200000"],
+   ["2", "오세린", "6000000"],
+   ["6", "윤태오", "5100000"],
+   ["7", "배나은", "4500000"],
+   ["3", "김서준", "4200000"],
+   ["5", "문가온", "4200000"]
+  ]}
+ ],
+ "S02-05": [
+  {"sql": "SELECT emp_id, emp_name, salary\nFROM   employees\nWHERE  salary >= 4200000\nORDER  BY salary DESC, emp_id\nLIMIT  3;", "columns": ["emp_id", "emp_name", "salary"], "rows": [
+   ["1", "한지우", "6200000"],
+   ["2", "오세린", "6000000"],
+   ["6", "윤태오", "5100000"]
+  ]}
+ ],
+ "S02-06": [
+  {"sql": "SELECT emp_id, emp_name\nFROM   employees\nWHERE  emp_name LIKE '김%'\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name"], "rows": [
+   ["3", "김서준"],
+   ["4", "김서준"]
+  ]}
+ ],
+ "S02-07": [
+  {"sql": "SELECT customer_id, city\nFROM   customers\nWHERE  city IN ('서울', '부산')\nORDER  BY customer_id;", "columns": ["customer_id", "city"], "rows": [
+   ["1", "서울"],
+   ["2", "부산"],
+   ["3", "서울"],
+   ["6", "부산"]
+  ]}
+ ],
+ "S02-08": [
+  {"sql": "SELECT order_id, order_date\nFROM   orders\nWHERE  order_date BETWEEN '2026-10-01'\n                      AND '2026-10-31'\nORDER  BY order_id;", "columns": ["order_id", "order_date"], "rows": [
+   ["1004", "2026-10-05"],
+   ["1005", "2026-10-12"],
+   ["1006", "2026-10-20"]
+  ]}
+ ],
+ "S02-09": [
+  {"sql": "SELECT DISTINCT status\nFROM   orders\nORDER  BY status;", "columns": ["status"], "rows": [
+   ["배송"],
+   ["완료"],
+   ["접수"],
+   ["취소"]
+  ]}
+ ],
+ "S02-10": [
+  {"sql": "SELECT emp_id,\n       salary * 12 AS yearly_pay\nFROM   employees\nWHERE  emp_id <= 3\nORDER  BY yearly_pay DESC;", "columns": ["emp_id", "yearly_pay"], "rows": [
+   ["1", "74400000"],
+   ["2", "72000000"],
+   ["3", "50400000"]
+  ]}
+ ],
+ "S02-11": [
+  {"sql": "SELECT dept_id, dept_name, location\nFROM   departments;", "columns": ["dept_id", "dept_name", "location"], "loose": true, "rows": [
+   ["10", "인프라", "서울"],
+   ["20", "보안", "서울"],
+   ["30", "개발", "대전"],
+   ["40", "영업", "부산"],
+   ["50", "고객지원", "부산"],
+   ["60", "품질관리", null]
+  ]}
+ ],
+ "S02-12": [
+  {"sql": "SELECT dept_id, dept_name\nFROM   departments;", "columns": ["dept_id", "dept_name"], "loose": true, "rows": [
+   ["30", "개발"],
+   ["50", "고객지원"],
+   ["20", "보안"],
+   ["40", "영업"],
+   ["10", "인프라"],
+   ["60", "품질관리"]
+  ]}
+ ],
+ "S02-13": [
+  {"sql": "SELECT emp_id, emp_name, salary\nFROM   employees\nORDER  BY salary, emp_id\nLIMIT  3;", "columns": ["emp_id", "emp_name", "salary"], "rows": [
+   ["8", "서이안", "3300000"],
+   ["10", "임다온", "3300000"],
+   ["9", "노유찬", "3500000"]
+  ]}
+ ],
+ "S02-14": [
+  {"sql": "SELECT order_id, order_date, status\nFROM   orders\nWHERE  status IN ('접수', '취소')\nORDER  BY order_date DESC, order_id;", "columns": ["order_id", "order_date", "status"], "rows": [
+   ["1012", "2026-12-14", "접수"],
+   ["1011", "2026-12-07", "접수"],
+   ["1005", "2026-10-12", "취소"]
+  ]}
+ ],
+ "S02-15": [
+  {"sql": "SELECT @@collation_database,\n       'k' = 'K';", "columns": ["@@collation_database", "'k' = 'K'"], "rows": [
+   ["utf8mb4_uca1400_ai_ci", "1"]
+  ]}
+ ],
+ "S02-16": [
+  {"sql": "SELECT emp_id, emp_name\nFROM   employees\nORDER  BY emp_id\nLIMIT  3 OFFSET 3;", "columns": ["emp_id", "emp_name"], "rows": [
+   ["4", "김서준"],
+   ["5", "문가온"],
+   ["6", "윤태오"]
+  ]}
+ ]
+}}

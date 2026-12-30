@@ -99,5 +99,5 @@
       ]
     }
   ],
-  "next": {"href": "#/basics/S05", "title": "SQL 05 JOIN", "line": "표 안의 줄을 찾아봅니다."}
+  "next": {"href": "#/basics/S02", "title": "SQL 02 SELECT로 찾기", "line": "표 안의 줄을 찾아봅니다."}
 }
