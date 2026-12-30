@@ -1,0 +1,118 @@
+{"unit": "T06", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+ "T06-01": [
+  {"sql": "SELECT * FROM class_sheet ORDER BY student_id;", "columns": ["student_id", "student_name", "email", "course_ids", "course_names", "instructor_ids", "instructor_names"], "rows": [
+   ["101", "김민수", "minsu@example.com", "301, 302", "Linux, Docker", "201, 201", "최강사, 최강사"],
+   ["102", "이지은", "jieun@example.com", "301", "Linux", "201", "최강사"],
+   ["103", "박준호", "junho@example.com", "303", "Network", "202", "정강사"]
+  ]}
+ ],
+ "T06-02": [
+  {"sql": "SELECT * FROM class_flat ORDER BY student_id, course_id;", "columns": ["student_id", "student_name", "email", "course_id", "course_name", "instructor_id", "instructor_name"], "rows": [
+   ["101", "김민수", "minsu@example.com", "301", "Linux", "201", "최강사"],
+   ["101", "김민수", "minsu@example.com", "302", "Docker", "201", "최강사"],
+   ["102", "이지은", "jieun@example.com", "301", "Linux", "201", "최강사"],
+   ["103", "박준호", "junho@example.com", "303", "Network", "202", "정강사"]
+  ]}
+ ],
+ "T06-03": [
+  {"sql": "INSERT INTO class_flat\nVALUES (NULL, NULL, NULL, 304, 'Security', 202, '정강사');", "error": {"code": 1048, "message": "Column 'student_id' cannot be null"}}
+ ],
+ "T06-04": [
+  {"sql": "INSERT INTO courses VALUES (304, 'Security', 202);", "changed": 1},
+  {"sql": "SELECT * FROM courses ORDER BY course_id;", "columns": ["course_id", "course_name", "instructor_id"], "rows": [
+   ["301", "Linux", "201"],
+   ["302", "Docker", "201"],
+   ["303", "Network", "202"],
+   ["304", "Security", "202"]
+  ]}
+ ],
+ "T06-05": [
+  {"sql": "UPDATE class_flat SET instructor_name = '최수석'\nWHERE  course_id = 301;", "changed": 2},
+  {"sql": "SELECT course_id, instructor_id, instructor_name\nFROM   class_flat\nORDER  BY student_id, course_id;", "columns": ["course_id", "instructor_id", "instructor_name"], "rows": [
+   ["301", "201", "최수석"],
+   ["302", "201", "최강사"],
+   ["301", "201", "최수석"],
+   ["303", "202", "정강사"]
+  ]}
+ ],
+ "T06-06": [
+  {"sql": "UPDATE instructors SET instructor_name = '최수석'\nWHERE  instructor_id = 201;", "changed": 1},
+  {"sql": "SELECT * FROM instructors ORDER BY instructor_id;", "columns": ["instructor_id", "instructor_name"], "rows": [
+   ["201", "최수석"],
+   ["202", "정강사"]
+  ]}
+ ],
+ "T06-07": [
+  {"sql": "DELETE FROM class_flat\nWHERE  student_id = 103 AND course_id = 303;", "changed": 1},
+  {"sql": "SELECT DISTINCT course_id, course_name, instructor_name\nFROM   class_flat\nORDER  BY course_id;", "columns": ["course_id", "course_name", "instructor_name"], "rows": [
+   ["301", "Linux", "최강사"],
+   ["302", "Docker", "최강사"]
+  ]}
+ ],
+ "T06-08": [
+  {"sql": "DELETE FROM enrollments\nWHERE  student_id = 103 AND course_id = 303;", "changed": 1},
+  {"sql": "SELECT * FROM courses ORDER BY course_id;", "columns": ["course_id", "course_name", "instructor_id"], "rows": [
+   ["301", "Linux", "201"],
+   ["302", "Docker", "201"],
+   ["303", "Network", "202"]
+  ]}
+ ],
+ "T06-09": [
+  {"sql": "SELECT DISTINCT student_id, student_name, email\nFROM   class_flat ORDER BY student_id;", "columns": ["student_id", "student_name", "email"], "rows": [
+   ["101", "김민수", "minsu@example.com"],
+   ["102", "이지은", "jieun@example.com"],
+   ["103", "박준호", "junho@example.com"]
+  ]}
+ ],
+ "T06-10": [
+  {"sql": "SELECT DISTINCT course_id, course_name, instructor_id, instructor_name\nFROM   class_flat ORDER BY course_id;", "columns": ["course_id", "course_name", "instructor_id", "instructor_name"], "rows": [
+   ["301", "Linux", "201", "최강사"],
+   ["302", "Docker", "201", "최강사"],
+   ["303", "Network", "202", "정강사"]
+  ]}
+ ],
+ "T06-11": [
+  {"sql": "SELECT student_id, course_id\nFROM   class_flat ORDER BY student_id, course_id;", "columns": ["student_id", "course_id"], "rows": [
+   ["101", "301"],
+   ["101", "302"],
+   ["102", "301"],
+   ["103", "303"]
+  ]}
+ ],
+ "T06-12": [
+  {"sql": "SELECT DISTINCT course_id, course_name, instructor_id\nFROM   class_flat ORDER BY course_id;", "columns": ["course_id", "course_name", "instructor_id"], "rows": [
+   ["301", "Linux", "201"],
+   ["302", "Docker", "201"],
+   ["303", "Network", "202"]
+  ]}
+ ],
+ "T06-13": [
+  {"sql": "SELECT DISTINCT instructor_id, instructor_name\nFROM   class_flat ORDER BY instructor_id;", "columns": ["instructor_id", "instructor_name"], "rows": [
+   ["201", "최강사"],
+   ["202", "정강사"]
+  ]}
+ ],
+ "T06-14": [
+  {"sql": "SELECT s.student_id, s.student_name, s.email,\n       c.course_id, c.course_name,\n       i.instructor_id, i.instructor_name\nFROM   enrollments AS e\nJOIN   students    AS s ON s.student_id    = e.student_id\nJOIN   courses     AS c ON c.course_id     = e.course_id\nJOIN   instructors AS i ON i.instructor_id = c.instructor_id\nORDER  BY s.student_id, c.course_id;", "columns": ["student_id", "student_name", "email", "course_id", "course_name", "instructor_id", "instructor_name"], "rows": [
+   ["101", "김민수", "minsu@example.com", "301", "Linux", "201", "최강사"],
+   ["101", "김민수", "minsu@example.com", "302", "Docker", "201", "최강사"],
+   ["102", "이지은", "jieun@example.com", "301", "Linux", "201", "최강사"],
+   ["103", "박준호", "junho@example.com", "303", "Network", "202", "정강사"]
+  ]}
+ ],
+ "T06-15": [
+  {"sql": "CREATE TEMPORARY TABLE joined AS\nSELECT s.student_id, s.student_name, s.email,\n       c.course_id, c.course_name,\n       i.instructor_id, i.instructor_name\nFROM   enrollments AS e\nJOIN   students    AS s ON s.student_id    = e.student_id\nJOIN   courses     AS c ON c.course_id     = e.course_id\nJOIN   instructors AS i ON i.instructor_id = c.instructor_id;", "done": true},
+  {"sql": "SELECT * FROM class_flat\nEXCEPT\nSELECT * FROM joined;", "columns": ["student_id", "student_name", "email", "course_id", "course_name", "instructor_id", "instructor_name"], "rows": []},
+  {"sql": "SELECT * FROM joined\nEXCEPT\nSELECT * FROM class_flat;", "columns": ["student_id", "student_name", "email", "course_id", "course_name", "instructor_id", "instructor_name"], "rows": []}
+ ],
+ "T06-16": [
+  {"sql": "CREATE TEMPORARY TABLE rebuilt AS\nSELECT s.student_id, s.student_name, s.email,\n       GROUP_CONCAT(c.course_id       ORDER BY c.course_id SEPARATOR ', ') AS course_ids,\n       GROUP_CONCAT(c.course_name     ORDER BY c.course_id SEPARATOR ', ') AS course_names,\n       GROUP_CONCAT(i.instructor_id   ORDER BY c.course_id SEPARATOR ', ') AS instructor_ids,\n       GROUP_CONCAT(i.instructor_name ORDER BY c.course_id SEPARATOR ', ') AS instructor_names\nFROM   enrollments AS e\nJOIN   students    AS s ON s.student_id    = e.student_id\nJOIN   courses     AS c ON c.course_id     = e.course_id\nJOIN   instructors AS i ON i.instructor_id = c.instructor_id\nGROUP  BY s.student_id, s.student_name, s.email;", "done": true},
+  {"sql": "SELECT * FROM rebuilt ORDER BY student_id;", "columns": ["student_id", "student_name", "email", "course_ids", "course_names", "instructor_ids", "instructor_names"], "rows": [
+   ["101", "김민수", "minsu@example.com", "301, 302", "Linux, Docker", "201, 201", "최강사, 최강사"],
+   ["102", "이지은", "jieun@example.com", "301", "Linux", "201", "최강사"],
+   ["103", "박준호", "junho@example.com", "303", "Network", "202", "정강사"]
+  ]},
+  {"sql": "SELECT * FROM class_sheet EXCEPT SELECT * FROM rebuilt;", "columns": ["student_id", "student_name", "email", "course_ids", "course_names", "instructor_ids", "instructor_names"], "rows": []},
+  {"sql": "SELECT * FROM rebuilt EXCEPT SELECT * FROM class_sheet;", "columns": ["student_id", "student_name", "email", "course_ids", "course_names", "instructor_ids", "instructor_names"], "rows": []}
+ ]
+}}
