@@ -19,7 +19,7 @@
       {"id": "S06", "no": "06", "title": "서브쿼리와 WITH", "line": "EXISTS, UNION까지", "ready": true},
       {"id": "S07", "no": "07", "title": "고치기와 트랜잭션", "line": "두 사람이 동시에 고치면", "ready": true},
       {"id": "S08", "no": "08", "title": "표 만들기", "line": "자료형과 제약", "ready": true},
-      {"id": "S09", "no": "09", "title": "인덱스와 EXPLAIN", "line": "10만 줄에서 빨리 찾기", "ready": false},
+      {"id": "S09", "no": "09", "title": "인덱스와 EXPLAIN", "line": "10만 줄에서 빨리 찾기", "ready": true},
       {"id": "S10", "no": "10", "title": "계정, 백업, 장애", "line": "이 DB가 죽으면?", "ready": false}
     ]}
   ],
@@ -183,6 +183,13 @@
     "mdb-date": {"t": "DATE", "url": "https://mariadb.com/docs/server/reference/data-types/date-and-time-data-types/date", "prod": "MariaDB Server", "checked": "날짜. YYYY-MM-DD로 보여 줌", "date": "2026-12-30"},
     "mdb-datetime": {"t": "DATETIME", "url": "https://mariadb.com/docs/server/reference/data-types/date-and-time-data-types/datetime", "prod": "MariaDB Server", "checked": "시간대가 값에 영향을 주지 않음", "date": "2026-12-30"},
     "mdb-timestamp": {"t": "TIMESTAMP", "url": "https://mariadb.com/docs/server/reference/data-types/date-and-time-data-types/timestamp", "prod": "MariaDB Server", "checked": "UTC로 바꿔 저장하고 접속의 시간대로 되돌려 보여 줌", "date": "2026-12-30"},
+    "mdb-explain": {"t": "EXPLAIN", "url": "https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/analyze-and-explain-statements/explain", "prod": "MariaDB Server", "checked": "열 열 개의 뜻. type의 ALL, index, range, ref, const. rows는 어림값", "date": "2026-12-30"},
+    "mdb-createindex": {"t": "CREATE INDEX", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-definition/create/create-index", "prod": "MariaDB Server", "checked": "인덱스를 만드는 문법", "date": "2026-12-30"},
+    "mdb-dropindex": {"t": "DROP INDEX", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-definition/drop/drop-index", "prod": "MariaDB Server", "checked": "인덱스를 지우는 문법", "date": "2026-12-30"},
+    "mdb-compound": {"t": "Compound (Composite) Indexes", "url": "https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/optimization-and-indexes/compound-composite-indexes", "prod": "MariaDB Server", "checked": "InnoDB는 자료를 기본 키와 함께 저장하고, 보조 인덱스의 잎에는 기본 키가 있음. 복합 인덱스의 앞 열", "date": "2026-12-30"},
+    "mdb-bestindex": {"t": "Building the best INDEX for a given SELECT", "url": "https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/optimization-and-indexes/building-the-best-index-for-a-given-select", "prod": "MariaDB Server", "checked": "맞는 줄이 많으면 인덱스를 쓰지 않음. 인덱스가 많으면 INSERT가 느려짐", "date": "2026-12-30"},
+    "mdb-btree": {"t": "Storage Engine Index Types", "url": "https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/optimization-and-indexes/storage-engine-index-types", "prod": "MariaDB Server", "checked": "InnoDB는 BTREE. LIKE는 앞 글자가 정해져 있을 때만 인덱스를 씀", "date": "2026-12-30"},
+    "mdb-idxguide": {"t": "MariaDB Indexes Guide", "url": "https://mariadb.com/docs/server/mariadb-quickstart-guides/mariadb-indexes-guide", "prod": "MariaDB 문서", "checked": "인덱스의 종류와 만들고, 보고, 지우는 법", "date": "2026-12-30"},
     "mdb-json": {"t": "JSON Data Type", "url": "https://mariadb.com/docs/server/reference/data-types/string-data-types/json", "prod": "MariaDB Server", "checked": "JSON은 LONGTEXT의 다른 이름. JSON_VALID로 모양을 확인함", "date": "2026-12-30"}
   },
   "lab": {

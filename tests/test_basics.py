@@ -409,6 +409,24 @@ def test_the_four_tables_are_made_parents_first_and_hold_the_same_lines():
     assert joined["rows"] == [[r[k] for k in at] for r in whole["rows"]]
 
 
+def test_what_the_index_unit_says_about_each_plan():
+    def plan(ex):
+        s = next(x for x in results("S09")["examples"][ex] if x["sql"].startswith("EXPLAIN"))
+        assert s["vary"] == ["rows"] and len(s["rows"]) == 1, ex
+        return dict(zip(s["columns"], s["rows"][0]))
+    want = {"S09-02": ("ALL", None), "S09-03": ("ref", "ix_city"), "S09-04": ("range", "ix_date_amount"), "S09-05": ("ALL", None), "S09-07": ("ALL", None), "S09-09": ("ALL", None),
+            "S09-10": ("ALL", None), "S09-11": ("range", "ix_city"), "S09-12": ("ref", "ix_date"), "S09-13": ("const", "PRIMARY"), "S09-15": ("index", "uq_dept_name")}
+    assert {k: (plan(k)["type"], plan(k)["key"]) for k in want} == want
+    assert plan("S09-09")["possible_keys"] == "ix_city" and plan("S09-15")["Extra"] == "Using index"
+    said = {r[0] for b in unit("S09")["blocks"] if b["type"] == "tabs" for t in b["tabs"] if "grid" in t for r in t["grid"]["rows"]}
+    assert said == {t for t, _ in want.values()}
+    # a time is never one number: it was run seven times more, and the page says where
+    timed = {ex: sorted(map(float, s["ms"]))[3] for ex, steps in results("S09")["examples"].items() for s in steps if len(s.get("ms", ())) == 7}
+    assert set(timed) == {"S09-02", "S09-03", "S09-14"} and timed["S09-02"] > 2 * timed["S09-03"] and "CPU 4개" in json.dumps(unit("S09"), ensure_ascii=False)
+    size = table("S09", "S09-08", -1)["rows"][0]
+    assert int(size[2]) > int(size[1]) / 2 and table("S09", "S09-08", 1)["rows"][0][2] == "0"
+
+
 # ---------- sources ----------
 def test_every_source_was_read_and_says_what_it_proves():
     refs, papers = set(INDEX["lab"]["refs"]), set()

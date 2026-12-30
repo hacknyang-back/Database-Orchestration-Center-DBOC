@@ -175,6 +175,14 @@ def run_example(srv, ex):
                     raise Wrong(f"{where}: was not seen waiting")
             else:
                 rec.update(run_sql(conns[who], st["sql"]))
+            if st.get("timed"):        # run once more for each time that is kept: the first run has brought the pages into memory
+                rec["ms"] = []
+                for _ in range(st["timed"]):
+                    t0 = time.perf_counter()
+                    again = run_sql(conns[who], st["sql"])
+                    rec["ms"].append(f"{(time.perf_counter() - t0) * 1000:.1f}")
+                    if again.get("rows") != rec.get("rows"):
+                        raise Wrong(f"{where}: gives something else when it is run again")
             if st.get("vary"):
                 rec["vary"] = list(st["vary"])
             if st.get("loose"):
@@ -287,6 +295,8 @@ def masked(doc):
             for r in st.get("rows", ()):
                 for i in at:
                     r[i] = "*"
+            if "ms" in st:
+                st["ms"] = len(st["ms"])
             if st.get("loose"):
                 st["rows"].sort(key=str)
     return doc

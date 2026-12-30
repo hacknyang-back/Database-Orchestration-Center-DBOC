@@ -8,6 +8,7 @@ A step is a statement, or S(statement, ...) with
     waits=True      the statement must be seen waiting for a lock before the next step runs
     vary=("rows",)  columns whose values differ from run to run: stored, shown as "달라질 수 있음", not compared
     loose=True      no ORDER BY on purpose: the order is stored and shown as "순서는 달라질 수 있음", and not compared
+    timed=7         run seven times more and keep how long each took: stored, shown as "달라질 수 있음", not compared
 E(…, outside=True)  the session starts without a database, as after `mariadb -u root -p`
 Q(command)          a shell command (backup and restore), run as it is written
 The numbers of a unit have no gaps. Unit F is not a lesson: what the lessons of a later step will say, already checked."""
@@ -343,6 +344,34 @@ S08 = [
       S("SELECT a, b\nFROM   times;", rows=1)),
 ]
 
+def plan(sql, **kw):
+    return S("EXPLAIN\n" + sql, vary=("rows",), **kw)
+
+
+CITY = "SELECT COUNT(*), SUM(amount)\nFROM   index_lab\nWHERE  city = 'c1';"
+BIG = {"needs": ("index",)}
+SIZE = S("SELECT TABLE_NAME, DATA_LENGTH, INDEX_LENGTH\nFROM   information_schema.TABLES\nWHERE  TABLE_NAME = 'index_lab';", rows=1, vary=("DATA_LENGTH", "INDEX_LENGTH"))
+S09 = [
+    # what the drawing of the two trees is made of
+    E("S09-01", "company", S("SELECT emp_id, emp_name, dept_id\nFROM   employees\nORDER  BY emp_id;", rows=10)),
+    E("S09-02", "company", plan(CITY, rows=1), S(CITY, rows=1, timed=7), **BIG),
+    E("S09-03", "company", "CREATE INDEX ix_city\nON index_lab (city);", plan(CITY, rows=1), S(CITY, rows=1, timed=7), **BIG),
+    E("S09-04", "company", "CREATE INDEX ix_date_amount\nON index_lab (order_date, amount);", plan("SELECT *\nFROM   index_lab\nWHERE  order_date = '2026-05-01'\n  AND  amount > 500000;", rows=1), **BIG),
+    E("S09-05", "company", "CREATE INDEX ix_date_amount\nON index_lab (order_date, amount);", plan("SELECT *\nFROM   index_lab\nWHERE  amount = 1000;", rows=1), **BIG),
+    E("S09-06", "company", "CREATE INDEX ix_city\nON index_lab (city);", S("SHOW INDEX FROM index_lab;", rows=2, vary=("Cardinality",)), **BIG),
+    E("S09-07", "company", "CREATE INDEX ix_city\nON index_lab (city);", "DROP INDEX ix_city\nON index_lab;", plan(CITY, rows=1), **BIG),
+    E("S09-08", "company", "ANALYZE TABLE index_lab;", SIZE, "CREATE INDEX ix_city\nON index_lab (city);", "CREATE INDEX ix_date_amount\nON index_lab (order_date, amount);", "ANALYZE TABLE index_lab;", SIZE, **BIG),
+    # an index that is there and is not used
+    E("S09-09", "company", "CREATE INDEX ix_city\nON index_lab (city);", plan("SELECT *\nFROM   index_lab\nWHERE  city <> 'c1';", rows=1), **BIG),
+    E("S09-10", "company", "CREATE INDEX ix_city\nON index_lab (city);", plan("SELECT *\nFROM   index_lab\nWHERE  city LIKE '%10';", rows=1), **BIG),
+    E("S09-11", "company", "CREATE INDEX ix_city\nON index_lab (city);", plan("SELECT *\nFROM   index_lab\nWHERE  city LIKE 'c10%';", rows=1), **BIG),
+    E("S09-12", "company", "CREATE INDEX ix_date\nON index_lab (order_date);", plan("SELECT *\nFROM   index_lab\nWHERE  order_date = '2026-05-01';", rows=1), **BIG),
+    E("S09-13", "company", plan("SELECT *\nFROM   index_lab\nWHERE  id = 500;", rows=1), **BIG),
+    E("S09-14", "company", S("SELECT emp_id, emp_name\nFROM   employees\nWHERE  dept_id = 20\nORDER  BY emp_id;", rows=2, timed=7),
+      S("SELECT emp_id, emp_name\nFROM   employees IGNORE INDEX (fk_emp_dept)\nWHERE  dept_id = 20\nORDER  BY emp_id;", rows=2, timed=7)),
+    E("S09-15", "company", plan("SELECT dept_id, dept_name\nFROM   departments;", rows=1)),
+]
+
 F = [
     E("F-01", "company", "SELECT @@sql_mode;", S("SELECT dept_id, emp_name, COUNT(*)\nFROM   employees\nGROUP  BY dept_id\nORDER  BY dept_id;", rows=6)),
     E("F-02", "company", "SELECT @@transaction_isolation, @@innodb_snapshot_isolation;"),
@@ -366,10 +395,6 @@ F = [
     E("F-10", "company", "CREATE USER 'lab_reader'@'localhost' IDENTIFIED BY 'only-in-this-lab';", "GRANT SELECT ON hacknyang_company_lab.* TO 'lab_reader'@'localhost';",
       S("SELECT COUNT(*) FROM orders;", who="B", user="lab_reader"), S("DELETE FROM orders WHERE order_id = 1001;", who="B", user="lab_reader", err=1142),
       "DROP USER 'lab_reader'@'localhost';"),
-    E("F-11", "company", S("EXPLAIN SELECT * FROM index_lab WHERE city = 'c1';", vary=("rows",)), "CREATE INDEX ix_city ON index_lab (city);",
-      S("EXPLAIN SELECT * FROM index_lab WHERE city = 'c1';", vary=("rows",)), S("EXPLAIN SELECT * FROM index_lab WHERE city <> 'c1';", vary=("rows",)),
-      "CREATE INDEX ix_date_amount ON index_lab (order_date, amount);", S("EXPLAIN SELECT * FROM index_lab WHERE order_date = '2026-05-01' AND amount > 100000;", vary=("rows",)),
-      S("EXPLAIN SELECT * FROM index_lab WHERE amount = 1000;", vary=("rows",)), needs=("index",)),
     E("F-13", "company", "SELECT @@collation_database, 'k' = 'K';"),
     E("F-14", "company", SUMS, Q("mariadb-dump --single-transaction hacknyang_company_lab > backup.sql"), "DELETE FROM orders;", "SELECT COUNT(*) FROM orders;",
       Q("mariadb hacknyang_company_lab < backup.sql"), "SELECT COUNT(*) FROM orders;", SUMS),
@@ -389,4 +414,4 @@ F = [
         "SELECT e.emp_id, d.dept_id FROM departments AS d LEFT JOIN employees AS e ON e.dept_id = d.dept_id;", rows=0)),
 ]
 
-EXAMPLES = T01 + T03 + T04 + T05 + T06 + S01 + S02 + S03 + S04 + S05 + S06 + S07 + S08 + F
+EXAMPLES = T01 + T03 + T04 + T05 + T06 + S01 + S02 + S03 + S04 + S05 + S06 + S07 + S08 + S09 + F

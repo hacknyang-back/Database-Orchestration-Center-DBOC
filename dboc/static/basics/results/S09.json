@@ -1,0 +1,119 @@
+{"unit": "S09", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+ "S09-01": [
+  {"sql": "SELECT emp_id, emp_name, dept_id\nFROM   employees\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "dept_id"], "rows": [
+   ["1", "한지우", "10"],
+   ["2", "오세린", "20"],
+   ["3", "김서준", "10"],
+   ["4", "김서준", "10"],
+   ["5", "문가온", "20"],
+   ["6", "윤태오", "30"],
+   ["7", "배나은", "40"],
+   ["8", "서이안", null],
+   ["9", "노유찬", "50"],
+   ["10", "임다온", null]
+  ]}
+ ],
+ "S09-02": [
+  {"sql": "EXPLAIN\nSELECT COUNT(*), SUM(amount)\nFROM   index_lab\nWHERE  city = 'c1';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "100000", "Using where"]
+  ]},
+  {"sql": "SELECT COUNT(*), SUM(amount)\nFROM   index_lab\nWHERE  city = 'c1';", "columns": ["COUNT(*)", "SUM(amount)"], "ms": ["16.8", "10.9", "11.2", "11.0", "11.3", "11.2", "11.1"], "rows": [
+   ["1000", "439850000"]
+  ]}
+ ],
+ "S09-03": [
+  {"sql": "CREATE INDEX ix_city\nON index_lab (city);", "done": true},
+  {"sql": "EXPLAIN\nSELECT COUNT(*), SUM(amount)\nFROM   index_lab\nWHERE  city = 'c1';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "ref", "ix_city", "ix_city", "42", "const", "1000", "Using index condition"]
+  ]},
+  {"sql": "SELECT COUNT(*), SUM(amount)\nFROM   index_lab\nWHERE  city = 'c1';", "columns": ["COUNT(*)", "SUM(amount)"], "ms": ["1.4", "2.4", "1.9", "1.6", "1.8", "2.9", "2.0"], "rows": [
+   ["1000", "439850000"]
+  ]}
+ ],
+ "S09-04": [
+  {"sql": "CREATE INDEX ix_date_amount\nON index_lab (order_date, amount);", "done": true},
+  {"sql": "EXPLAIN\nSELECT *\nFROM   index_lab\nWHERE  order_date = '2026-05-01'\n  AND  amount > 500000;", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "range", "ix_date_amount", "ix_date_amount", "9", null, "118", "Using index condition"]
+  ]}
+ ],
+ "S09-05": [
+  {"sql": "CREATE INDEX ix_date_amount\nON index_lab (order_date, amount);", "done": true},
+  {"sql": "EXPLAIN\nSELECT *\nFROM   index_lab\nWHERE  amount = 1000;", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "100152", "Using where"]
+  ]}
+ ],
+ "S09-06": [
+  {"sql": "CREATE INDEX ix_city\nON index_lab (city);", "done": true},
+  {"sql": "SHOW INDEX FROM index_lab;", "columns": ["Table", "Non_unique", "Key_name", "Seq_in_index", "Column_name", "Collation", "Cardinality", "Sub_part", "Packed", "Null", "Index_type", "Comment", "Index_comment", "Ignored"], "vary": ["Cardinality"], "rows": [
+   ["index_lab", "0", "PRIMARY", "1", "id", "A", "100152", null, null, "", "BTREE", "", "", "NO"],
+   ["index_lab", "1", "ix_city", "1", "city", "A", "99", null, null, "", "BTREE", "", "", "NO"]
+  ]}
+ ],
+ "S09-07": [
+  {"sql": "CREATE INDEX ix_city\nON index_lab (city);", "done": true},
+  {"sql": "DROP INDEX ix_city\nON index_lab;", "done": true},
+  {"sql": "EXPLAIN\nSELECT COUNT(*), SUM(amount)\nFROM   index_lab\nWHERE  city = 'c1';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "100152", "Using where"]
+  ]}
+ ],
+ "S09-08": [
+  {"sql": "ANALYZE TABLE index_lab;", "columns": ["Table", "Op", "Msg_type", "Msg_text"], "rows": [
+   ["hacknyang_company_lab.index_lab", "analyze", "status", "OK"]
+  ]},
+  {"sql": "SELECT TABLE_NAME, DATA_LENGTH, INDEX_LENGTH\nFROM   information_schema.TABLES\nWHERE  TABLE_NAME = 'index_lab';", "columns": ["TABLE_NAME", "DATA_LENGTH", "INDEX_LENGTH"], "vary": ["DATA_LENGTH", "INDEX_LENGTH"], "rows": [
+   ["index_lab", "4734976", "0"]
+  ]},
+  {"sql": "CREATE INDEX ix_city\nON index_lab (city);", "done": true},
+  {"sql": "CREATE INDEX ix_date_amount\nON index_lab (order_date, amount);", "done": true},
+  {"sql": "ANALYZE TABLE index_lab;", "columns": ["Table", "Op", "Msg_type", "Msg_text"], "rows": [
+   ["hacknyang_company_lab.index_lab", "analyze", "status", "OK"]
+  ]},
+  {"sql": "SELECT TABLE_NAME, DATA_LENGTH, INDEX_LENGTH\nFROM   information_schema.TABLES\nWHERE  TABLE_NAME = 'index_lab';", "columns": ["TABLE_NAME", "DATA_LENGTH", "INDEX_LENGTH"], "vary": ["DATA_LENGTH", "INDEX_LENGTH"], "rows": [
+   ["index_lab", "4734976", "4227072"]
+  ]}
+ ],
+ "S09-09": [
+  {"sql": "CREATE INDEX ix_city\nON index_lab (city);", "done": true},
+  {"sql": "EXPLAIN\nSELECT *\nFROM   index_lab\nWHERE  city <> 'c1';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "ALL", "ix_city", null, null, null, "97636", "Using where"]
+  ]}
+ ],
+ "S09-10": [
+  {"sql": "CREATE INDEX ix_city\nON index_lab (city);", "done": true},
+  {"sql": "EXPLAIN\nSELECT *\nFROM   index_lab\nWHERE  city LIKE '%10';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "100152", "Using where"]
+  ]}
+ ],
+ "S09-11": [
+  {"sql": "CREATE INDEX ix_city\nON index_lab (city);", "done": true},
+  {"sql": "EXPLAIN\nSELECT *\nFROM   index_lab\nWHERE  city LIKE 'c10%';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "range", "ix_city", "ix_city", "42", null, "2000", "Using index condition"]
+  ]}
+ ],
+ "S09-12": [
+  {"sql": "CREATE INDEX ix_date\nON index_lab (order_date);", "done": true},
+  {"sql": "EXPLAIN\nSELECT *\nFROM   index_lab\nWHERE  order_date = '2026-05-01';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "ref", "ix_date", "ix_date", "3", "const", "274", ""]
+  ]}
+ ],
+ "S09-13": [
+  {"sql": "EXPLAIN\nSELECT *\nFROM   index_lab\nWHERE  id = 500;", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "const", "PRIMARY", "PRIMARY", "4", "const", "1", ""]
+  ]}
+ ],
+ "S09-14": [
+  {"sql": "SELECT emp_id, emp_name\nFROM   employees\nWHERE  dept_id = 20\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name"], "ms": ["0.5", "0.4", "0.3", "0.3", "1.0", "0.6", "0.5"], "rows": [
+   ["2", "오세린"],
+   ["5", "문가온"]
+  ]},
+  {"sql": "SELECT emp_id, emp_name\nFROM   employees IGNORE INDEX (fk_emp_dept)\nWHERE  dept_id = 20\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name"], "ms": ["0.4", "0.4", "0.3", "0.4", "0.4", "0.9", "0.3"], "rows": [
+   ["2", "오세린"],
+   ["5", "문가온"]
+  ]}
+ ],
+ "S09-15": [
+  {"sql": "EXPLAIN\nSELECT dept_id, dept_name\nFROM   departments;", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "departments", "index", null, "uq_dept_name", "122", null, "6", "Using index"]
+  ]}
+ ]
+}}

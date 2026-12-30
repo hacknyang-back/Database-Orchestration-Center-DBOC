@@ -97,9 +97,18 @@ function rowsHTML(st, o = {}) {
   return `<div class="tablewrap b-res${st.rows.length > 12 ? " tall" : ""}" tabindex="0" role="group" aria-label="결과 표"><table class="x-tbl"><thead><tr>${st.columns.map((c) => `<th scope="col">${e(c)}${vary.has(c) ? `<span class="b-lab">달라질 수 있음</span>` : o.labels && label(c) ? `<span class="b-lab">${e(label(c))}</span>` : ""}</th>`).join("")}</tr></thead>
     <tbody>${st.rows.map((r) => `<tr${r.includes(null) ? ` class="hasnull"` : ""}>${r.map((x) => `<td>${cell(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div><p class="b-n">결과 ${st.rows.length}줄${st.loose ? ". <b>순서는 달라질 수 있음</b>" : ""}</p>`;
 }
+/* how long it took, each time it was run again: never one number alone */
+const timeHTML = (st) => { if (!st.ms) return ""; const mid = [...st.ms].sort((a, b) => a - b)[st.ms.length >> 1];
+  return `<p class="b-time"><b>${st.ms.length}번 잰 시간: 가운데 값 ${e(mid)} ms</b> <span class="muted">(${st.ms.map(e).join(", ")}) 달라질 수 있음</span></p>`; };
+/* EXPLAIN has ten columns. The three to read first stand in one line, the whole answer under it */
+function planHTML(st) {
+  const of = (c) => st.rows[0][st.columns.indexOf(c)];
+  return `<div class="b-plan">${["type", "key", "rows"].map((c) => `<div><span>${c}</span><b>${cell(of(c))}</b>${st.vary?.includes(c) ? `<span class="b-lab">달라질 수 있음</span>` : ""}</div>`).join("")}</div><details class="b-prep"><summary>EXPLAIN의 답 전체 보기</summary>${rowsHTML(st)}</details>`;
+}
 function outHTML(st, o) {
   if (st.error) return `<div class="b-err"><span class="st bad"><i aria-hidden="true">✕</i>오류 ${st.error.code}</span><code>${e(st.error.message)}</code></div>`;
-  if (st.rows) return rowsHTML(st, o);
+  if (st.rows && /^EXPLAIN\b/.test(st.sql) && st.rows.length === 1) return planHTML(st);
+  if (st.rows) return rowsHTML(st, o) + timeHTML(st);
   return "";
 }
 const codeHTML = (sql, inner, did = "") => `<div class="b-code${did ? " did" : ""}"><button type="button" class="small-btn b-copy">복사</button><pre tabindex="0">${inner ? innerMark(sql) : e(sql)}</pre>${did}</div>`;
@@ -123,7 +132,7 @@ function readsHTML(list, sql) {
 /* `pick`: only these statements of the example, the rest stands somewhere else on the page */
 function exHTML(id, fold = [], inner = false, pick = null) {
   const steps = RES.examples[id], all = DOC.reads?.[id] || [], said = new Set();       // a part that comes again is not said again
-  const prep = (list) => (list.length ? `<details class="b-prep"><summary>먼저 ${list.some((x) => x.includes("TEMPORARY")) ? "임시 " : ""}표를 만드는 문장 보기</summary>${list.join("")}</details>` : "");
+  const prep = (list) => (list.length ? `<details class="b-prep"><summary>먼저 ${list.some((x) => x.includes("TEMPORARY")) ? "임시 표를" : list.some((x) => x.includes("CREATE TABLE")) ? "표를" : "인덱스를"} 만드는 문장 보기</summary>${list.join("")}</details>` : "");
   const shown = steps.map((st, i) => {
     const reads = all.filter((x) => !said.has(x) && flat(st.sql).includes(flat(x[0]))), says = readsHTML(reads, st.sql); reads.forEach((x) => said.add(x));
     const body = `${says ? `<div class="b-said">${codeHTML(st.sql, inner, didHTML(st))}${says}</div>` : codeHTML(st.sql, inner, didHTML(st))}${outHTML(st)}`;
@@ -156,6 +165,7 @@ const BLOCK = {
   sift: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
   order: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>${sqlFold([...new Set(b.stages.map((s) => s.ex))])}`),
   inner: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
+  tree: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>${paras(b.after)}`),
   duo: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
   rejoin: (b) => panel(b.title, `${paras(b.body)}<div class="beside">${exHTML(b.ex)}</div>`),
   /* pieces of text, each with its own SQL if it has one, next to each other */
@@ -206,6 +216,7 @@ const LIVE = {
   sift: (el, b, at) => live(el, b.title, b.steps, startAt(b.steps, at), (s) => siftHTML(b, s)),
   order: (el, b, at) => live(el, b.title, b.stages, startAt(b.stages, at), (s, i) => orderHTML(b, s, i)),
   inner: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), innerHTML),
+  tree: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), (k) => treeHTML(b, k)),
   duo: (el, b, at = "") => {
     const [id, n] = at.split("-"); let scene, on;
     live(el, b.title, b.scenes, startAt(b.scenes, id), (s) => { on = scene ? 1 : Math.min(+n || 1, RES.examples[s.ex].length); scene = s; return duoHTML(s, on); });
@@ -338,6 +349,27 @@ function duoHTML(s, on) {
     <ol class="b-duo">${steps.slice(0, on).map((st, i) => { const n = i + 1, wait = n === waits && on < over;
       return `<li class="${st.who === "B" ? "two" : "one"}${n === on ? " now" : ""}"><div><h3><span class="b-count">${n}</span>세션 ${st.who}${n === waits && !wait && over > waits ? ` <span class="muted small">${over}단계 뒤에 끝남</span>` : ""}</h3>
         ${codeHTML(st.sql, false, wait ? `<p class="b-did wait"><i aria-hidden="true">…</i> 기다리는 중</p>` : didHTML(st))}${readsHTML(DOC.reads?.[s.ex], st.sql)}${wait || !st.rows ? (st.error && !wait ? outHTML(st) : "") : `<p class="b-one"><span class="muted">결과</span> ${e(st.columns[0])} <b>${e(st.rows[0][0])}</b></p>`}</div></li>`; }).join("")}</ol>`;
+}
+
+/* the two trees of a small table, and the pages one search reads. Pages of four lines, so that they fit on the screen */
+export function treeOf(st, key, by, size, k) {
+  const [a, b] = [key, by].map((c) => st.columns.indexOf(c)), cut = (list) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+  const main = cut(st.rows), side = cut([...st.rows].sort((x, y) => (x[b] ?? -1) - (y[b] ?? -1) || x[a] - y[a]).map((r) => [r[b], r[a]]));
+  const read = [], hit = new Set(k.how === "pk" ? [k.value] : st.rows.filter((r) => r[b] === k.value).map((r) => r[a]));
+  if (k.how === "second") { read.push("side"); side.forEach((p, i) => p.some((r) => r[0] === k.value) && read.push(`side${i}`)); }
+  if (k.how !== "scan") read.push("main");
+  main.forEach((p, i) => (k.how === "scan" || p.some((r) => hit.has(r[a]))) && read.push(`main${i}`));
+  return { main, side, read, hit };
+}
+function treeHTML(b, k) {
+  const st = RES.examples[b.ex][0], { main, side, read, hit } = treeOf(st, b.key, b.by, b.size, k), n = (id) => read.indexOf(id) + 1;
+  const page = (id, name, lines) => `<div class="b-page${n(id) ? " on" : ""}"><h4>${n(id) ? `<span class="b-count">${n(id)}</span>` : ""}${name}</h4>${lines}</div>`;
+  const tree = (id, title, says, pages, first, line) => `<div class="b-tree${read.some((x) => x.startsWith(id)) ? "" : " idle"}"><h3>${title}</h3><p class="muted small">${says}</p>${page(id, "뿌리", `<p>${pages.map((p) => cell(p[0][first])).join(" · ")}</p>`)}
+    <div class="b-leaves">${pages.map((p, i) => page(`${id}${i}`, `잎 ${i + 1}`, `<ul>${p.map(line).join("")}</ul>`)).join("")}</div></div>`;
+  const at = st.columns.indexOf(b.key);
+  return `<p>${fmt(k.says)}</p><div class="b-sum"><div><b>찾는 것</b> <code>${e(k.how === "pk" ? b.key : b.by)} = ${e(k.value)}</code></div><div class="eq"><b>읽은 페이지</b> ${read.length}개</div><div><b>찾은 줄</b> ${hit.size}줄</div></div><div class="b-two">
+    ${tree("side", `보조 인덱스 <code>${e(b.by)}</code>`, `${e(b.by)} 순서입니다. 잎에는 그 값과 기본 키만 있습니다.`, side, 0, (r) => `<li${k.how === "second" && hit.has(r[1]) ? ` class="hit"` : ""}>${cell(r[0])} → ${e(r[1])}</li>`)}
+    ${tree("main", `기본 키 인덱스 <code>${e(b.key)}</code> (표 자체)`, `${e(b.key)} 순서입니다. 잎에 줄 전체가 있습니다.`, main, at, (r) => `<li${hit.has(r[at]) ? ` class="hit"` : ""}>${r.map(cell).join(" ")}</li>`)}</div>`;
 }
 
 /* a small drawing of how one kind of database holds its data: boxes [x, y, width, text] and lines between them [from, to] */

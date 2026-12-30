@@ -185,5 +185,5 @@
       ]
     }
   ],
-  "next": {"href": "#/basics", "title": "목차로", "line": "SQL 09 인덱스와 EXPLAIN은 준비 중입니다."}
+  "next": {"href": "#/basics/S09", "title": "SQL 09 인덱스와 EXPLAIN", "line": "자료가 많을 때 빨리 찾는 법을 봅니다."}
 }
