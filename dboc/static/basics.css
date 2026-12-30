@@ -38,6 +38,7 @@
 /* SQL, and right under it what it gave */
 .b-code { position: relative; }
 .b-code pre { background: var(--well); color: var(--well-text); border: 1px solid var(--hn-code-line); border-radius: var(--r-m); padding: 9px 76px 9px 12px; margin: 0 0 6px; overflow-x: auto; line-height: 1.5; tab-size: 4; }
+.b-code.did pre { margin: 0; border-bottom: 0; border-radius: var(--r-m) var(--r-m) 0 0; padding-bottom: 2px; } .b-unit .b-did { margin: 0 0 6px; padding: 0 12px 6px; background: var(--well); color: var(--well-text); border: 1px solid var(--hn-code-line); border-top: 0; border-radius: 0 0 var(--r-m) var(--r-m); font-size: 12px; font-weight: 600; } .b-did i { font-style: normal; color: #4ade80; } .b-did.wait i { color: #fbbf24; }
 .b-code .b-copy { position: absolute; top: 5px; right: 5px; min-height: 26px; padding: 1px 9px; font-size: 12px; }
 .b-res { border: 1px solid var(--line-soft); border-radius: var(--r-m); }
 .b-res.tall { max-height: 372px; overflow: auto; }
@@ -83,6 +84,12 @@
 .b-inner { display: grid; grid-template-columns: minmax(0, 1fr) 116px minmax(0, 1fr); gap: 8px 16px; align-items: start; } .b-in { border: 1px dashed var(--accent); border-radius: var(--r-m); padding: 8px 12px; } .b-inner > div:last-child { padding-top: 8px; }
 .b-give { align-self: center; text-align: center; font-size: 12.5px; overflow-wrap: anywhere; } .b-give code { display: block; margin-top: 4px; white-space: normal; } .b-give span::before { content: "→"; display: block; font-size: 26px; line-height: 1; color: var(--accent); }
 .b-code mark { background: #fde68a; color: #1a1300; font-weight: 700; border-radius: 2px; }
+
+/* two sessions, step by step */
+.b-go { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; } .b-go span { flex: 1 1 320px; } .b-go b { font-variant-numeric: tabular-nums; }
+.b-duo { list-style: none; margin: 0; padding: 0; background: linear-gradient(var(--line-soft), var(--line-soft)) 50% 0 / 1px 100% no-repeat; } .b-duo li { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; margin: 0 0 6px; } .b-duo .two > div { grid-column: 2; }
+.b-duo li > div { padding: 5px 10px 7px; border: 1px solid var(--line-soft); border-radius: var(--r-m); background: var(--hn-bg-surface); } .b-duo h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; } .b-duo .now > div { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.b-one { margin: 6px 0 0; font: 500 13px/1.5 var(--mono); }
 
 /* normal forms */
 .b-rules { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 28px; margin-bottom: 12px; } .b-rules h3 { grid-column: 1 / -1; }
@@ -130,7 +137,7 @@
 
 @media (max-width: 1100px) { .b-inner { grid-template-columns: minmax(0, 1fr); } .b-give span::before { content: "↓"; } .b-sift { grid-template-columns: minmax(0, 1fr); } .b-join { grid-template-columns: minmax(0, 1fr); } .b-join > :nth-child(2) { grid-area: auto; } .b-erdrow, .beside .b-said { grid-template-columns: minmax(0, 1fr); } .b-sum.tall { flex-direction: row; }
   .b-flow { grid-auto-flow: row; gap: 20px; } .b-flow li + li::before { content: "↓↑"; left: 14px; top: -11px; } .b-eras { grid-template-columns: repeat(2, minmax(0, 1fr)); } .b-three { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 860px) { .b-two, .b-three.two, .b-rules, .b-qs.two, .b-unit, .b-folds { grid-template-columns: minmax(0, 1fr); } .b-next { padding: 12px 14px; } }
+@media (max-width: 860px) { .b-duo { background: none; } .b-duo li { grid-template-columns: minmax(0, 1fr); } .b-duo .two > div { grid-column: 1; margin-left: 24px; } .b-two, .b-three.two, .b-rules, .b-qs.two, .b-unit, .b-folds { grid-template-columns: minmax(0, 1fr); } .b-next { padding: 12px 14px; } }
 @media (max-width: 600px) {
   .b-hint { display: inline; } .b-res :is(th, td) { padding: 4px 8px; }
   .b-code pre { padding: 36px 12px 9px; }      /* the copy button gets a line of its own: nothing is written under it */

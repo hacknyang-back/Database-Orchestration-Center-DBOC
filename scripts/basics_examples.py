@@ -250,26 +250,54 @@ S06 = [
     E("S06-17", "company", S("SELECT c.customer_id, c.customer_name\nFROM   customers AS c\nJOIN   orders AS o ON o.customer_id = c.customer_id\nWHERE  o.amount >= 1000000\nORDER  BY c.customer_id;", rows=4)),
 ]
 
+FIVE = "SELECT salary FROM employees WHERE emp_id = 5;"
+BOSS = S("SELECT emp_name, salary FROM employees WHERE emp_id = 1;", rows=1)
+SWAP = ("START TRANSACTION;", "UPDATE orders SET status = '취소' WHERE order_id = 1011;", "INSERT INTO orders (order_id, customer_id, order_date, amount)\nVALUES (1013, 1, '2026-12-28', 1800000);")
+SWAPPED = "SELECT order_id, amount, status FROM orders\nWHERE  order_id IN (1011, 1013) ORDER BY order_id;"
+
+
+def two(level, *steps):
+    """Two sessions on the line of employee 5: ("A", statement, {options})."""
+    first = [S(f"SET SESSION TRANSACTION ISOLATION LEVEL {level};", who="A")] if level else []
+    return first + [S(q, who=w, **(o[0] if o else {})) for w, q, *o in steps]
+
+
+UP = "UPDATE employees SET salary = {} WHERE emp_id = 5;"
+
+S07 = [
+    E("S07-01", "company", "INSERT INTO orders\n  (order_id, customer_id, order_date, amount)\nVALUES (1013, 7, '2026-12-28', 500000);",
+      S("SELECT customer_id, status, note\nFROM   orders WHERE order_id = 1013;", rows=1)),
+    E("S07-02", "company", "UPDATE orders\nSET    status = '배송'\nWHERE  order_id = 1012;", S("SELECT order_id, status\nFROM   orders WHERE order_id = 1012;", rows=1)),
+    E("S07-03", "company", "DELETE FROM orders\nWHERE  order_id = 1005;", S("SELECT COUNT(*)\nFROM   orders;", rows=1)),
+    # an order is taken back and another one put in its place: both or neither
+    E("S07-04", "company", *SWAP, "COMMIT;", S(SWAPPED, rows=2)),
+    E("S07-05", "company", *SWAP, "ROLLBACK;", S(SWAPPED, rows=1)),
+    E("S07-06", "company", "START TRANSACTION;", UP.format(5000000), "CREATE TABLE memo (id INT);", "ROLLBACK;", S(FIVE, rows=1)),
+    # two sessions, the same line
+    E("S07-07", "company", *two(None, ("A", "START TRANSACTION;"), ("A", UP.format(4300000)), ("B", FIVE), ("B", UP.format(4400000), {"waits": True}), ("A", "COMMIT;"), ("B", FIVE))),
+    E("S07-08", "company", *two("REPEATABLE READ", ("A", "START TRANSACTION;"), ("A", FIVE), ("B", UP.format(4300000)), ("A", FIVE), ("A", UP.format("salary + 50000"), {"err": 1020}), ("A", FIVE))),
+    E("S07-09", "company", *two("READ COMMITTED", ("A", "START TRANSACTION;"), ("A", FIVE), ("B", UP.format(4300000)), ("A", FIVE), ("A", UP.format("salary + 50000")), ("A", "COMMIT;"), ("A", FIVE))),
+    # WHERE forgotten: for good, and with a way back
+    E("S07-10", "company", "UPDATE employees SET salary = 4300000;", "ROLLBACK;", BOSS),
+    E("S07-11", "company", "START TRANSACTION;", "UPDATE employees SET salary = 4300000;", "ROLLBACK;", BOSS),
+    E("S07-12", "company", "UPDATE employees\nSET    dept_id = 10\nWHERE  emp_id = 8;", S("SELECT emp_id, emp_name, dept_id\nFROM   employees\nWHERE  emp_id = 8;", rows=1)),
+    E("S07-13", "company", "START TRANSACTION;", "DELETE FROM orders\nWHERE  status = '취소';", S("SELECT COUNT(*)\nFROM   orders;", rows=1), "ROLLBACK;", S("SELECT COUNT(*)\nFROM   orders;", rows=1)),
+    E("S07-14", "company", S("SELECT @@autocommit, @@transaction_isolation;", rows=1)),
+    E("S07-15", "company", *two(None, ("A", "START TRANSACTION;"), ("A", UP.format(4300000)), ("B", "SET SESSION innodb_lock_wait_timeout = 2;"), ("B", UP.format(4400000), {"waits": True, "err": 1205}), ("A", "COMMIT;", {"after": "B"}), ("B", FIVE))),
+]
+
 F = [
     E("F-01", "company", "SELECT @@sql_mode;", S("SELECT dept_id, emp_name, COUNT(*)\nFROM   employees\nGROUP  BY dept_id\nORDER  BY dept_id;", rows=6)),
     E("F-02", "company", "SELECT @@transaction_isolation, @@innodb_snapshot_isolation;"),
-    # two sessions, the same line: REPEATABLE READ (the default), then READ COMMITTED
-    E("F-03", "company", S("START TRANSACTION;", who="A"), S("SELECT salary FROM employees WHERE emp_id = 5;", who="A"),
-      S("UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", who="B"), S("SELECT salary FROM employees WHERE emp_id = 5;", who="A"),
-      S("UPDATE employees SET salary = salary + 50000 WHERE emp_id = 5;", who="A", err=1020), S("ROLLBACK;", who="A"),
-      S("SELECT salary FROM employees WHERE emp_id = 5;", who="A")),
-    E("F-04", "company", S("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED;", who="A"), S("START TRANSACTION;", who="A"),
-      S("SELECT salary FROM employees WHERE emp_id = 5;", who="A"), S("UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", who="B"),
-      S("SELECT salary FROM employees WHERE emp_id = 5;", who="A"), S("UPDATE employees SET salary = salary + 50000 WHERE emp_id = 5;", who="A"), S("COMMIT;", who="A"),
-      S("SELECT salary FROM employees WHERE emp_id = 5;", who="A")),
-    E("F-05", "company", S("START TRANSACTION;", who="A"), S("UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", who="A"),
-      S("SET SESSION innodb_lock_wait_timeout = 2;", who="B"), S("SELECT salary FROM employees WHERE emp_id = 5;", who="B"),
-      S("UPDATE employees SET salary = 4400000 WHERE emp_id = 5;", who="B", waits=True, err=1205), S("COMMIT;", who="A", after="B"),
-      S("SELECT salary FROM employees WHERE emp_id = 5;", who="B")),
-    E("F-06", "company", S("START TRANSACTION;", who="A"), S("UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", who="A"),
-      S("UPDATE employees SET salary = 4400000 WHERE emp_id = 5;", who="B", waits=True), S("COMMIT;", who="A"), S("SELECT salary FROM employees WHERE emp_id = 5;", who="B")),
-    E("F-07", "company", "START TRANSACTION;", "UPDATE employees SET salary = 1 WHERE emp_id = 5;", "CREATE TABLE memo (id INT PRIMARY KEY);", "ROLLBACK;",
-      "SELECT salary FROM employees WHERE emp_id = 5;"),
+    # said in words in S07: error 1020 takes the whole transaction back, error 1205 only its own statement
+    E("F-03", "company", S("START TRANSACTION;", who="A"), S("SELECT salary FROM employees WHERE emp_id = 5;", who="A"), S("UPDATE employees SET salary = 1 WHERE emp_id = 6;", who="A"),
+      S("UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", who="B"), S("UPDATE employees SET salary = salary + 50000 WHERE emp_id = 5;", who="A", err=1020),
+      S("SELECT salary FROM employees WHERE emp_id = 6;", who="A")),
+    E("F-04", "company", S("START TRANSACTION;", who="A"), S("UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", who="A"), S("SET SESSION innodb_lock_wait_timeout = 1;", who="B"),
+      S("START TRANSACTION;", who="B"), S("UPDATE employees SET salary = 7 WHERE emp_id = 6;", who="B"), S("UPDATE employees SET salary = 4400000 WHERE emp_id = 5;", who="B", waits=True, err=1205),
+      S("COMMIT;", who="B"), S("SELECT salary FROM employees WHERE emp_id = 6;", who="B")),
+    # the two SELECTs of a UNION need the same number of columns; an UPDATE that changes nothing touches the line all the same
+    E("F-05", "company", S("SELECT 1 UNION SELECT 1, 2;", err=1222)),
     E("F-08", "company", "CREATE TABLE memo (id INT PRIMARY KEY);", "START TRANSACTION;", "UPDATE employees SET salary = 1 WHERE emp_id = 5;", "ALTER TABLE memo ADD note TEXT;", "ROLLBACK;",
       "SELECT salary FROM employees WHERE emp_id = 5;", "START TRANSACTION;", "UPDATE employees SET salary = 2 WHERE emp_id = 5;", "TRUNCATE TABLE memo;", "ROLLBACK;",
       "SELECT salary FROM employees WHERE emp_id = 5;", "START TRANSACTION;", "UPDATE employees SET salary = 3 WHERE emp_id = 5;", "DROP TABLE memo;", "ROLLBACK;",
@@ -304,4 +332,4 @@ F = [
         "SELECT e.emp_id, d.dept_id FROM departments AS d LEFT JOIN employees AS e ON e.dept_id = d.dept_id;", rows=0)),
 ]
 
-EXAMPLES = T01 + T03 + T04 + T05 + T06 + S01 + S02 + S03 + S04 + S05 + S06 + F
+EXAMPLES = T01 + T03 + T04 + T05 + T06 + S01 + S02 + S03 + S04 + S05 + S06 + S07 + F

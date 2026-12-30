@@ -368,6 +368,27 @@ def test_the_inner_statement_is_the_one_in_the_brackets():
     assert {r[0] for r in table("S06", "S06-03")["rows"]} == {r[0] for r in table("S06", "S06-04")["rows"]}
 
 
+def test_the_two_sessions_say_what_each_statement_gave():
+    b = block("S07", "duo")
+    for s in b["scenes"]:
+        run = results("S07")["examples"][s["ex"]]
+        assert len(run) == len(s["steps"]) and {x["who"] for x in run} == {"A", "B"}, s["id"]
+        last = {}
+        for x, says in zip(run, s["steps"]):
+            if "rows" in x:
+                last[x["who"]] = x["rows"][0][0]
+            assert {w: says["sees"].get(w) for w in last} == last and not set(says["sees"]) - {"saved", "lock", *last}, (s["id"], says)
+        assert s["steps"][-1]["sees"]["saved"] == run[-1]["rows"][0][0] and "lock" not in s["steps"][-1]["sees"]
+        # what is saved changes only when somebody commits, or changes a line outside a transaction
+        for n in range(1, len(run)):
+            if s["steps"][n]["sees"]["saved"] != s["steps"][n - 1]["sees"]["saved"]:
+                assert flat(run[n]["sql"]) == "COMMIT;" or (run[n]["who"] == "B" and run[n].get("changed")), (s["id"], n + 1)
+        assert bool(s.get("until")) == any(x.get("waited") for x in run)
+    levels = {s["id"]: s["level"] for s in b["scenes"]}
+    assert "REPEATABLE READ" in levels["rr"] and "READ COMMITTED" in levels["rc"] and "REPEATABLE READ" in levels["wait"]
+    assert table("S07", "S07-14")["rows"] == [["1", "REPEATABLE-READ"]]
+
+
 # ---------- sources ----------
 def test_every_source_was_read_and_says_what_it_proves():
     refs, papers = set(INDEX["lab"]["refs"]), set()

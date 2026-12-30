@@ -17,7 +17,7 @@
       {"id": "S04", "no": "04", "title": "묶어서 세기", "line": "COUNT, GROUP BY, HAVING", "ready": true},
       {"id": "S05", "no": "05", "title": "JOIN", "line": "나눈 표를 다시 함께 보기", "ready": true},
       {"id": "S06", "no": "06", "title": "서브쿼리와 WITH", "line": "EXISTS, UNION까지", "ready": true},
-      {"id": "S07", "no": "07", "title": "고치기와 트랜잭션", "line": "두 사람이 동시에 고치면", "ready": false},
+      {"id": "S07", "no": "07", "title": "고치기와 트랜잭션", "line": "두 사람이 동시에 고치면", "ready": true},
       {"id": "S08", "no": "08", "title": "표 만들기", "line": "자료형과 제약", "ready": false},
       {"id": "S09", "no": "09", "title": "인덱스와 EXPLAIN", "line": "10만 줄에서 빨리 찾기", "ready": false},
       {"id": "S10", "no": "10", "title": "계정, 백업, 장애", "line": "이 DB가 죽으면?", "ready": false}
@@ -158,6 +158,18 @@
     "mdb-exists": {"t": "Subqueries With EXISTS", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/subqueries/subqueries-and-exists", "prod": "MariaDB Server", "checked": "줄이 하나라도 있으면 참. 안쪽 SELECT의 열은 보지 않음. 상관 서브쿼리", "date": "2026-12-30"},
     "mdb-with": {"t": "WITH", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/common-table-expressions/with", "prod": "MariaDB Server", "checked": "이름 붙인 결과를 그 문장 안에서 표처럼 씀", "date": "2026-12-30"},
     "mdb-cte": {"t": "Non-Recursive Common Table Expressions Overview", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/common-table-expressions/non-recursive-common-table-expressions-overview", "prod": "MariaDB Server", "checked": "한 문장 안에서 여러 번 쓸 수 있음. FROM 안의 서브쿼리보다 읽기 쉬움", "date": "2026-12-30"},
+    "mdb-update": {"t": "UPDATE", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/changing-deleting-data/update", "prod": "MariaDB Server", "checked": "문법. WHERE가 없으면 모든 줄을 고침", "date": "2026-12-30"},
+    "mdb-delete": {"t": "DELETE", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/changing-deleting-data/delete", "prod": "MariaDB Server", "checked": "문법. WHERE가 없으면 모든 줄을 지움", "date": "2026-12-30"},
+    "mdb-trx": {"t": "START TRANSACTION", "url": "https://mariadb.com/docs/server/reference/sql-statements/transactions/start-transaction", "prod": "MariaDB Server", "checked": "트랜잭션을 시작하고 끝내는 문장. autocommit이 기본으로 켜져 있음", "date": "2026-12-30"},
+    "mdb-commit": {"t": "COMMIT", "url": "https://mariadb.com/docs/server/reference/sql-statements/transactions/commit", "prod": "MariaDB Server", "checked": "변경을 확정해 뒤의 트랜잭션에 보이게 함", "date": "2026-12-30"},
+    "mdb-rollback": {"t": "ROLLBACK", "url": "https://mariadb.com/docs/server/reference/sql-statements/transactions/rollback", "prod": "MariaDB Server", "checked": "변경을 되돌림. CREATE, ALTER, DROP은 되돌리지 못함", "date": "2026-12-30"},
+    "mdb-implicit": {"t": "SQL statements Causing an Implicit Commit", "url": "https://mariadb.com/docs/server/reference/sql-statements/transactions/sql-statements-that-cause-an-implicit-commit", "prod": "MariaDB Server", "checked": "앞의 트랜잭션을 확정해 버리는 문장의 목록", "date": "2026-12-30"},
+    "mdb-settrx": {"t": "SET TRANSACTION", "url": "https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/set-commands/set-transaction", "prod": "MariaDB Server", "checked": "격리 수준 네 가지와 정하는 법. InnoDB의 기본은 REPEATABLE READ", "date": "2026-12-30"},
+    "mdb-rr": {"t": "REPEATABLE READ", "url": "https://mariadb.com/docs/server/reference/sql-statements/transactions/transactions-repeatable-read", "prod": "MariaDB Server", "checked": "처음 읽을 때의 모습을 그 트랜잭션 동안 읽음", "date": "2026-12-30"},
+    "mdb-rc": {"t": "READ COMMITTED", "url": "https://mariadb.com/docs/server/reference/sql-statements/transactions/transactions-read-committed", "prod": "MariaDB Server", "checked": "읽을 때마다 새 모습을 읽음", "date": "2026-12-30"},
+    "mdb-lock": {"t": "InnoDB Lock Modes", "url": "https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-lock-modes", "prod": "MariaDB Server", "checked": "고칠 때 거는 배타 잠금. 다른 트랜잭션은 그 줄을 읽을 수 있음", "date": "2026-12-30"},
+    "mdb-innovar": {"t": "InnoDB System Variables", "url": "https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-system-variables", "prod": "MariaDB Server", "checked": "innodb_snapshot_isolation(11.6.2부터 켜짐)과 오류 1020, innodb_lock_wait_timeout 50초, innodb_flush_log_at_trx_commit 1", "date": "2026-12-30"},
+    "pg-gloss": {"t": "Glossary: ACID", "url": "https://www.postgresql.org/docs/current/glossary.html", "prod": "PostgreSQL", "checked": "원자성, 일관성, 격리성, 지속성의 뜻", "date": "2026-12-30"},
     "mdb-json": {"t": "JSON Data Type", "url": "https://mariadb.com/docs/server/reference/data-types/string-data-types/json", "prod": "MariaDB Server", "checked": "JSON은 LONGTEXT의 다른 이름. JSON_VALID로 모양을 확인함", "date": "2026-12-30"}
   },
   "lab": {

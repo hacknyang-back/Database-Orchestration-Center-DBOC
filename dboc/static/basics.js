@@ -100,9 +100,11 @@ function rowsHTML(st, o = {}) {
 function outHTML(st, o) {
   if (st.error) return `<div class="b-err"><span class="st bad"><i aria-hidden="true">✕</i>오류 ${st.error.code}</span><code>${e(st.error.message)}</code></div>`;
   if (st.rows) return rowsHTML(st, o);
-  return `<p class="b-out"><span class="st good"><i aria-hidden="true">✓</i>${"changed" in st ? `${st.changed}줄이 바뀌었습니다` : "실행되었습니다"}</span></p>`;
+  return "";
 }
-const codeHTML = (sql, inner) => `<div class="b-code"><button type="button" class="small-btn b-copy">복사</button><pre tabindex="0">${inner ? innerMark(sql) : e(sql)}</pre></div>`;
+const codeHTML = (sql, inner, did = "") => `<div class="b-code${did ? " did" : ""}"><button type="button" class="small-btn b-copy">복사</button><pre tabindex="0">${inner ? innerMark(sql) : e(sql)}</pre>${did}</div>`;
+/* a statement that gives no table says so in its own box: many of them stand under each other */
+const didHTML = (st) => (st.rows || st.error ? "" : `<p class="b-did"><i aria-hidden="true">✓</i> ${"changed" in st ? `${st.changed}줄이 바뀌었습니다` : "실행되었습니다"}</p>`);
 /* where the statement in brackets begins and ends */
 export function innerOf(sql) {
   const from = sql.indexOf("(SELECT"); let deep = 0, to = from;
@@ -122,7 +124,7 @@ function exHTML(id, fold = [], inner = false) {
   const steps = RES.examples[id], all = DOC.reads?.[id] || [], said = new Set();       // a part that comes again is not said again
   return `<div class="b-ex" data-ex="${e(id)}">${steps.map((st, i) => {
     const reads = all.filter((x) => !said.has(x) && flat(st.sql).includes(flat(x[0]))), says = readsHTML(reads, st.sql); reads.forEach((x) => said.add(x));
-    const body = `${says ? `<div class="b-said">${codeHTML(st.sql, inner)}${says}</div>` : codeHTML(st.sql, inner)}${outHTML(st)}`;
+    const body = `${says ? `<div class="b-said">${codeHTML(st.sql, inner, didHTML(st))}${says}</div>` : codeHTML(st.sql, inner, didHTML(st))}${outHTML(st)}`;
     return fold.includes(i) ? `<details class="b-prep"><summary>먼저 임시 표를 만드는 문장 보기</summary>${body}</details>` : body;
   }).join("")}</div>`;
 }
@@ -151,6 +153,7 @@ const BLOCK = {
   sift: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
   order: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>${sqlFold([...new Set(b.stages.map((s) => s.ex))])}`),
   inner: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
+  duo: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
   rejoin: (b) => panel(b.title, `${paras(b.body)}<div class="beside">${exHTML(b.ex)}</div>`),
   /* pieces of text, each with its own SQL if it has one, next to each other */
   cards: (b) => panel(b.title, `${b.lead ? `<p>${fmt(b.lead)}</p>` : ""}<div class="b-three${b.two ? " two" : ""}">${b.items.map((c) => `<div class="b-side">${c.title ? `<h3>${fmt(c.title)}</h3>` : ""}${c.text ? paras(c.text) : ""}${c.ex ? exHTML(c.ex, c.fold) : ""}${c.says ? `<p>${fmt(c.says)}</p>` : ""}${c.ex2 ? exHTML(c.ex2) : ""}${c.says2 ? `<p>${fmt(c.says2)}</p>` : ""}</div>`).join("")}</div>${paras(b.after)}`),
@@ -195,11 +198,20 @@ const startAt = (items, at) => Math.max(0, items.findIndex((s) => s.id && s.id =
 const LIVE = {
   parts: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), (k) => partsHTML(b, k)),
   links: (el, b) => live(el, b.title, RES.examples[b.tables[0].ex][0].rows.map((r) => ({ label: `${r[0]} ${r[1]}`, id: r[0] })), 0, (s) => chainHTML(b, s.id)),
-  tabs: (el, b) => live(el, b.title, b.tabs, 0, (t) => `<p>${fmt(t.lead)}</p><div class="b-two">${side(t.left)}${side(t.right)}</div>`),
+  tabs: (el, b) => live(el, b.title, b.tabs, 0, (t) => `<p>${fmt(t.lead)}</p>${t.grid ? gridHTML(t.grid) : `<div class="b-two">${side(t.left)}${side(t.right)}</div>`}`),
   norm: (el, b, at) => live(el, b.title, b.stages, startAt(b.stages, at), (s, i) => normHTML(s, b.stages[i - 1])),
   sift: (el, b, at) => live(el, b.title, b.steps, startAt(b.steps, at), (s) => siftHTML(b, s)),
   order: (el, b, at) => live(el, b.title, b.stages, startAt(b.stages, at), (s, i) => orderHTML(b, s, i)),
   inner: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), innerHTML),
+  duo: (el, b, at = "") => {
+    const [id, n] = at.split("-"); let scene, on;
+    live(el, b.title, b.scenes, startAt(b.scenes, id), (s) => { on = scene ? 1 : Math.min(+n || 1, RES.examples[s.ex].length); scene = s; return duoHTML(s, on); });
+    el.addEventListener("click", (ev) => {
+      const x = ev.target.closest("[data-go]"); if (!x) return;
+      on += +x.dataset.go; el.querySelector(".b-live").innerHTML = duoHTML(scene, on);
+      const same = el.querySelector(`[data-go="${x.dataset.go}"]`); (same.disabled ? el.querySelector("[data-go]:not(:disabled)") : same).focus();      // the focus stays on the button that was pressed
+    });
+  },
   join: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), (k) => joinHTML(b, k)),
 };
 
@@ -313,6 +325,16 @@ function innerHTML(k) {
   return `<p>${fmt(k.says)}</p><div class="b-inner"><div class="b-in"><h3>① 안쪽 <span class="muted small">${e(k.when)}</span></h3>${exHTML(k.inner, [], !!k.asks)}</div>
     <div class="b-give"><span aria-hidden="true"></span><b>${e(k.gives)}</b>${given ? `<code>${e(given)}</code>` : ""}</div>
     <div><h3>② 바깥쪽 <span class="muted small">칠한 곳이 안쪽 질의입니다</span></h3>${exHTML(k.outer, [], true)}</div></div>`;
+}
+
+/* two sessions on the same line, one statement after the other. A statement that waits gets its answer in the step that ends the waiting */
+function duoHTML(s, on) {
+  const steps = RES.examples[s.ex], now = s.steps[on - 1], waits = steps.findIndex((x) => x.waited) + 1, over = s.until || waits, seen = now.sees;
+  return `<p>${fmt(s.says)}</p><div class="b-go"><button type="button" class="small-btn" data-go="-1"${on === 1 ? " disabled" : ""}>← 앞 단계</button><b aria-live="polite">${on} / ${steps.length}</b><button type="button" class="small-btn" data-go="1"${on === steps.length ? " disabled" : ""}>다음 단계 →</button><span>${fmt(now.says)}</span></div>
+    <div class="b-sum"><div><b>격리 수준</b> ${e(s.level)}</div><div><b>확정된 급여</b> ${e(seen.saved)}</div><div><b>A가 본 값</b> ${e(seen.A || "아직 안 봄")}</div><div><b>B가 본 값</b> ${e(seen.B || "아직 안 봄")}</div><div class="eq"><b>잠금</b> ${e(seen.lock || "없음")}</div></div>
+    <ol class="b-duo">${steps.slice(0, on).map((st, i) => { const n = i + 1, wait = n === waits && on < over;
+      return `<li class="${st.who === "B" ? "two" : "one"}${n === on ? " now" : ""}"><div><h3><span class="b-count">${n}</span>세션 ${st.who}${n === waits && !wait && over > waits ? ` <span class="muted small">${over}단계 뒤에 끝남</span>` : ""}</h3>
+        ${codeHTML(st.sql, false, wait ? `<p class="b-did wait"><i aria-hidden="true">…</i> 기다리는 중</p>` : didHTML(st))}${readsHTML(DOC.reads?.[s.ex], st.sql)}${wait || !st.rows ? (st.error && !wait ? outHTML(st) : "") : `<p class="b-one"><span class="muted">결과</span> ${e(st.columns[0])} <b>${e(st.rows[0][0])}</b></p>`}</div></li>`; }).join("")}</ol>`;
 }
 
 /* a small drawing of how one kind of database holds its data: boxes [x, y, width, text] and lines between them [from, to] */

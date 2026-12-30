@@ -22,62 +22,27 @@
   {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
    ["4200000"]
   ]},
+  {"who": "A", "sql": "UPDATE employees SET salary = 1 WHERE emp_id = 6;", "changed": 1},
   {"who": "B", "sql": "UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", "changed": 1},
-  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
-   ["4200000"]
-  ]},
   {"who": "A", "sql": "UPDATE employees SET salary = salary + 50000 WHERE emp_id = 5;", "error": {"code": 1020, "message": "Record has changed since last read in table 'employees'; try restarting transaction"}},
-  {"who": "A", "sql": "ROLLBACK;", "done": true},
-  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
-   ["4300000"]
+  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 6;", "columns": ["salary"], "rows": [
+   ["5100000"]
   ]}
  ],
  "F-04": [
-  {"who": "A", "sql": "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED;", "done": true},
   {"who": "A", "sql": "START TRANSACTION;", "done": true},
-  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
-   ["4200000"]
-  ]},
-  {"who": "B", "sql": "UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", "changed": 1},
-  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
-   ["4300000"]
-  ]},
-  {"who": "A", "sql": "UPDATE employees SET salary = salary + 50000 WHERE emp_id = 5;", "changed": 1},
-  {"who": "A", "sql": "COMMIT;", "done": true},
-  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
-   ["4350000"]
+  {"who": "A", "sql": "UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", "changed": 1},
+  {"who": "B", "sql": "SET SESSION innodb_lock_wait_timeout = 1;", "done": true},
+  {"who": "B", "sql": "START TRANSACTION;", "done": true},
+  {"who": "B", "sql": "UPDATE employees SET salary = 7 WHERE emp_id = 6;", "changed": 1},
+  {"who": "B", "sql": "UPDATE employees SET salary = 4400000 WHERE emp_id = 5;", "waited": true, "error": {"code": 1205, "message": "Lock wait timeout exceeded; try restarting transaction"}},
+  {"who": "B", "sql": "COMMIT;", "done": true},
+  {"who": "B", "sql": "SELECT salary FROM employees WHERE emp_id = 6;", "columns": ["salary"], "rows": [
+   ["7"]
   ]}
  ],
  "F-05": [
-  {"who": "A", "sql": "START TRANSACTION;", "done": true},
-  {"who": "A", "sql": "UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", "changed": 1},
-  {"who": "B", "sql": "SET SESSION innodb_lock_wait_timeout = 2;", "done": true},
-  {"who": "B", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
-   ["4200000"]
-  ]},
-  {"who": "B", "sql": "UPDATE employees SET salary = 4400000 WHERE emp_id = 5;", "waited": true, "error": {"code": 1205, "message": "Lock wait timeout exceeded; try restarting transaction"}},
-  {"who": "A", "sql": "COMMIT;", "done": true},
-  {"who": "B", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
-   ["4300000"]
-  ]}
- ],
- "F-06": [
-  {"who": "A", "sql": "START TRANSACTION;", "done": true},
-  {"who": "A", "sql": "UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", "changed": 1},
-  {"who": "B", "sql": "UPDATE employees SET salary = 4400000 WHERE emp_id = 5;", "waited": true, "changed": 1},
-  {"who": "A", "sql": "COMMIT;", "done": true},
-  {"who": "B", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
-   ["4400000"]
-  ]}
- ],
- "F-07": [
-  {"sql": "START TRANSACTION;", "done": true},
-  {"sql": "UPDATE employees SET salary = 1 WHERE emp_id = 5;", "changed": 1},
-  {"sql": "CREATE TABLE memo (id INT PRIMARY KEY);", "done": true},
-  {"sql": "ROLLBACK;", "done": true},
-  {"sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
-   ["1"]
-  ]}
+  {"sql": "SELECT 1 UNION SELECT 1, 2;", "error": {"code": 1222, "message": "The used SELECT statements have a different number of columns"}}
  ],
  "F-08": [
   {"sql": "CREATE TABLE memo (id INT PRIMARY KEY);", "done": true},

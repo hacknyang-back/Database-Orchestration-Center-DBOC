@@ -1,0 +1,138 @@
+{"unit": "S07", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+ "S07-01": [
+  {"sql": "INSERT INTO orders\n  (order_id, customer_id, order_date, amount)\nVALUES (1013, 7, '2026-12-28', 500000);", "changed": 1},
+  {"sql": "SELECT customer_id, status, note\nFROM   orders WHERE order_id = 1013;", "columns": ["customer_id", "status", "note"], "rows": [
+   ["7", "접수", null]
+  ]}
+ ],
+ "S07-02": [
+  {"sql": "UPDATE orders\nSET    status = '배송'\nWHERE  order_id = 1012;", "changed": 1},
+  {"sql": "SELECT order_id, status\nFROM   orders WHERE order_id = 1012;", "columns": ["order_id", "status"], "rows": [
+   ["1012", "배송"]
+  ]}
+ ],
+ "S07-03": [
+  {"sql": "DELETE FROM orders\nWHERE  order_id = 1005;", "changed": 1},
+  {"sql": "SELECT COUNT(*)\nFROM   orders;", "columns": ["COUNT(*)"], "rows": [
+   ["11"]
+  ]}
+ ],
+ "S07-04": [
+  {"sql": "START TRANSACTION;", "done": true},
+  {"sql": "UPDATE orders SET status = '취소' WHERE order_id = 1011;", "changed": 1},
+  {"sql": "INSERT INTO orders (order_id, customer_id, order_date, amount)\nVALUES (1013, 1, '2026-12-28', 1800000);", "changed": 1},
+  {"sql": "COMMIT;", "done": true},
+  {"sql": "SELECT order_id, amount, status FROM orders\nWHERE  order_id IN (1011, 1013) ORDER BY order_id;", "columns": ["order_id", "amount", "status"], "rows": [
+   ["1011", "1500000", "취소"],
+   ["1013", "1800000", "접수"]
+  ]}
+ ],
+ "S07-05": [
+  {"sql": "START TRANSACTION;", "done": true},
+  {"sql": "UPDATE orders SET status = '취소' WHERE order_id = 1011;", "changed": 1},
+  {"sql": "INSERT INTO orders (order_id, customer_id, order_date, amount)\nVALUES (1013, 1, '2026-12-28', 1800000);", "changed": 1},
+  {"sql": "ROLLBACK;", "done": true},
+  {"sql": "SELECT order_id, amount, status FROM orders\nWHERE  order_id IN (1011, 1013) ORDER BY order_id;", "columns": ["order_id", "amount", "status"], "rows": [
+   ["1011", "1500000", "접수"]
+  ]}
+ ],
+ "S07-06": [
+  {"sql": "START TRANSACTION;", "done": true},
+  {"sql": "UPDATE employees SET salary = 5000000 WHERE emp_id = 5;", "changed": 1},
+  {"sql": "CREATE TABLE memo (id INT);", "done": true},
+  {"sql": "ROLLBACK;", "done": true},
+  {"sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["5000000"]
+  ]}
+ ],
+ "S07-07": [
+  {"who": "A", "sql": "START TRANSACTION;", "done": true},
+  {"who": "A", "sql": "UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", "changed": 1},
+  {"who": "B", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4200000"]
+  ]},
+  {"who": "B", "sql": "UPDATE employees SET salary = 4400000 WHERE emp_id = 5;", "waited": true, "changed": 1},
+  {"who": "A", "sql": "COMMIT;", "done": true},
+  {"who": "B", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4400000"]
+  ]}
+ ],
+ "S07-08": [
+  {"who": "A", "sql": "SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;", "done": true},
+  {"who": "A", "sql": "START TRANSACTION;", "done": true},
+  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4200000"]
+  ]},
+  {"who": "B", "sql": "UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", "changed": 1},
+  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4200000"]
+  ]},
+  {"who": "A", "sql": "UPDATE employees SET salary = salary + 50000 WHERE emp_id = 5;", "error": {"code": 1020, "message": "Record has changed since last read in table 'employees'; try restarting transaction"}},
+  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4300000"]
+  ]}
+ ],
+ "S07-09": [
+  {"who": "A", "sql": "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED;", "done": true},
+  {"who": "A", "sql": "START TRANSACTION;", "done": true},
+  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4200000"]
+  ]},
+  {"who": "B", "sql": "UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", "changed": 1},
+  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4300000"]
+  ]},
+  {"who": "A", "sql": "UPDATE employees SET salary = salary + 50000 WHERE emp_id = 5;", "changed": 1},
+  {"who": "A", "sql": "COMMIT;", "done": true},
+  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4350000"]
+  ]}
+ ],
+ "S07-10": [
+  {"sql": "UPDATE employees SET salary = 4300000;", "changed": 10},
+  {"sql": "ROLLBACK;", "done": true},
+  {"sql": "SELECT emp_name, salary FROM employees WHERE emp_id = 1;", "columns": ["emp_name", "salary"], "rows": [
+   ["한지우", "4300000"]
+  ]}
+ ],
+ "S07-11": [
+  {"sql": "START TRANSACTION;", "done": true},
+  {"sql": "UPDATE employees SET salary = 4300000;", "changed": 10},
+  {"sql": "ROLLBACK;", "done": true},
+  {"sql": "SELECT emp_name, salary FROM employees WHERE emp_id = 1;", "columns": ["emp_name", "salary"], "rows": [
+   ["한지우", "6200000"]
+  ]}
+ ],
+ "S07-12": [
+  {"sql": "UPDATE employees\nSET    dept_id = 10\nWHERE  emp_id = 8;", "changed": 1},
+  {"sql": "SELECT emp_id, emp_name, dept_id\nFROM   employees\nWHERE  emp_id = 8;", "columns": ["emp_id", "emp_name", "dept_id"], "rows": [
+   ["8", "서이안", "10"]
+  ]}
+ ],
+ "S07-13": [
+  {"sql": "START TRANSACTION;", "done": true},
+  {"sql": "DELETE FROM orders\nWHERE  status = '취소';", "changed": 1},
+  {"sql": "SELECT COUNT(*)\nFROM   orders;", "columns": ["COUNT(*)"], "rows": [
+   ["11"]
+  ]},
+  {"sql": "ROLLBACK;", "done": true},
+  {"sql": "SELECT COUNT(*)\nFROM   orders;", "columns": ["COUNT(*)"], "rows": [
+   ["12"]
+  ]}
+ ],
+ "S07-14": [
+  {"sql": "SELECT @@autocommit, @@transaction_isolation;", "columns": ["@@autocommit", "@@transaction_isolation"], "rows": [
+   ["1", "REPEATABLE-READ"]
+  ]}
+ ],
+ "S07-15": [
+  {"who": "A", "sql": "START TRANSACTION;", "done": true},
+  {"who": "A", "sql": "UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", "changed": 1},
+  {"who": "B", "sql": "SET SESSION innodb_lock_wait_timeout = 2;", "done": true},
+  {"who": "B", "sql": "UPDATE employees SET salary = 4400000 WHERE emp_id = 5;", "waited": true, "error": {"code": 1205, "message": "Lock wait timeout exceeded; try restarting transaction"}},
+  {"who": "A", "sql": "COMMIT;", "done": true},
+  {"who": "B", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4300000"]
+  ]}
+ ]
+}}
