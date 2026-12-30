@@ -70,5 +70,5 @@
       "refs": ["mdb-select", "mdb-order", "mdb-limit", "mdb-like", "mdb-in", "mdb-between", "mdb-collation", "pg-concepts"]
     }
   ],
-  "next": {"href": "#/basics/S05", "title": "SQL 05 JOIN", "line": "조건을 여러 개 잇고, 값이 없는 칸을 다룹니다."}
+  "next": {"href": "#/basics/S03", "title": "SQL 03 조건과 NULL", "line": "조건을 여러 개 잇고, 값이 없는 칸을 다룹니다."}
 }

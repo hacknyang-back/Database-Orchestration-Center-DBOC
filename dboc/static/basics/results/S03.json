@@ -1,0 +1,100 @@
+{"unit": "S03", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+ "S03-01": [
+  {"sql": "SELECT customer_id, customer_name, city, email\nFROM   customers\nORDER  BY customer_id;", "columns": ["customer_id", "customer_name", "city", "email"], "rows": [
+   ["1", "푸른별상사", "서울", "blue@example.com"],
+   ["2", "달빛식품", "부산", "moon@example.com"],
+   ["3", "구름의원", "서울", null],
+   ["4", "무지개학원", "대전", "rainbow@example.com"],
+   ["5", "바람건설", null, null],
+   ["6", "이슬서점", "부산", "dew@example.com"],
+   ["7", "노을여행", "인천", "sunset@example.com"],
+   ["8", "안개카페", "제주", null]
+  ]}
+ ],
+ "S03-02": [
+  {"sql": "SELECT 0 IS NULL, '' IS NULL, NULL IS NULL;", "columns": ["0 IS NULL", "'' IS NULL", "NULL IS NULL"], "rows": [
+   ["0", "0", "1"]
+  ]}
+ ],
+ "S03-03": [
+  {"sql": "SELECT customer_id, city,\n       city = '서울'     AS is_seoul,\n       NOT city = '서울' AS not_seoul\nFROM   customers\nORDER  BY customer_id;", "columns": ["customer_id", "city", "is_seoul", "not_seoul"], "rows": [
+   ["1", "서울", "1", "0"],
+   ["2", "부산", "0", "1"],
+   ["3", "서울", "1", "0"],
+   ["4", "대전", "0", "1"],
+   ["5", null, null, null],
+   ["6", "부산", "0", "1"],
+   ["7", "인천", "0", "1"],
+   ["8", "제주", "0", "1"]
+  ]}
+ ],
+ "S03-04": [
+  {"sql": "SELECT TRUE AND NULL, FALSE AND NULL,\n       TRUE OR NULL,  FALSE OR NULL;", "columns": ["TRUE AND NULL", "FALSE AND NULL", "TRUE OR NULL", "FALSE OR NULL"], "rows": [
+   [null, "0", "1", null]
+  ]}
+ ],
+ "S03-05": [
+  {"sql": "SELECT customer_id, city, email\nFROM   customers\nWHERE  city = '서울'\n   OR  city = '부산'\n  AND  email IS NOT NULL\nORDER  BY customer_id;", "columns": ["customer_id", "city", "email"], "rows": [
+   ["1", "서울", "blue@example.com"],
+   ["2", "부산", "moon@example.com"],
+   ["3", "서울", null],
+   ["6", "부산", "dew@example.com"]
+  ]}
+ ],
+ "S03-06": [
+  {"sql": "SELECT customer_id, city, email\nFROM   customers\nWHERE  (city = '서울'\n   OR   city = '부산')\n  AND  email IS NOT NULL\nORDER  BY customer_id;", "columns": ["customer_id", "city", "email"], "rows": [
+   ["1", "서울", "blue@example.com"],
+   ["2", "부산", "moon@example.com"],
+   ["6", "부산", "dew@example.com"]
+  ]}
+ ],
+ "S03-07": [
+  {"sql": "SELECT customer_id,\n       COALESCE(city, '모름') AS city_shown\nFROM   customers\nWHERE  customer_id IN (4, 5)\nORDER  BY customer_id;", "columns": ["customer_id", "city_shown"], "rows": [
+   ["4", "대전"],
+   ["5", "모름"]
+  ]}
+ ],
+ "S03-08": [
+  {"sql": "SELECT customer_id, city\nFROM   customers\nWHERE  city = NULL;", "columns": ["customer_id", "city"], "rows": []}
+ ],
+ "S03-09": [
+  {"sql": "SELECT customer_id, city\nFROM   customers\nWHERE  city IS NULL\nORDER  BY customer_id;", "columns": ["customer_id", "city"], "rows": [
+   ["5", null]
+  ]}
+ ],
+ "S03-10": [
+  {"sql": "SELECT customer_id, city\nFROM   customers\nWHERE  NOT city = '서울'\nORDER  BY customer_id;", "columns": ["customer_id", "city"], "rows": [
+   ["2", "부산"],
+   ["4", "대전"],
+   ["6", "부산"],
+   ["7", "인천"],
+   ["8", "제주"]
+  ]}
+ ],
+ "S03-11": [
+  {"sql": "SELECT customer_id, city\nFROM   customers\nWHERE  NOT city = '서울'\n   OR  city IS NULL\nORDER  BY customer_id;", "columns": ["customer_id", "city"], "rows": [
+   ["2", "부산"],
+   ["4", "대전"],
+   ["5", null],
+   ["6", "부산"],
+   ["7", "인천"],
+   ["8", "제주"]
+  ]}
+ ],
+ "S03-12": [
+  {"sql": "SELECT emp_id, emp_name,\n       COALESCE(email, '없음') AS email_shown\nFROM   employees\nWHERE  dept_id IS NULL\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "email_shown"], "rows": [
+   ["8", "서이안", "없음"],
+   ["10", "임다온", "없음"]
+  ]}
+ ],
+ "S03-13": [
+  {"sql": "SELECT dept_id, location\nFROM   departments\nORDER  BY location, dept_id;", "columns": ["dept_id", "location"], "rows": [
+   ["60", null],
+   ["30", "대전"],
+   ["40", "부산"],
+   ["50", "부산"],
+   ["10", "서울"],
+   ["20", "서울"]
+  ]}
+ ]
+}}
