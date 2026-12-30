@@ -1,0 +1,59 @@
+{"unit": "T05", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+ "T05-01": [
+  {"sql": "SELECT * FROM students ORDER BY student_id;", "columns": ["student_id", "student_name", "email"], "rows": [
+   ["101", "김민수", "minsu@example.com"],
+   ["102", "이지은", "jieun@example.com"],
+   ["103", "박준호", "junho@example.com"]
+  ]}
+ ],
+ "T05-02": [
+  {"sql": "SELECT * FROM enrollments ORDER BY student_id, course_id;", "columns": ["student_id", "course_id"], "rows": [
+   ["101", "301"],
+   ["101", "302"],
+   ["102", "301"],
+   ["103", "303"]
+  ]}
+ ],
+ "T05-03": [
+  {"sql": "SELECT * FROM courses ORDER BY course_id;", "columns": ["course_id", "course_name", "instructor_id"], "rows": [
+   ["301", "Linux", "201"],
+   ["302", "Docker", "201"],
+   ["303", "Network", "202"]
+  ]}
+ ],
+ "T05-04": [
+  {"sql": "SELECT * FROM instructors ORDER BY instructor_id;", "columns": ["instructor_id", "instructor_name"], "rows": [
+   ["201", "최강사"],
+   ["202", "정강사"]
+  ]}
+ ],
+ "T05-05": [
+  {"sql": "SELECT TABLE_NAME, COLUMN_NAME,\n       REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME\nFROM   information_schema.KEY_COLUMN_USAGE\nWHERE  TABLE_SCHEMA = 'hacknyang_academy_lab'\n  AND  REFERENCED_TABLE_NAME IS NOT NULL\nORDER  BY TABLE_NAME, COLUMN_NAME;", "columns": ["TABLE_NAME", "COLUMN_NAME", "REFERENCED_TABLE_NAME", "REFERENCED_COLUMN_NAME"], "rows": [
+   ["courses", "instructor_id", "instructors", "instructor_id"],
+   ["enrollments", "course_id", "courses", "course_id"],
+   ["enrollments", "student_id", "students", "student_id"]
+  ]}
+ ],
+ "T05-06": [
+  {"sql": "SELECT customer_id, customer_name\nFROM   customers\nWHERE  customer_id IN (1, 2, 7)\nORDER  BY customer_id;", "columns": ["customer_id", "customer_name"], "rows": [
+   ["1", "푸른별상사"],
+   ["2", "달빛식품"],
+   ["7", "노을여행"]
+  ]}
+ ],
+ "T05-07": [
+  {"sql": "SELECT order_id, customer_id, amount\nFROM   orders\nWHERE  customer_id IN (1, 2, 7)\nORDER  BY customer_id, order_id;", "columns": ["order_id", "customer_id", "amount"], "rows": [
+   ["1001", "1", "1200000"],
+   ["1003", "1", "800000"],
+   ["1006", "1", "450000"],
+   ["1011", "1", "1500000"],
+   ["1002", "2", "350000"],
+   ["1008", "2", "350000"]
+  ]}
+ ],
+ "T05-08": [
+  {"sql": "CREATE TABLE employee_details (\n  detail_id INT PRIMARY KEY,\n  emp_id    INT NOT NULL UNIQUE,\n  phone     VARCHAR(20),\n  FOREIGN KEY (emp_id) REFERENCES employees (emp_id)\n);", "done": true},
+  {"sql": "INSERT INTO employee_details\nVALUES (1, 6, '02-0000-0006');", "changed": 1},
+  {"sql": "INSERT INTO employee_details\nVALUES (2, 6, '02-0000-0007');", "error": {"code": 1062, "message": "Duplicate entry '6' for key 'emp_id'"}}
+ ]
+}}

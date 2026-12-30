@@ -113,6 +113,41 @@ def fks(tables):
     return {(t["name"], c, to) for t in tables for c, to in t.get("fk", {}).items()}
 
 
+def test_the_relation_drawing_is_what_the_server_says():
+    t = table("T05", "T05-05")
+    at = [t["columns"].index(c) for c in ("TABLE_NAME", "COLUMN_NAME", "REFERENCED_TABLE_NAME")]
+    real = {tuple(r[k] for k in at) for r in t["rows"]}
+    three = next(s for s in block("T06", "norm")["stages"] if s["id"] == "3nf")
+    assert fks(block("T05", "erd")["tables"]) == fks(three["tables"]) == real
+    for i, tables in [("T05", block("T05", "erd")["tables"])] + [("T06", s["tables"]) for s in block("T06", "norm")["stages"]]:
+        names = [x["name"] for x in tables]
+        for x in tables:
+            cols = table(i, x["ex"])["columns"]
+            assert set(x["key"]) | set(x.get("fk", {})) <= set(cols)
+            keys = [tuple(r[cols.index(c)] for c in x["key"]) for r in table(i, x["ex"])["rows"]]
+            assert len(set(keys)) == len(keys), (x["name"], "the key does not tell the lines apart")
+            for c, to in x.get("fk", {}).items():
+                assert abs(names.index(to) - names.index(x["name"])) == 1, "a line is drawn only between neighbours"
+                other = tables[names.index(to)]
+                there = table(i, other["ex"])
+                col = there["columns"].index(other["key"][0])
+                assert {r[cols.index(c)] for r in table(i, x["ex"])["rows"]} <= {r[col] for r in there["rows"]}
+    # the lines of the drawing grow with the steps
+    assert [len(fks(s["tables"])) for s in block("T06", "norm")["stages"]] == [0, 0, 2, 3]
+
+
+@pytest.mark.parametrize("i,b", [("T05", b) for b in unit("T05")["blocks"] if b["type"] == "links"] + [("S05", d["chain"]) for d in walk(unit("S05")) if "chain" in d])
+def test_the_joined_lines_can_be_drawn(i, b):
+    assert len(b["on"]) == len(b["tables"]) - 1
+    for k, (x, y) in enumerate(b["on"]):
+        left, right = table(i, b["tables"][k]["ex"]), table(i, b["tables"][k + 1]["ex"])
+        a, c = [r[left["columns"].index(x)] for r in left["rows"]], [r[right["columns"].index(y)] for r in right["rows"]]
+        assert set(a) & set(c) and (k or set(c) <= set(a))
+        if len(b["tables"]) == 2:
+            assert set(a) - set(c), "one customer without an order is shown too"
+    assert all(set(t["show"]) <= set(table(i, t["ex"])["columns"]) for t in b["tables"])
+
+
 def test_the_eight_kinds_say_the_same_five_things():
     g = block("T07", "grid")["grid"]
     assert g["columns"] == ["종류", "담는 모양", "관계형과 다른 점", "장점", "제품과 쓰는 곳", "주의할 점"]

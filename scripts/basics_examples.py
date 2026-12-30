@@ -47,6 +47,21 @@ def join(kind, order, on="\nON     e.dept_id = d.dept_id"):
     return f"SELECT e.emp_id, e.emp_name, d.dept_id, d.dept_name\nFROM   employees AS e\n{kind} JOIN departments AS d{on}\nORDER  BY {order};"
 
 
+T05 = [
+    E("T05-01", "academy", S("SELECT * FROM students ORDER BY student_id;", rows=3)),
+    E("T05-02", "academy", S("SELECT * FROM enrollments ORDER BY student_id, course_id;", rows=4)),
+    E("T05-03", "academy", S("SELECT * FROM courses ORDER BY course_id;", rows=3)),
+    E("T05-04", "academy", S("SELECT * FROM instructors ORDER BY instructor_id;", rows=2)),
+    # what the drawing must say: the foreign keys as the server knows them
+    E("T05-05", "academy", S("SELECT TABLE_NAME, COLUMN_NAME,\n       REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME\nFROM   information_schema.KEY_COLUMN_USAGE\n"
+                             "WHERE  TABLE_SCHEMA = 'hacknyang_academy_lab'\n  AND  REFERENCED_TABLE_NAME IS NOT NULL\nORDER  BY TABLE_NAME, COLUMN_NAME;", rows=3)),
+    E("T05-06", "company", S("SELECT customer_id, customer_name\nFROM   customers\nWHERE  customer_id IN (1, 2, 7)\nORDER  BY customer_id;", rows=3)),
+    E("T05-07", "company", S("SELECT order_id, customer_id, amount\nFROM   orders\nWHERE  customer_id IN (1, 2, 7)\nORDER  BY customer_id, order_id;", rows=6)),
+    # 1:1 is a foreign key that may not repeat
+    E("T05-08", "company", "CREATE TABLE employee_details (\n  detail_id INT PRIMARY KEY,\n  emp_id    INT NOT NULL UNIQUE,\n  phone     VARCHAR(20),\n  FOREIGN KEY (emp_id) REFERENCES employees (emp_id)\n);",
+      "INSERT INTO employee_details\nVALUES (1, 6, '02-0000-0006');", S("INSERT INTO employee_details\nVALUES (2, 6, '02-0000-0007');", err=1062)),
+]
+
 T06 = [
     E("T06-01", "academy", S("SELECT * FROM class_sheet ORDER BY student_id;", rows=3)),
     E("T06-02", "academy", S("SELECT * FROM class_flat ORDER BY student_id, course_id;", rows=4)),
@@ -161,4 +176,4 @@ F = [
         "SELECT e.emp_id, d.dept_id FROM departments AS d LEFT JOIN employees AS e ON e.dept_id = d.dept_id;", rows=0)),
 ]
 
-EXAMPLES = T06 + S05 + F
+EXAMPLES = T05 + T06 + S05 + F
