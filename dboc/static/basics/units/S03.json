@@ -68,5 +68,5 @@
       "refs": ["mdb-null", "mdb-isnull", "mdb-coalesce", "mdb-and", "mdb-or", "mdb-not", "mdb-prec", "mdb-select"]
     }
   ],
-  "next": {"href": "#/basics/S05", "title": "SQL 05 JOIN", "line": "줄을 묶어 개수와 합을 구합니다."}
+  "next": {"href": "#/basics/S04", "title": "SQL 04 묶어서 세기", "line": "줄을 묶어 개수와 합을 구합니다."}
 }

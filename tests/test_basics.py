@@ -140,6 +140,25 @@ def test_every_clause_is_explained_where_it_first_appears():
     assert "별명" in dict(block("S05", "join")["reads"])["FROM employees AS e"]
 
 
+WORDS = """DISTINCT|LIKE|IN \\(|BETWEEN|LIMIT|OFFSET|IS NULL|IS NOT NULL|COALESCE|OR|DESC|COUNT\\(|SUM\\(|AVG\\(|MIN\\(|MAX\\(|GROUP_CONCAT\\(|EXISTS|NOT IN|WITH|UNION|START TRANSACTION|COMMIT|ROLLBACK|
+SAVEPOINT|SET SESSION|ALTER TABLE|DROP TABLE|TRUNCATE TABLE|CREATE INDEX|CREATE DATABASE|DROP DATABASE|DROP INDEX|SHOW INDEX|SHOW DATABASES|SHOW TABLES|SHOW CREATE TABLE|SHOW GRANTS|DESCRIBE|USE|EXPLAIN|ANALYZE|
+CREATE USER|DROP USER|IDENTIFIED BY|GRANT|REVOKE|PREPARE|EXECUTE|PRIMARY KEY|REFERENCES|UNIQUE|NOT NULL|DEFAULT|CHECK|AUTO_INCREMENT|ON DELETE|ON UPDATE|DECIMAL|BIGINT|TIMESTAMP|DATETIME|VARCHAR|TEXT|DATE""".replace("\n", "").split("|")
+
+
+def test_every_new_word_is_explained_in_the_sql_part():
+    """Finer than the clauses above: in PART 02 each keyword is said in the unit where it first stands in a statement."""
+    known = set()
+    for i in [u for u in WITH_SQL if u[0] == "S"]:
+        doc, ex = unit(i), results(i)["examples"]
+        said = " ; ".join(flat(x) for v in doc.get("reads", {}).values() for x, _ in v) + " ; ".join(x for b in doc["blocks"] for x, _ in b.get("reads", []))
+        for w in WORDS:
+            pat = re.compile(r"(?<![\w@'])" + w + (r"(?![\w'])" if w[-1] not in "(" else ""))
+            here = [k for k, steps in ex.items() for s in steps if pat.search(flat(s.get("sql", "") + s.get("sh", "")))]
+            if here and w not in known:
+                assert pat.search(said), f"{here[0]}: nobody explains {w}"
+                known.add(w)
+
+
 def test_exam_words_stand_beside_the_easy_words():
     for i in READY:
         text = (BASE / "units" / f"{i}.json").read_text("utf-8")
@@ -264,7 +283,8 @@ def test_result_files_have_one_shape(path):
                 assert not [c for r in s["rows"] for c in r if c == "NULL"], ex
                 assert all(c is None or isinstance(c, str) for r in s["rows"] for c in r), ex
                 if len(s["rows"]) > 1:
-                    assert re.search(r"ORDER\s+BY|EXPLAIN|SHOW|CHECKSUM TABLE", s["sql"]), (ex, "rows without ORDER BY")
+                    # `loose`: a lesson shows what happens without ORDER BY, and the page says that the order may differ
+                    assert re.search(r"ORDER\s+BY|EXPLAIN|SHOW|DESCRIBE|CHECKSUM TABLE", s["sql"]) or s.get("loose"), (ex, "rows without ORDER BY")
             if "error" in s:
                 assert isinstance(s["error"]["code"], int) and s["error"]["message"], ex
 
@@ -296,6 +316,38 @@ def test_join_results_are_what_the_two_tables_say():
         got = [(r[t["columns"].index("emp_id")], r[t["columns"].index("dept_id")]) for r in t["rows"]]
         assert len(got) == len(set(got)) and set(got) == want[k["id"]], k["id"]
     assert {k["id"]: len(want[k["id"]]) for k in b["kinds"]} == {"inner": 8, "left": 10, "right": 9, "cross": 60}
+
+
+def test_the_table_that_gets_smaller_is_cut_from_the_whole_table():
+    b = block("S02", "sift")
+    whole, key = table("S02", b["table"]["ex"]), b["table"]["key"]
+    lines = {r[whole["columns"].index(key)]: r for r in whole["rows"]}
+    size = []
+    for s in b["steps"]:
+        t = table("S02", s["ex"])
+        for r in t["rows"]:
+            assert r == [lines[r[t["columns"].index(key)]][whole["columns"].index(c)] for c in t["columns"]], s["id"]
+        size.append(len(t["rows"]) * len(t["columns"]))
+    assert size == sorted(size, reverse=True) and len(set(size)) == 4 and [s["id"] for s in b["steps"]] == ["all", "columns", "where", "order", "limit"]
+
+
+def test_the_steps_of_a_statement_are_in_order_and_add_up():
+    b = block("S04", "order")
+    assert [s["label"].split(" ", 1)[1] for s in b["stages"]] == ["FROM·JOIN", "WHERE", "GROUP BY", "HAVING", "SELECT", "DISTINCT", "ORDER BY", "LIMIT"]
+    whole = table("S04", b["whole"])
+    assert table("S04", b["stages"][-1]["ex"]) == whole and "옵티마이저" in b["after"][0]
+    for s in b["stages"]:
+        assert not s.get("word") or any(ln.startswith(s["word"]) for ln in whole["sql"].split("\n")), s["id"]
+    rows = {s["id"]: table("S04", s["ex"])["rows"] for s in b["stages"]}
+    kept = [r for r in rows["from"] if r[3] != "취소"]
+    assert rows["where"] == kept
+    groups = {}
+    for r in kept:
+        groups.setdefault(r[1], []).append(r)
+    want = [[c, ", ".join(x[0] for x in g), str(len(g)), str(sum(int(x[2]) for x in g))] for c, g in sorted(groups.items())]
+    assert rows["group"] == want and rows["having"] == [w for w in want if int(w[2]) >= 2]
+    assert rows["select"] == [[c, n, s] for c, _, n, s in rows["having"]] == rows["distinct"]
+    assert rows["order"] == sorted(rows["select"], key=lambda r: -int(r[2])) and rows["limit"] == rows["order"][:3]
 
 
 # ---------- sources ----------
