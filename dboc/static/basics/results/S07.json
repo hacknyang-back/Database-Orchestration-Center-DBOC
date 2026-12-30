@@ -1,4 +1,6 @@
-{"unit": "S07", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+{"unit": "S07", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["S07-01", "S07-02", "S07-03", "S07-04", "S07-05", "S07-06", "S07-07", "S07-08", "S07-09", "S07-10", "S07-11", "S07-12", "S07-13", "S07-14", "S07-15"]},
+ "examples": {
  "S07-01": [
   {"sql": "INSERT INTO orders\n  (order_id, customer_id, order_date, amount)\nVALUES (1013, 7, '2026-12-28', 500000);", "changed": 1},
   {"sql": "SELECT customer_id, status, note\nFROM   orders WHERE order_id = 1013;", "columns": ["customer_id", "status", "note"], "rows": [

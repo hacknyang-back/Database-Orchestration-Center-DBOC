@@ -122,7 +122,7 @@
             {"name": "instructors", "ex": "T06-13", "key": ["instructor_id"], "deps": [{"from": "instructor_id", "to": ["instructor_name"], "kind": "full"}]}
           ],
           "solved": ["강사명을 한 번만 적습니다. 과목이 없는 강사도 적을 수 있습니다.", "위에서 본 문제 셋이 모두 풀렸습니다."],
-          "left": ["한눈에 보려면 관계의 선을 따라 표를 다시 이어야 합니다. 그 방법이 JOIN입니다."]
+          "left": ["한눈에 보려면 관계의 선을 따라 표를 다시 이어야 합니다. 그 방법이 JOIN이고, SQL 05에서 배웁니다."]
         }
       ]
     },

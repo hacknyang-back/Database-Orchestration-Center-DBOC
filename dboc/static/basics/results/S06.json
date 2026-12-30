@@ -1,4 +1,6 @@
-{"unit": "S06", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+{"unit": "S06", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["S06-01", "S06-02", "S06-03", "S06-04", "S06-05", "S06-06", "S06-07", "S06-08", "S06-09", "S06-10", "S06-11", "S06-12", "S06-13", "S06-14", "S06-15", "S06-16", "S06-17"]},
+ "examples": {
  "S06-01": [
   {"sql": "SELECT AVG(salary)\nFROM   employees;", "columns": ["AVG(salary)"], "rows": [
    ["4420000.0000"]

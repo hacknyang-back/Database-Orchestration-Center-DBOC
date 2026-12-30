@@ -440,11 +440,25 @@ def test_accounts_backup_and_what_is_left_after_a_deletion():
     # who signs in stands in the results, and every account an example leaves behind is one the runner removes
     assert {s["user"] for steps in ex.values() for s in steps if "user" in s} == {"lab_reader", "lab_app", "lab_hr"}
     fate = next(b for b in doc["blocks"] if b["type"] == "fate")
-    assert [s["left"] for s in fate["steps"]] == [[12, 12, 12], [0, 12, 12], [0, 0, 12], [12, 12, 12]]
+    assert [s["left"] for s in fate["steps"]] == [[12, 12, 12], [12, 0, 12], [12, 0, 0], [12, 12, 12]] and [p["name"] for p in fate["places"]][1:] == ["Primary", "Replica"]
     assert "위의 실습과 같게" in fate["lead"] and "설명을 위한 그림" in fate["lead"]
     grids = {t["label"]: t["grid"]["rows"] for b in doc["blocks"] if b["type"] == "tabs" for t in b["tabs"] if "grid" in t}
     assert [r[0] for r in grids["여섯 가지 상황"]] == ["프로세스 종료", "서버 장애", "저장장치 장애", "실수로 삭제", "잘못된 UPDATE", "네트워크 장애"]
     assert [r[0] for r in grids["여덟 가지 낱말"]] == ["Backup", "Restore", "Replication", "Failover", "Galera", "ProxySQL", "RPO", "RTO"]
+
+
+def test_a_student_is_told_which_database_an_example_is_typed_in():
+    """The review before 1.5.0 typed the course in order: the first SQL failed, because nothing said which of the two databases it needs."""
+    for i in WITH_SQL:
+        doc = results(i)
+        assert sorted(x for ids in doc["use"].values() for x in ids) == sorted(doc["examples"]), i
+        assert set(doc["use"]) <= {"hacknyang_company_lab", "hacknyang_academy_lab"}, i
+    js = (STATIC / "basics.js").read_text("utf-8")
+    assert js.count("${dbHTML(id)}") == 2 and "처음 자료에서</b> 돌렸습니다" in js
+    says = {f["name"]: f["does"] for f in json.loads((STATIC / "basics" / "index.json").read_text("utf-8"))["lab"]["files"]}
+    assert "이론 01, 03~06" in says["academy.sql"] and "이론 03~05" in says["company.sql"]
+    assert {i for i in WITH_SQL if "hacknyang_academy_lab" in results(i)["use"]} == {"T01", "T03", "T04", "T05", "T06", "S08"}
+    assert {i for i in WITH_SQL if i[0] == "T" and "hacknyang_company_lab" in results(i)["use"]} == {"T03", "T04", "T05"}
 
 
 # ---------- sources ----------

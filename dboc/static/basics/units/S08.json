@@ -123,7 +123,8 @@
           "left": {"title": "ON DELETE: 지울 때", "ex": "S08-12", "fold": [0, 1, 2, 3]},
           "right": {"title": "ON UPDATE: 번호를 고칠 때", "ex": "S08-13", "fold": [0, 1, 2, 3]}
         }
-      ]
+      ],
+      "after": ["여기 여섯 개를 차례로 해 볼 때는 하나가 끝날 때마다 `DROP TABLE members, teams;`로 지우고 표부터 다시 만듭니다. 앞의 외래 키가 남아 있으면 결과가 달라집니다."]
     },
     {
       "type": "mistake",

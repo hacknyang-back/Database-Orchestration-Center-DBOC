@@ -1,4 +1,6 @@
-{"unit": "T05", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+{"unit": "T05", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["T05-06", "T05-07", "T05-08"], "hacknyang_academy_lab": ["T05-01", "T05-02", "T05-03", "T05-04", "T05-05"]},
+ "examples": {
  "T05-01": [
   {"sql": "SELECT * FROM students ORDER BY student_id;", "columns": ["student_id", "student_name", "email"], "rows": [
    ["101", "김민수", "minsu@example.com"],

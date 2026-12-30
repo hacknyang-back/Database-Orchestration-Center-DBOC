@@ -1,4 +1,6 @@
-{"unit": "S08", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+{"unit": "S08", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["S08-01", "S08-02", "S08-03", "S08-06", "S08-07", "S08-08", "S08-09", "S08-10", "S08-11", "S08-12", "S08-13", "S08-14", "S08-15", "S08-16", "S08-17", "S08-19", "S08-20"], "hacknyang_academy_lab": ["S08-04", "S08-05", "S08-18"]},
+ "examples": {
  "S08-01": [
   {"sql": "CREATE TABLE products (\n  product_id    INT           AUTO_INCREMENT PRIMARY KEY,\n  product_name  VARCHAR(20)   NOT NULL UNIQUE,\n  price         DECIMAL(10,2) NOT NULL CHECK (price >= 0),\n  status        VARCHAR(10)   NOT NULL DEFAULT '판매',\n  made_on       DATE,\n  created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP\n);", "done": true},
   {"sql": "INSERT INTO products (product_name, price)\nVALUES ('키보드', 45000), ('마우스', 19900.5);", "changed": 2},

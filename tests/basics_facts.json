@@ -1,4 +1,6 @@
-{"unit": "F", "server": "MariaDB 11.8.10", "made": "2026-12-31", "examples": {
+{"unit": "F", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["F-01", "F-02", "F-03", "F-04", "F-05", "F-08", "F-09", "F-13", "F-16"], "hacknyang_academy_lab": ["F-15"]},
+ "examples": {
  "F-01": [
   {"sql": "SELECT @@sql_mode;", "columns": ["@@sql_mode"], "rows": [
    ["STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION"]

@@ -1,4 +1,6 @@
-{"unit": "T06", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+{"unit": "T06", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_academy_lab": ["T06-01", "T06-02", "T06-03", "T06-04", "T06-05", "T06-06", "T06-07", "T06-08", "T06-09", "T06-10", "T06-11", "T06-12", "T06-13", "T06-14", "T06-15", "T06-16"]},
+ "examples": {
  "T06-01": [
   {"sql": "SELECT * FROM class_sheet ORDER BY student_id;", "columns": ["student_id", "student_name", "email", "course_ids", "course_names", "instructor_ids", "instructor_names"], "rows": [
    ["101", "김민수", "minsu@example.com", "301, 302", "Linux, Docker", "201, 201", "최강사, 최강사"],

@@ -82,7 +82,7 @@ function viewUnit(v, part, unit, doc, res, at) {
   RES = res; DOC = doc;
   const kind = part.id === "T" ? "이론" : "SQL", all = ready(), before = all[all.indexOf(unit) - 1];
   v.innerHTML = `${X.page(`<span class="b-part">${kind} ${e(unit.no)}</span> ${e(unit.title)}`, `<b>마치면</b> ${fmt(doc.goal)}`, `${before ? `<a class="btn ghost" href="#/basics/${before.id}" title="${e(named(before))}">← 이전 단원</a>` : ""}<a class="btn ghost" href="#/basics">목차</a><a class="btn ghost" href="#/basics/lab">실습 준비</a>`)}
-    ${res ? `<p class="b-ran" role="note"><b>미리 돌린 결과</b><span>이 화면의 SQL 결과와 오류는 ${e(res.made)}에 ${e(res.server)} 기본 설정에서 돌려 저장한 것입니다. 지금 실행한 것이 아니고, 등록된 서버와도 관계없습니다.</span><span class="b-hint">화면보다 넓은 표와 그림은 옆으로 밀어서 봅니다.</span></p>` : ""}
+    ${res ? `<p class="b-ran" role="note"><b>미리 돌린 결과</b><span>이 화면의 SQL 결과와 오류는 ${e(res.made)}에 ${e(res.server)} 기본 설정에서 돌려 저장한 것입니다. 지금 실행한 것이 아니고, 등록된 서버와도 관계없습니다.</span><span><b>따라 칠 때</b> ${Object.keys(res.use).length > 1 ? "예제 위에 적힌 데이터베이스를 먼저 고릅니다." : `<code>USE ${e(Object.keys(res.use)[0])};</code> 뒤에 칩니다.`} 예제는 저마다 <b>처음 자료에서</b> 돌렸습니다. 앞에서 자료나 표를 바꿨으면 먼저 <a href="#/basics/lab">처음부터 다시 하기</a>로 돌립니다.</span><span class="b-hint">화면보다 넓은 표와 그림은 옆으로 밀어서 봅니다.</span></p>` : ""}
     <div class="b-unit">${doc.blocks.map((b, i) => `<div class="b-block${b.half ? " half" : ""}" data-block="${i}"${b.page ? ` data-page="${e(b.page)}"` : ""}>${BLOCK[b.type](b)}</div>${doc.pages && !i ? `<div class="b-pages">${seg("이 단원의 두 부분", doc.pages, 0)}</div>` : ""}`).join("")}</div>${doc.pages ? `<nav class="b-next" aria-label="다음 할 일" data-part><span>다음 할 일</span><button type="button" class="btn primary">${e(doc.pages[1].label)} →</button><span class="muted">이 단원의 나머지 반입니다.</span></nav>` : ""}${nextBox(doc.next)}`;
   doc.blocks.forEach((b, i) => { const el = v.querySelector(`[data-block="${i}"]`); if (LIVE[b.type]) LIVE[b.type](el, b, at); });
   if (doc.pages) {       // a long unit in two parts: one is shown at a time. An address that names a step opens the part the step is in
@@ -140,6 +140,8 @@ function readsHTML(list, sql) {
   return own.length ? `<dl class="b-reads" aria-label="구절마다 하는 일">${own.map(([code, says]) => `<div><dt>${e(code)}</dt><dd>${fmt(says)}</dd></div>`).join("")}</dl>` : "";
 }
 /* one example: each statement with its own result right under it; `fold` hides the steps that only prepare */
+/* a unit that uses both databases says above each example which one it is */
+const dbHTML = (id) => (Object.keys(RES.use).length > 1 ? `<p class="b-by"><code>USE ${e(Object.keys(RES.use).find((db) => RES.use[db].includes(id)))};</code> 뒤에</p>` : "");
 /* `pick`: only these statements of the example, the rest stands somewhere else on the page */
 function exHTML(id, fold = [], inner = false, pick = null) {
   const steps = RES.examples[id], all = DOC.reads?.[id] || [], said = new Set();       // a part that comes again is not said again
@@ -151,7 +153,7 @@ function exHTML(id, fold = [], inner = false, pick = null) {
     const box = codeHTML(code, inner, didHTML(st)), body = `${by ? `<p class="b-by">${e(by)}</p>` : ""}${says ? `<div class="b-said">${box}${says}</div>` : box}${outHTML(st)}`;
     return [fold.includes(i), body];
   }).filter((_, i) => !pick || pick.includes(i));
-  return `<div class="b-ex" data-ex="${e(id)}">${prep(shown.filter((x) => x[0]).map((x) => x[1]))}${shown.filter((x) => !x[0]).map((x) => x[1]).join("")}</div>`;
+  return `<div class="b-ex" data-ex="${e(id)}">${dbHTML(id)}${prep(shown.filter((x) => x[0]).map((x) => x[1]))}${shown.filter((x) => !x[0]).map((x) => x[1]).join("")}</div>`;
 }
 /* one listener for every copy button, those drawn later too */
 function bindCopy(v) {
@@ -172,7 +174,7 @@ const answer = (body) => `<details class="b-ans"><summary>정답 보기</summary
 
 const BLOCK = {
   text: (b) => panel(b.title, `<div class="b-prose">${paras(b.body)}</div>${b.ex ? rowsHTML(RES.examples[b.ex][0], { labels: true }) : ""}`),
-  tabs: (b) => panel(b.title, `${b.lead ? `<p>${fmt(b.lead)}</p>` : ""}<div data-live></div>`),
+  tabs: (b) => panel(b.title, `${b.lead ? `<p>${fmt(b.lead)}</p>` : ""}<div data-live></div>${paras(b.after)}`),
   norm: (b) => panel(b.title, `<div class="b-rules"><h3>${e(b.rules.title)}</h3><ul>${b.rules.items.map(([r, w]) => `<li><b>${e(r)}</b><span class="muted">${e(w)}</span></li>`).join("")}</ul><p>${fmt(b.rules.note)}</p></div><div data-live></div>`),
   join: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
   sift: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
@@ -201,7 +203,7 @@ const BLOCK = {
 };
 /* a table of words: on a phone each line becomes a small card, so nothing has to be pushed sideways */
 const gridHTML = (g) => `<div class="tablewrap b-res" tabindex="0" role="group" aria-label="설명 표"><table class="x-tbl b-words"><thead><tr>${g.columns.map((c) => `<th scope="col">${e(c)}</th>`).join("")}</tr></thead><tbody>${g.rows.map((r) => `<tr>${r.map((x, i) => `<td data-h="${e(g.columns[i])}"><div>${fmt(x)}</div></td>`).join("")}</tr>`).join("")}</tbody></table></div>${g.note ? `<p class="b-n">${e(g.note)}</p>` : ""}`;
-const sqlFold = (ids) => `<details class="b-prep"><summary>${ids.length > 1 ? "이 표들을" : "이 표를"} 뽑은 SQL</summary><div class="b-sqls">${ids.map((id) => { const { sql } = RES.examples[id][0]; return `<div>${codeHTML(sql)}${readsHTML(DOC.reads?.[id], sql)}</div>`; }).join("")}</div></details>`;
+const sqlFold = (ids) => `<details class="b-prep"><summary>${ids.length > 1 ? "이 표들을" : "이 표를"} 뽑은 SQL</summary><div class="b-sqls">${ids.map((id) => { const { sql } = RES.examples[id][0]; return `<div>${dbHTML(id)}${codeHTML(sql)}${readsHTML(DOC.reads?.[id], sql)}</div>`; }).join("")}</div></details>`;
 /* where each statement comes from: only pages that were opened and read. The papers stand in one last line, "처음 나온 곳" */
 function refsHTML({ refs, first = [] }) {
   const link = (r) => `<a href="${e(r.url)}" target="_blank" rel="noopener noreferrer">${e(r.t)}</a>`;
@@ -342,9 +344,9 @@ function siftHTML(b, s) {
 function orderHTML(b, s, i) {
   const now = RES.examples[s.ex][0], was = i ? RES.examples[b.stages[i - 1].ex][0] : null, lines = RES.examples[b.whole][0].sql.split("\n");
   let step = 0; const nums = lines.map((l) => { const k = b.stages.findIndex((x) => x.word && l.startsWith(x.word)); if (k >= 0) step = k; return [k >= 0, step]; });
-  const same = was && was.columns.join() === now.columns.join(), keys = new Set(now.rows.map((r) => r[0])), rows = same && was.rows.length > now.rows.length ? was.rows : now.rows;
+  const kind = (x, st) => (x.group ? `묶음 ${st.rows.length}개` : `${st.rows.length}줄`), same = was && was.columns.join() === now.columns.join(), keys = new Set(now.rows.map((r) => r[0])), rows = same && was.rows.length > now.rows.length ? was.rows : now.rows;
   return `<p>${fmt(s.says)}</p><div class="b-two b-orderrow"><div><ol class="b-lines" aria-label="쓰는 순서와 처리되는 순서">${lines.map((l, k) => { const [first, n] = nums[k]; return `<li class="${n === i ? "now" : n < i ? "done" : "wait"}"><span>${first ? `<b class="b-count">${n + 1}</b>` : ""}</span><code>${e(l)}</code>${n === i && first ? `<span class="b-here">◀ 지금</span>` : ""}</li>`; }).join("")}</ol>${paras(b.after)}</div>
-    <div><div class="b-sum"><div class="eq"><b>남은 ${s.group ? "묶음" : "줄"}</b> ${was && was.rows.length !== now.rows.length ? `${was.rows.length} → ` : ""}${now.rows.length}</div></div><div class="tablewrap b-res" tabindex="0" role="group" aria-label="이 단계에 남은 줄"><table class="x-tbl"><thead><tr>${now.columns.map((c) => `<th scope="col">${e(c)}</th>`).join("")}</tr></thead>
+    <div><div class="b-sum"><div class="eq"><b>남은 것</b> ${was && was.rows.length !== now.rows.length ? `${kind(b.stages[i - 1], was)} → ` : ""}${kind(s, now)}</div></div><div class="tablewrap b-res" tabindex="0" role="group" aria-label="이 단계에 남은 줄"><table class="x-tbl"><thead><tr>${now.columns.map((c) => `<th scope="col">${e(c)}</th>`).join("")}</tr></thead>
       <tbody>${rows.map((r) => `<tr>${r.map((x, k) => `<td${keys.has(r[0]) ? "" : ` class="off"`}>${cell(x)}${!k && !keys.has(r[0]) ? `<span class="b-mark">빠짐</span>` : ""}</td>`).join("")}</tr>`).join("")}</tbody></table></div></div></div>`;
 }
 
@@ -362,7 +364,7 @@ function duoHTML(s, on) {
   return `<p>${fmt(s.says)}</p><div class="b-go"><button type="button" class="small-btn" data-go="-1"${on === 1 ? " disabled" : ""}>← 앞 단계</button><b aria-live="polite">${on} / ${steps.length}</b><button type="button" class="small-btn" data-go="1"${on === steps.length ? " disabled" : ""}>다음 단계 →</button><span>${fmt(now.says)}</span></div>
     <div class="b-sum"><div><b>격리 수준</b> ${e(s.level)}</div><div><b>확정된 급여</b> ${e(seen.saved)}</div><div><b>A가 본 값</b> ${e(seen.A || "아직 안 봄")}</div><div><b>B가 본 값</b> ${e(seen.B || "아직 안 봄")}</div><div class="eq"><b>잠금</b> ${e(seen.lock || "없음")}</div></div>
     <ol class="b-duo">${steps.slice(0, on).map((st, i) => { const n = i + 1, wait = n === waits && on < over;
-      return `<li class="${st.who === "B" ? "two" : "one"}${n === on ? " now" : ""}"><div><h3><span class="b-count">${n}</span>세션 ${st.who}${n === waits && !wait && over > waits ? ` <span class="muted small">${over}단계 뒤에 끝남</span>` : ""}</h3>
+      return `<li class="${st.who === "B" ? "two" : "one"}${n === on ? " now" : ""}"><div><h3><span class="b-count">${n}</span>세션 ${st.who}${n === waits && !wait && over > waits ? ` <span class="muted small">${over}번 단계에서 끝남</span>` : ""}</h3>
         ${codeHTML(st.sql, false, wait ? `<p class="b-did wait"><i aria-hidden="true">…</i> 기다리는 중</p>` : didHTML(st))}${readsHTML(DOC.reads?.[s.ex], st.sql)}${wait || !st.rows ? (st.error && !wait ? outHTML(st) : "") : `<p class="b-one"><span class="muted">결과</span> ${e(st.columns[0])} <b>${e(st.rows[0][0])}</b></p>`}</div></li>`; }).join("")}</ol>`;
 }
 

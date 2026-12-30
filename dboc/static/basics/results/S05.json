@@ -1,4 +1,6 @@
-{"unit": "S05", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+{"unit": "S05", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["S05-01", "S05-02", "S05-03", "S05-04", "S05-05", "S05-06", "S05-07", "S05-08", "S05-09", "S05-10", "S05-11", "S05-12", "S05-13", "S05-14", "S05-15", "S05-16", "S05-17", "S05-18", "S05-19"]},
+ "examples": {
  "S05-01": [
   {"sql": "SELECT emp_id, emp_name, dept_id\nFROM   employees\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "dept_id"], "rows": [
    ["1", "한지우", "10"],

@@ -1,4 +1,6 @@
-{"unit": "S03", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+{"unit": "S03", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["S03-01", "S03-02", "S03-03", "S03-04", "S03-05", "S03-06", "S03-07", "S03-08", "S03-09", "S03-10", "S03-11", "S03-12", "S03-13"]},
+ "examples": {
  "S03-01": [
   {"sql": "SELECT customer_id, customer_name, city, email\nFROM   customers\nORDER  BY customer_id;", "columns": ["customer_id", "customer_name", "city", "email"], "rows": [
    ["1", "푸른별상사", "서울", "blue@example.com"],

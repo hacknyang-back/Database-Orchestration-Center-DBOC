@@ -1,4 +1,4 @@
--- HackNyang DB 기초: 교육기관 연습 자료 (이론 03~06, SQL 08)
+-- HackNyang DB 기초: 교육기관 연습 자료 (이론 01, 03~06, SQL 08의 일부)
 --
 -- 하는 일      hacknyang_academy_lab 데이터베이스를 새로 만들고 표와 줄을 넣습니다.
 --              students, instructors, courses, enrollments: 나눠 놓은 네 표

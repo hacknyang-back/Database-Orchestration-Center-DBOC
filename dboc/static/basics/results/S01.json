@@ -1,4 +1,6 @@
-{"unit": "S01", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+{"unit": "S01", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["S01-01", "S01-02", "S01-03", "S01-04", "S01-05", "S01-06", "S01-07", "S01-08", "S01-09", "S01-10", "S01-11"]},
+ "examples": {
  "S01-01": [
   {"sql": "SHOW DATABASES;", "columns": ["Database"], "rows": [
    ["hacknyang_academy_lab"],

@@ -1,4 +1,6 @@
-{"unit": "S09", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+{"unit": "S09", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["S09-01", "S09-02", "S09-03", "S09-04", "S09-05", "S09-06", "S09-07", "S09-08", "S09-09", "S09-10", "S09-11", "S09-12", "S09-13", "S09-14", "S09-15"]},
+ "examples": {
  "S09-01": [
   {"sql": "SELECT emp_id, emp_name, dept_id\nFROM   employees\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "dept_id"], "rows": [
    ["1", "한지우", "10"],
@@ -17,7 +19,7 @@
   {"sql": "EXPLAIN\nSELECT COUNT(*), SUM(amount)\nFROM   index_lab\nWHERE  city = 'c1';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
    ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "100000", "Using where"]
   ]},
-  {"sql": "SELECT COUNT(*), SUM(amount)\nFROM   index_lab\nWHERE  city = 'c1';", "columns": ["COUNT(*)", "SUM(amount)"], "ms": ["16.8", "10.9", "11.2", "11.0", "11.3", "11.2", "11.1"], "rows": [
+  {"sql": "SELECT COUNT(*), SUM(amount)\nFROM   index_lab\nWHERE  city = 'c1';", "columns": ["COUNT(*)", "SUM(amount)"], "ms": ["10.5", "10.6", "10.3", "10.6", "11.1", "11.0", "11.4"], "rows": [
    ["1000", "439850000"]
   ]}
  ],
@@ -26,7 +28,7 @@
   {"sql": "EXPLAIN\nSELECT COUNT(*), SUM(amount)\nFROM   index_lab\nWHERE  city = 'c1';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
    ["1", "SIMPLE", "index_lab", "ref", "ix_city", "ix_city", "42", "const", "1000", "Using index condition"]
   ]},
-  {"sql": "SELECT COUNT(*), SUM(amount)\nFROM   index_lab\nWHERE  city = 'c1';", "columns": ["COUNT(*)", "SUM(amount)"], "ms": ["1.4", "2.4", "1.9", "1.6", "1.8", "2.9", "2.0"], "rows": [
+  {"sql": "SELECT COUNT(*), SUM(amount)\nFROM   index_lab\nWHERE  city = 'c1';", "columns": ["COUNT(*)", "SUM(amount)"], "ms": ["1.7", "1.9", "1.8", "1.6", "2.0", "1.6", "1.3"], "rows": [
    ["1000", "439850000"]
   ]}
  ],
@@ -39,14 +41,14 @@
  "S09-05": [
   {"sql": "CREATE INDEX ix_date_amount\nON index_lab (order_date, amount);", "done": true},
   {"sql": "EXPLAIN\nSELECT *\nFROM   index_lab\nWHERE  amount = 1000;", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
-   ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "100152", "Using where"]
+   ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "97636", "Using where"]
   ]}
  ],
  "S09-06": [
   {"sql": "CREATE INDEX ix_city\nON index_lab (city);", "done": true},
   {"sql": "SHOW INDEX FROM index_lab;", "columns": ["Table", "Non_unique", "Key_name", "Seq_in_index", "Column_name", "Collation", "Cardinality", "Sub_part", "Packed", "Null", "Index_type", "Comment", "Index_comment", "Ignored"], "vary": ["Cardinality"], "rows": [
    ["index_lab", "0", "PRIMARY", "1", "id", "A", "100152", null, null, "", "BTREE", "", "", "NO"],
-   ["index_lab", "1", "ix_city", "1", "city", "A", "99", null, null, "", "BTREE", "", "", "NO"]
+   ["index_lab", "1", "ix_city", "1", "city", "A", "95", null, null, "", "BTREE", "", "", "NO"]
   ]}
  ],
  "S09-07": [
@@ -75,13 +77,13 @@
  "S09-09": [
   {"sql": "CREATE INDEX ix_city\nON index_lab (city);", "done": true},
   {"sql": "EXPLAIN\nSELECT *\nFROM   index_lab\nWHERE  city <> 'c1';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
-   ["1", "SIMPLE", "index_lab", "ALL", "ix_city", null, null, null, "97636", "Using where"]
+   ["1", "SIMPLE", "index_lab", "ALL", "ix_city", null, null, null, "100152", "Using where"]
   ]}
  ],
  "S09-10": [
   {"sql": "CREATE INDEX ix_city\nON index_lab (city);", "done": true},
   {"sql": "EXPLAIN\nSELECT *\nFROM   index_lab\nWHERE  city LIKE '%10';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
-   ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "100152", "Using where"]
+   ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "97636", "Using where"]
   ]}
  ],
  "S09-11": [
@@ -102,11 +104,11 @@
   ]}
  ],
  "S09-14": [
-  {"sql": "SELECT emp_id, emp_name\nFROM   employees\nWHERE  dept_id = 20\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name"], "ms": ["0.5", "0.4", "0.3", "0.3", "1.0", "0.6", "0.5"], "rows": [
+  {"sql": "SELECT emp_id, emp_name\nFROM   employees\nWHERE  dept_id = 20\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name"], "ms": ["0.6", "0.4", "0.5", "0.7", "0.6", "0.8", "1.2"], "rows": [
    ["2", "오세린"],
    ["5", "문가온"]
   ]},
-  {"sql": "SELECT emp_id, emp_name\nFROM   employees IGNORE INDEX (fk_emp_dept)\nWHERE  dept_id = 20\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name"], "ms": ["0.4", "0.4", "0.3", "0.4", "0.4", "0.9", "0.3"], "rows": [
+  {"sql": "SELECT emp_id, emp_name\nFROM   employees IGNORE INDEX (fk_emp_dept)\nWHERE  dept_id = 20\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name"], "ms": ["1.0", "0.4", "2.8", "0.6", "0.4", "1.3", "0.4"], "rows": [
    ["2", "오세린"],
    ["5", "문가온"]
   ]}

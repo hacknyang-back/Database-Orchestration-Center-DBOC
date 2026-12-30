@@ -1,4 +1,6 @@
-{"unit": "T03", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+{"unit": "T03", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["T03-01", "T03-02"], "hacknyang_academy_lab": ["T03-03"]},
+ "examples": {
  "T03-01": [
   {"sql": "SELECT emp_id, emp_name, dept_id, email\nFROM   employees\nWHERE  emp_id >= 6\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "dept_id", "email"], "rows": [
    ["6", "윤태오", "30", "taeo.yoon@example.com"],

@@ -1,4 +1,6 @@
-{"unit": "S04", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+{"unit": "S04", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["S04-01", "S04-02", "S04-03", "S04-04", "S04-05", "S04-06", "S04-07", "S04-08", "S04-09", "S04-10", "S04-11", "S04-12", "S04-13", "S04-14", "S04-15", "S04-16", "S04-17"]},
+ "examples": {
  "S04-01": [
   {"sql": "SELECT COUNT(*), COUNT(note),\n       COUNT(DISTINCT customer_id)\nFROM   orders;", "columns": ["COUNT(*)", "COUNT(note)", "COUNT(DISTINCT customer_id)"], "rows": [
    ["12", "4", "6"]

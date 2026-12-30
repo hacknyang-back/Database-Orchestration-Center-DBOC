@@ -274,7 +274,7 @@ def dump(doc):
     """One line per step and per result line, so that a change can be read in a diff."""
     def flat(v):
         return json.dumps(v, ensure_ascii=False)
-    out = [f'{{"unit": {flat(doc["unit"])}, "server": {flat(doc["server"])}, "made": {flat(doc["made"])}, "examples": {{']
+    out = [f'{{"unit": {flat(doc["unit"])}, "server": {flat(doc["server"])}, "made": {flat(doc["made"])},', f' "use": {flat(doc.get("use", {}))},', ' "examples": {']
     for n, (key, steps) in enumerate(doc["examples"].items()):
         out.append(f' {flat(key)}: [')
         for m, st in enumerate(steps):
@@ -347,7 +347,9 @@ def main():
     for unit, examples in units.items():
         p = path_of(unit)
         old = json.loads(p.read_text()) if p.exists() else None
-        doc = {"unit": unit, "server": f"MariaDB {version}", "made": old["made"] if old else datetime.date.today().isoformat(), "examples": examples}
+        doc = {"unit": unit, "server": f"MariaDB {version}", "made": old["made"] if old else datetime.date.today().isoformat(),
+               # which database an example is typed in: the pages say it
+               "use": {db: ids for db in DBS.values() if (ids := [x["id"] for x in EXAMPLES if x["unit"] == unit and DBS[x["db"]] == db])}, "examples": examples}
         same = old is not None and dump(masked(doc)) == dump(masked(old)) and p.read_text() == dump(old)
         if a.do == "make" and not same and not bad:
             doc["made"] = datetime.date.today().isoformat()
