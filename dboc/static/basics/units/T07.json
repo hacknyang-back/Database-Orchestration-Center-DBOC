@@ -33,7 +33,7 @@
             "뜻을 나타낸 숫자 묶음",
             "같은 값이 아니라 **가까운** 것을 찾습니다.",
             "낱말이 달라도 뜻이 비슷하면 찾습니다.",
-            "Qdrant, MariaDB의 VECTOR. AI 검색, RAG(찾은 글을 AI에 함께 주기)",
+            "Milvus, Qdrant, MariaDB의 VECTOR. AI 검색, RAG(찾은 글을 AI에 함께 주기)",
             "빨리 찾는 대신 가장 가까운 것을 놓칠 수 있습니다."
           ],
           [
@@ -41,7 +41,7 @@
             "여러 서버에 나누고 복제한 표",
             "SQL은 같고, 저장이 여러 서버에 퍼집니다.",
             "서버를 늘려 확장하고, 하나가 멈춰도 이어집니다.",
-            "CockroachDB, Google Spanner. 여러 지역의 서비스",
+            "TiDB(MySQL과 같은 방식으로 접속), CockroachDB, Google Spanner. 여러 지역의 서비스",
             "서버끼리 맞추는 시간이 들고 운영할 것이 늘어납니다."
           ]
         ]
@@ -69,7 +69,7 @@
         }
       ]
     },
-    {"type": "more", "items": [], "refs": ["ms-models", "mongo-nosql", "aws-nosql", "redis", "neo4j", "cassandra", "influx", "qdrant", "crdb", "mdb-vector", "mdb-json"]}
+    {"type": "more", "items": [], "refs": ["ms-models", "mongo-nosql", "aws-nosql", "redis", "neo4j", "cassandra", "influx", "milvus", "qdrant", "tidb", "crdb", "mdb-vector", "mdb-json"]}
   ],
   "next": {"href": "#/basics/S05", "title": "SQL 05 JOIN", "line": "이론은 끝났습니다. 나눈 표를 다시 함께 보는 법을 배웁니다."}
 }

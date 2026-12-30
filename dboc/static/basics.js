@@ -66,10 +66,11 @@ function viewLab(v) {
   v.innerHTML = `${X.page("실습 준비", "SQL은 이 화면이 아니라 직접 띄운 연습용 MariaDB에서 칩니다.", `<a class="btn ghost" href="#/basics">목차</a>`)}
     <div class="callout bad"><b>일하는 서버(운영 DB)에서 하지 마세요.</b> 지워도 되는 연습용 MariaDB를 따로 띄워서 하세요. 이 과정의 SQL에는 자료를 고치고 지우는 문장이 있습니다.</div>
     <section class="panel"><h2>연습용 MariaDB 띄우기</h2><ol class="b-steps">${L.steps.map((s) => `<li><b>${e(s.title)}</b><p>${fmt(s.text)}</p>${code(s.code)}</li>`).join("")}</ol>
-      <p class="muted small">도커 명령은 도커 공식 문서를 읽고 적었고, 이 과정을 만든 컴퓨터에서는 돌려 보지 않았습니다(NOT RUN). ${fmt(L.names)} 받는 파일은 MariaDB ${e(INDEX.server)}에서 돌려 확인했습니다.</p></section>
+      <p class="muted small">${fmt(L.ran)} ${fmt(L.names)} 받는 파일은 MariaDB ${e(INDEX.server)}에서 돌려 확인했습니다.</p></section>
     <section class="panel flush"><div class="section-head x-pad"><h2>받는 파일</h2></div><div class="tablewrap"><table class="x-tbl b-files"><thead><tr><th>파일</th><th>하는 일</th><th>멈추는 때와 주의</th></tr></thead><tbody>
       ${L.files.map((f) => `<tr><td class="nowrap"><a class="btn small-btn" href="${BASE}sql/${e(f.name)}" download="${e(f.name)}">받기</a> <code>${e(f.name)}</code></td>
         <td>${f.erases ? `<span class="st bad"><i aria-hidden="true">!</i>지웁니다</span> ` : ""}${fmt(f.does)}</td><td>${fmt(f.stops)}</td></tr>`).join("")}</tbody></table></div></section>
+    <section class="panel"><h2>처음부터 다시 하기</h2><p>${fmt(L.again.text)}</p>${code(L.again.code)}<p class="muted small">교육기관 자료는 <code>academy-reset.sql</code>과 <code>academy.sql</code>로 똑같이 합니다.</p></section>
     <section class="panel"><h2>끝난 뒤 치우기</h2><p>${fmt(L.undo.text)}</p>${code(L.undo.code)}</section>
     <div class="b-more">${refsHTML(L)}</div>${nextBox({ href: `#/basics/${first.id}`, title: named(first), line: "자료가 준비되었으면 단원으로 갑니다." })}`;
   bindCopy(v);

@@ -153,6 +153,11 @@ def test_exam_words_stand_beside_the_easy_words():
     assert all(w in (BASE / "units" / "T04.json").read_text("utf-8") for w in ("유일성", "최소성", "사용자 정의 무결성", "자연키", "대리키"))
 
 
+def test_one_word_is_written_one_way():
+    for p in [STATIC / "basics.js", *BASE.rglob("*.*")]:
+        assert not re.search(r"기본키|외래키", p.read_text("utf-8")), f"{p.name}: 기본 키, 외래 키"
+
+
 def fks(tables):
     return {(t["name"], c, to) for t in tables for c, to in t.get("fk", {}).items()}
 
@@ -326,9 +331,15 @@ def test_the_lab_page_lists_every_file():
 
 def test_the_practice_guide_says_what_the_page_says():
     guide, lab = (BASE / "sql" / "lab-guide.txt").read_text("utf-8"), INDEX["lab"]
-    for code in [s["code"] for s in lab["steps"]] + [lab["undo"]["code"]]:
+    for code in [s["code"] for s in lab["steps"]] + [lab["again"]["code"], lab["undo"]["code"]]:
         assert all(f"    {line}" in guide for line in code.split("\n")), code
-    assert all(n in guide for n in SQL if n != "index-lab.sql") and "운영 DB" in guide and "NOT RUN" in guide and "되돌릴 수 없습니다" in guide
+    assert all(n in guide for n in SQL) and "운영 DB" in guide and "되돌릴 수 없습니다" in guide and "맨 아래 ERROR 줄만" in guide
+    # every file the guide sources inside the container is copied into it first, the reset files too
+    put = set(re.findall(r"docker cp (\S+) hacknyang-db-lab:/tmp/", guide))
+    assert set(re.findall(r"source /tmp/(\S+)", guide)) <= put == set(SQL)
+    # where the docker commands were run, and the one line that was run differently
+    for said in (guide, lab["ran"]):
+        assert all(w in said for w in ("2026-12-30", "다른 컴퓨터", "11.8.10", "비밀번호를 직접 치는 줄만 다르게")), "the guide says where it was tried"
     assert not re.search(r"(?<![\d.])(?!127\.0\.0\.1)\d+\.\d+\.\d+\.\d+", guide)
 
 
@@ -347,13 +358,14 @@ def test_a_practice_file_touches_only_its_own_database(name):
         assert "지워지는 것" in SQL[name].split("DROP DATABASE")[0], "the top says what is lost"
     else:
         assert not re.search(r"\b(DROP|DELETE|TRUNCATE|REPLACE|UPDATE)\b", code, re.I)
+        assert "'만들었습니다" in code.split("END IF //")[-2], "it says it made something only where it did"
         assert "SIGNAL" in code and code.index("SIGNAL") < min(code.index(w) for w in ("CREATE DATABASE", "CREATE TABLE") if w in code), "it looks before it changes anything"
 
 
 def test_the_practice_server_is_not_open_to_the_network():
     lab = json.dumps(INDEX["lab"], ensure_ascii=False)
     assert "-p 127.0.0.1:" in lab and not re.search(r"-p \d+:\d+", lab)
-    assert "mariadb:11.8" in lab and "NOT RUN" in JS and "운영 DB" in JS
+    assert "mariadb:11.8" in lab and "fmt(L.ran)" in JS and "운영 DB" in JS
 
 
 # ---------- it shows files and does nothing else ----------

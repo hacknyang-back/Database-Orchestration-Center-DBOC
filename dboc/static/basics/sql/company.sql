@@ -7,16 +7,17 @@
 -- 주의         연습용 MariaDB에서만 쓰세요. 일하는 서버(운영 DB)에서는 돌리지 마세요.
 --
 -- 이름과 값은 모두 지어낸 것입니다. 메일 주소는 예시용 example.com만 씁니다.
--- 전체가 한 문장(BEGIN NOT ATOMIC … END)입니다. 앞에서 멈추면 뒤가 실행되지 않게 하려는 것입니다.
+-- 이미 있는지는 두 번 봅니다. 먼저 짧은 문장이 오류로 알리고, 만드는 문장도 없을 때만 만듭니다.
+-- 그래서 오류 뒤에도 계속 가는 source로 돌려도 아무것도 바뀌지 않습니다.
 
 SET NAMES utf8mb4;
 
 DELIMITER //
-BEGIN NOT ATOMIC
-  IF EXISTS (SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'hacknyang_company_lab') THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'hacknyang_company_lab이 이미 있습니다. 아무것도 바꾸지 않았습니다.';
-  END IF;
+IF EXISTS (SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'hacknyang_company_lab') THEN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'hacknyang_company_lab이 이미 있습니다. 아무것도 바꾸지 않았습니다.';
+END IF //
 
+IF NOT EXISTS (SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'hacknyang_company_lab') THEN
   CREATE DATABASE hacknyang_company_lab CHARACTER SET utf8mb4;
 
   CREATE TABLE hacknyang_company_lab.departments (
@@ -108,7 +109,7 @@ BEGIN NOT ATOMIC
     (1010, 3, '2026-11-30',  700000, '배송', '오전 배송'),
     (1011, 1, '2026-12-07', 1500000, '접수', NULL),
     (1012, 5, '2026-12-14',       0, '접수', '견적 확인 중');
-END //
-DELIMITER ;
 
-SELECT '만들었습니다: hacknyang_company_lab' AS result;
+  SELECT '만들었습니다: hacknyang_company_lab' AS result;
+END IF //
+DELIMITER ;

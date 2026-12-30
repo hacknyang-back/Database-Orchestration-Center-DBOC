@@ -208,6 +208,12 @@ def state(srv):
     return seen
 
 
+def refused(r, why):
+    """The client prints the statement that failed and then the error. The error must be the last line, the statement short, and nothing may claim to have been made."""
+    lines = [x for x in r.stderr.splitlines() if x.strip()]
+    return bool(lines) and lines[-1].startswith("ERROR 1644") and why in lines[-1] and len(lines) <= 6 and not r.stdout.strip()
+
+
 def check_files(srv):
     done = []
 
@@ -226,7 +232,7 @@ def check_files(srv):
         srv.fresh(())
         nothing = state(srv)
         r = srv.file("index-lab.sql", typed)
-        ok(f"index-lab.sql without the database stops ({way})", "먼저 돌리세요" in r.stdout + r.stderr and state(srv) == nothing, r)
+        ok(f"index-lab.sql without the database stops ({way})", refused(r, "먼저 돌리세요") and state(srv) == nothing, r)
         for name, db in DBS.items():
             r = srv.file(f"{name}.sql", typed)
             ok(f"{name}.sql makes only its database ({way})", r.returncode == 0 and set(state(srv)["databases"]) - set(nothing["databases"]) == {db}, r)
@@ -236,13 +242,13 @@ def check_files(srv):
                 k.execute("COMMIT")
             before = state(srv)
             r = srv.file(f"{name}.sql", typed)
-            ok(f"{name}.sql a second time stops and changes nothing ({way})", "이미 있습니다" in r.stdout + r.stderr and (typed or r.returncode == 1) and state(srv) == before, r)
+            ok(f"{name}.sql a second time stops, says so in a few lines and changes nothing ({way})", refused(r, "이미 있습니다") and (typed or r.returncode == 1) and state(srv) == before, r)
             if name == "company":
                 r = srv.file("index-lab.sql", typed)
                 ok(f"index-lab.sql makes 100000 lines ({way})", "100000" in r.stdout and set(state(srv)) - set(before) == {f"{db}.index_lab"}, r)
                 before = state(srv)
                 r = srv.file("index-lab.sql", typed)
-                ok(f"index-lab.sql a second time stops and changes nothing ({way})", "이미 있습니다" in r.stdout + r.stderr and state(srv) == before, r)
+                ok(f"index-lab.sql a second time stops, says so in a few lines and changes nothing ({way})", refused(r, "이미 있습니다") and state(srv) == before, r)
             r = srv.file(f"{name}-reset.sql", typed)
             ok(f"{name}-reset.sql removes only its database ({way})", r.returncode == 0 and state(srv) == nothing, r)
     with c.cursor() as k:

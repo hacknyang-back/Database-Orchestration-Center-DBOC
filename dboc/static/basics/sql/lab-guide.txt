@@ -12,14 +12,19 @@ SQL은 화면이 아니라 직접 띄운 연습용 MariaDB에서 칩니다.
       -p 127.0.0.1:3307:3306 -e MARIADB_ROOT_PASSWORD mariadb:11.8
 
 2. 받은 파일을 넣고 접속합니다
-   아래에서 받은 파일이 있는 폴더에서 칩니다. 처음 띄운 뒤에는 준비에 시간이 걸리니, 접속이 안 되면 잠시 뒤 다시 칩니다.
+   받은 파일이 있는 폴더에서 칩니다. reset 파일은 처음부터 다시 할 때, index-lab.sql은 SQL 09에서 씁니다. 처음 띄운 뒤에는 준비에 시간이 걸리니, 접속이 안 되면 잠시 뒤 다시 칩니다.
 
     docker cp company.sql hacknyang-db-lab:/tmp/
     docker cp academy.sql hacknyang-db-lab:/tmp/
+    docker cp company-reset.sql hacknyang-db-lab:/tmp/
+    docker cp academy-reset.sql hacknyang-db-lab:/tmp/
+    docker cp index-lab.sql hacknyang-db-lab:/tmp/
     docker exec -it hacknyang-db-lab mariadb -u root -p
 
 3. 연습 자료를 만듭니다
-   MariaDB 안에서 칩니다. 만들었습니다가 보이면 끝입니다.
+   MariaDB 안에서 칩니다. '만들었습니다'가 보이면 끝입니다.
+   이미 있으면 아무것도 바꾸지 않고 멈춥니다. 실행하려던 SQL 몇 줄과 오류가 함께 나오는데,
+   맨 아래 ERROR 줄만 보면 됩니다.
 
     source /tmp/company.sql
     source /tmp/academy.sql
@@ -33,8 +38,13 @@ SQL은 화면이 아니라 직접 띄운 연습용 MariaDB에서 칩니다.
 
 5. 처음부터 다시 하기
    reset 파일은 그 데이터베이스를 통째로 지웁니다. 직접 만든 표도 지워지고 되돌릴 수 없습니다.
-   회사 자료라면 company-reset.sql을 돌린 다음 company.sql을 다시 돌립니다.
-   교육기관 자료라면 academy-reset.sql을 돌린 다음 academy.sql을 다시 돌립니다.
+   MariaDB 안에서 지우고 다시 만듭니다. 회사 자료는 이렇게 합니다.
+
+    source /tmp/company-reset.sql
+    source /tmp/company.sql
+    USE hacknyang_company_lab;
+
+   교육기관 자료는 academy-reset.sql과 academy.sql로 똑같이 합니다.
 
 6. 끝난 뒤 치우기
    연습을 모두 끝냈으면 컨테이너와 그 안의 자료를 함께 지웁니다. 되돌릴 수 없습니다.
@@ -46,4 +56,6 @@ SQL은 화면이 아니라 직접 띄운 연습용 MariaDB에서 칩니다.
    '이미 있습니다'       같은 이름의 데이터베이스가 있어 아무것도 바꾸지 않고 멈춘 것입니다.
    접속이 안 된다        처음 띄운 뒤 준비가 끝날 때까지 잠시 기다렸다가 다시 칩니다.
 
-도커 명령은 공식 문서를 읽고 적었고, 이 과정을 만든 컴퓨터에서는 돌려 보지 않았습니다(NOT RUN).
+도커 명령은 2026-12-30에 다른 컴퓨터의 도커에서 공식 컨테이너 mariadb:11.8(11.8.10)로
+띄우기, 넣기, 되돌리기, 지우기를 돌려 확인했습니다. 비밀번호를 직접 치는 줄만 다르게 했습니다.
+이 컨테이너에는 mysql과 mysqldump가 없고, mariadb와 mariadb-dump가 있습니다.
