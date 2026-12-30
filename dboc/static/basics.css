@@ -10,7 +10,7 @@
 .b-unit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
 .b-block { grid-column: 1 / -1; min-width: 0; } .b-block.half { grid-column: span 1; } .b-block.half > .panel { height: 100%; }
 .b-ran { display: flex; gap: 4px 10px; flex-wrap: wrap; margin: -6px 0 0; padding: 7px 12px; font-size: 12.5px; color: var(--muted); border: 1px dashed var(--line); border-radius: var(--r-m); }
-.b-ran b { color: var(--text); } .b-hint { display: none; }
+.b-ran b { color: var(--text); } .b-ran a { color: var(--text); text-decoration: underline; } .b-hint { display: none; }
 .b-warn { border-left: 3px solid var(--warn); }
 
 /* contents */

@@ -11,12 +11,12 @@
     <a href="docs/QUICKSTART.md"><img alt="Agentless SSH" src="https://img.shields.io/badge/Agentless-SSH-5B52CB?style=flat-square"></a>
     <a href="docs/SECURITY_AND_TRUST.md"><img alt="Security Assurance: 6 of 10 areas run for 1.4.0, 4 need a retest" src="https://img.shields.io/badge/Security_Assurance-6%2F10_run_for_1.4.0-B26A00?style=flat-square"></a>
   </p>
-  <p><a href="#빠른-시작"><strong>빠른 시작</strong></a> · <a href="docs/INSTALL.md"><strong>설치</strong></a> · <a href="docs/QUICKSTART.md"><strong>3노드 구축</strong></a> · <a href="docs/GALLERY.md"><strong>화면 갤러리</strong></a> · <a href="docs/SECURITY_AND_TRUST.md"><strong>보안 검증</strong></a> · <a href="docs/VERIFICATION.md"><strong>검증 이력</strong></a> · <a href="docs/LESSONS.md"><strong>고친 약점에서 배우기</strong></a> · <a href="docs/RULES.md"><strong>지키는 규칙</strong></a> · <a href="docs/ROADMAP.md"><strong>로드맵</strong></a> · <a href="docs/DEVLOG.md"><strong>개발 일지</strong></a></p>
+  <p><a href="#빠른-시작"><strong>빠른 시작</strong></a> · <a href="docs/INSTALL.md"><strong>설치</strong></a> · <a href="docs/QUICKSTART.md"><strong>3노드 구축</strong></a> · <a href="docs/GALLERY.md"><strong>화면 갤러리</strong></a> · <a href="docs/SECURITY_AND_TRUST.md"><strong>보안 검증</strong></a> · <a href="docs/VERIFICATION.md"><strong>검증 이력</strong></a> · <a href="docs/LESSONS.md"><strong>고친 약점에서 배우기</strong></a> · <a href="docs/RULES.md"><strong>지키는 규칙</strong></a> · <a href="docs/DB_BASICS.md"><strong>DB 기초</strong></a> · <a href="docs/ROADMAP.md"><strong>로드맵</strong></a> · <a href="docs/DEVLOG.md"><strong>개발 일지</strong></a></p>
 </div>
 
 Maestro는 별도로 준비한 Ubuntu 서버를 SSH로 등록하고, **Preflight → 변경 계획 → 승인 → 실행 → 검증** 순서로 MariaDB Standalone, GTID Replication, Galera Cluster, ProxySQL 접속 계층을 구성합니다. 노드에는 에이전트를 설치하지 않습니다. Architecture Explorer에서는 실제 DB를 건드리기 전에 11개 아키텍처의 구성과 장애 대응을 브라우저 시뮬레이션으로 비교할 수 있습니다.
 
-현재 버전은 **1.4.0-maestro**입니다. DB 서버가 죽고, 멈추고, 되살아나고, 명령이 겹쳐도 두 곳에 쓰지 않게 [지킬 규칙](docs/RULES.md)을 적고, 장애를 겹쳐 넣어 깨 본 다음 나온 약점 아홉 가지를 고쳤습니다. 한 VM 안의 버리는 MariaDB 세 대로 확인했습니다. 1.3.2는 그림만 바꾼 판입니다. 1.3.1은 배포의 SQL이 다른 DB로 가지 않게 하고, 테이블이 빠진 백업을 성공으로 적지 않게 한 작은 버전이며, 라이선스를 Apache-2.0으로 정했습니다. 1.3.0부터 화면의 디자인을 네 개 가운데 고를 수 있고, 백업·복원·복제 시작은 맞는 DB인지 실제로 일할 방법 그대로 먼저 확인합니다([바뀐 것](CHANGELOG.md)). 1~5차 개발에서 실습 VM 3대로 실노드 검증을 했고, 1.1에서는 공통 10개 분야 보안 검사를 격리 환경에서 실행했습니다. 1.2는 새 기능 없이 역할 전환·백업·복원·화면의 안전성을 고친 버전이며, **바뀐 부분은 대역 노드로만 확인했고 실노드에서는 아직 확인하지 않았습니다**([확인할 것과 한계](docs/TO_VERIFY.md)). 1.2.1은 SQL 콘솔의 약점 두 개를 고쳤고 10개 분야 보안 검사를 모두 다시 실행했습니다. 1.2.2는 약점 네 개를 더 고쳤고, 이제 DB 서버의 인증서를 확인하고 접속합니다. 1.2.3은 Replica가 가짜 Primary에 복제 비밀번호를 보내지 않게 하고, 확인되지 않은 서버에는 SQL 콘솔의 문장을 보내지 않으며, 서버 안에서 실행하는 DB 명령이 다른 서버로 가지 않게 합니다. 10개 분야 보안 검사는 1.3.0으로 모두 다시 실행했습니다([고친 약점에서 배우기](docs/LESSONS.md), [변경 이력](CHANGELOG.md)). 기능은 5차 이후 동결 상태이며 오류·안전성 수정만 합니다.
+현재 버전은 **1.5.0-maestro**입니다. 데이터베이스를 처음 배우는 사람을 위한 [DB 기초](docs/DB_BASICS.md)(이론 7단원, SQL 10단원)를 더했고, 서버를 다루는 기능은 1.4.0과 같습니다. 1.4.0은 DB 서버가 죽고, 멈추고, 되살아나고, 명령이 겹쳐도 두 곳에 쓰지 않게 [지킬 규칙](docs/RULES.md)을 적고, 장애를 겹쳐 넣어 깨 본 다음 나온 약점 아홉 가지를 고쳤습니다. 한 VM 안의 버리는 MariaDB 세 대로 확인했습니다. 1.3.2는 그림만 바꾼 판입니다. 1.3.1은 배포의 SQL이 다른 DB로 가지 않게 하고, 테이블이 빠진 백업을 성공으로 적지 않게 한 작은 버전이며, 라이선스를 Apache-2.0으로 정했습니다. 1.3.0부터 화면의 디자인을 네 개 가운데 고를 수 있고, 백업·복원·복제 시작은 맞는 DB인지 실제로 일할 방법 그대로 먼저 확인합니다([바뀐 것](CHANGELOG.md)). 1~5차 개발에서 실습 VM 3대로 실노드 검증을 했고, 1.1에서는 공통 10개 분야 보안 검사를 격리 환경에서 실행했습니다. 1.2는 새 기능 없이 역할 전환·백업·복원·화면의 안전성을 고친 버전이며, **바뀐 부분은 대역 노드로만 확인했고 실노드에서는 아직 확인하지 않았습니다**([확인할 것과 한계](docs/TO_VERIFY.md)). 1.2.1은 SQL 콘솔의 약점 두 개를 고쳤고 10개 분야 보안 검사를 모두 다시 실행했습니다. 1.2.2는 약점 네 개를 더 고쳤고, 이제 DB 서버의 인증서를 확인하고 접속합니다. 1.2.3은 Replica가 가짜 Primary에 복제 비밀번호를 보내지 않게 하고, 확인되지 않은 서버에는 SQL 콘솔의 문장을 보내지 않으며, 서버 안에서 실행하는 DB 명령이 다른 서버로 가지 않게 합니다. 10개 분야 보안 검사는 1.3.0으로 모두 다시 실행했습니다([고친 약점에서 배우기](docs/LESSONS.md), [변경 이력](CHANGELOG.md)). 기능은 5차 이후 동결 상태이며 오류·안전성 수정만 합니다.
 
 ## 무엇이 다른가
 
@@ -24,7 +24,7 @@ Maestro는 별도로 준비한 Ubuntu 서버를 SSH로 등록하고, **Preflight
 - **잃기 쉬운 것을 먼저 지킵니다.** SSH 호스트 키를 고정하고 불일치하면 차단합니다. DBOC가 만든 MariaDB 계정 비밀번호는 binlog·작업 로그에 평문으로 남지 않습니다. 배포 표식이 없는 MariaDB(다른 배포)는 건드리지 않고, 기존 DB는 관찰 전용으로 가져옵니다.
 - **모르는 값은 '미측정'.** 수집에 실패한 지표를 0이나 추정값으로 채우지 않습니다. 복제 지연은 하트비트·SBM·GTID 뒤처짐을 합치지 않고 따로 보여 줍니다.
 - **자동 Failover 없음(L1).** 장애 시 감지·격리·승격 계획을 운영자가 확인하고 승인합니다. 격리된 옛 Primary는 일반 시작이 아니라 재합류 작업으로만 돌아옵니다.
-- **학습과 운영을 한 도구에서.** Explorer·Academy로 구성을 비교·설계하고, 같은 화면에서 실제 클러스터 화면으로 넘어갑니다. 시뮬레이션은 쓰기 API를 호출하지 않습니다.
+- **학습과 운영을 한 도구에서.** 표와 키, JOIN부터 시작하는 DB 기초를 마치면 복제와 장애 조치의 시뮬레이션으로 이어집니다. Explorer·Academy로 구성을 비교·설계하고, 같은 화면에서 실제 클러스터 화면으로 넘어갑니다. 시뮬레이션은 쓰기 API를 호출하지 않습니다.
 - **검증 기록을 공개합니다.** 무엇을 실제로 검사했고 무엇을 고쳤는지 [Security & Trust 기록](docs/SECURITY_AND_TRUST.md) 하나를 웹 화면, 로그인 전 공개 페이지(`/trust`), 문서가 함께 씁니다. 실행하지 않은 검사는 PASS로 적지 않습니다.
 
 ## 핵심 기능
@@ -41,7 +41,7 @@ Maestro는 별도로 준비한 Ubuntu 서버를 SSH로 등록하고, **Preflight
 | 계정 복구 | 로컬 터미널의 `python -m dboc.recovery reset-password`로 잊은 관리자 비밀번호를 재설정(기존 계정·데이터 유지, 변경 전 백업, 해시·세션·감사 1건만 변경) | L0·격리 사본 |
 | 등록 해제 | 접속 계층 → 클러스터 → 서버 순서로 Controller의 등록 정보만 제거(원격 서버·MariaDB·ProxySQL은 변경하지 않음), 영향 범위 확인과 이름 입력, 작업·감사·백업 기록 보존, 다시 등록해도 관리 모드는 복원되지 않음 | 격리 인스턴스(브라우저)·L0 |
 | 도구 | SQL 콘솔(읽기 모드 기본, Replica 직접 쓰기 차단), 작업 이력·재시도, 감사 로그, 사용자 역할 4종 | 실노드·L0 |
-| 학습 | Architecture Explorer 11개 구성, 비교·설계·Academy, 근거표(원리·운영 정책·환경 의존 구분) | 브라우저 |
+| 학습 | DB 기초(이론 7단원, SQL 10단원, 받아서 따라 치는 연습 자료), Architecture Explorer 11개 구성, 비교·설계·Academy, 근거표(원리·운영 정책·환경 의존 구분) | 브라우저 |
 | 보안 기록 | 제품 소개 › Security & Trust, 로그인 전 `/trust` | 브라우저 |
 
 ## 화면
@@ -148,6 +148,7 @@ flowchart LR
 | 1.3.1 · 약점 두 개·라이선스 | 배포의 SQL이 가는 DB를 쓰기 전에 확인, 백업에서 빠진 테이블을 찾아 실패로 적고 이름을 알려 줌, Apache-2.0 ([고친 약점에서 배우기](docs/LESSONS.md)) | 일회용 로컬 MariaDB |
 | 1.3.2 · 그림 | Maestro의 그림을 홈페이지 카드의 둥근 고양이로 ([출처](docs/brand/PROVENANCE.md)) | 브라우저, 합성 화면 |
 | 1.4.0 · 장애를 겹친 시험 | [지키는 규칙](docs/RULES.md) 12개, 두 번째 쓰기 서버를 여는 길 막기, 멈춘 옛 Primary를 끝낸 뒤 승격, 비교하지 못한 백업은 "검증됨"이 아님, SQL 수집 61~64% 단축 ([고친 약점에서 배우기](docs/LESSONS.md)) | 모의 검증, 일회용 로컬 MariaDB |
+| 1.5.0 · DB 기초 | 이론 7단원과 SQL 10단원. 결과는 모두 미리 돌린 것 ([어떻게 만들고 확인했나](docs/DB_BASICS.md)) | 일회용 로컬 MariaDB, 브라우저 |
 
 세부 수치와 등급은 [검증 이력](docs/VERIFICATION.md)에 있습니다.
 
@@ -155,7 +156,8 @@ flowchart LR
 
 | 구분 | 결과 | 등급 |
 | --- | --- | --- |
-| 단위·API·대역 노드 시험 (`pytest tests`) | 1268 / 1268 (1.4.0) | 단위 테스트, 모의 검증 |
+| 단위·API·대역 노드 시험 (`pytest tests`) | @T@ / @T@ (1.5.0) | 단위 테스트, 모의 검증 |
+| DB 기초의 SQL (1.5.0) | 424개를 돌려 저장한 결과와 어긋난 것 0. 그 가운데 39개는 오류가 나야 맞는 것 | 일회용 로컬 MariaDB 11.8.10 |
 | 장애를 겹친 모델 시험 (1.4.0) | 20분 동안 이야기 31,591개에서 규칙이 깨진 것 0. 그 전에 깨진 것은 모두 고침 | 모의 검증 |
 | 얼어붙었다 녹은 옛 Primary (1.4.0) | 1.3.2는 새 Primary와 함께 쓰기를 받음(4.5초 재는 동안 180건 갈라짐). 고친 뒤 0초, 0건 | 일회용 로컬 MariaDB 11.8.10 |
 | 배포의 SQL이 가는 DB (1.3.1) | `[mysql]`이 다른 DB의 소켓을 가리키는 서버에서, 고치기 전에는 다른 DB에 계정이 생김. 고친 뒤에는 쓰기 전에 멈추고 두 DB 모두 그대로 | 일회용 로컬 MariaDB 11.8.10 |
@@ -177,7 +179,7 @@ flowchart LR
 
 ## 보안 검증 (Security & Trust)
 
-HackNyang Suite 공통 Security Assurance 기준의 10개 분야 가운데 6개를 1.4.0 코드로 다시 실행했습니다. DAST, Malware, Network, Behavior는 1.3.1의 결과이고 **다시 검사해야 합니다**. 동적 검사는 외부 경로가 없는 별도 네트워크에서 합성 데이터로 했습니다. 전체 기록은 [보안 검증 보고서](docs/SECURITY_AND_TRUST.md), 도구 출력 요약은 [1.4.0 증거](docs/evidence/20261227-1.4.0/)와 [1.3.1 증거](docs/evidence/20261225-1.3.1/)에 있습니다.
+HackNyang Suite 공통 Security Assurance 기준의 10개 분야 가운데 6개를 1.4.0 코드로 다시 실행했습니다. 1.5.0은 학습 화면만 더했고, 정적 분석과 의존성, 비밀정보 검사만 다시 돌려 고칠 것이 없었습니다. DAST, Malware, Network, Behavior는 1.3.1의 결과이고 **다시 검사해야 합니다**. 동적 검사는 외부 경로가 없는 별도 네트워크에서 합성 데이터로 했습니다. 전체 기록은 [보안 검증 보고서](docs/SECURITY_AND_TRUST.md), 도구 출력 요약은 [1.4.0 증거](docs/evidence/20261227-1.4.0/)와 [1.3.1 증거](docs/evidence/20261225-1.3.1/)에 있습니다.
 
 | 분야 | 1.4.0 결과 | 도구 |
 | --- | --- | --- |
@@ -214,7 +216,7 @@ sudo apt-get update
 sudo apt-get install -y git ca-certificates python3 python3-venv curl
 git clone https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC.git dboc-maestro
 cd dboc-maestro
-git switch --detach v1.4.0-maestro        # 이 릴리스로 고정 (선택)
+git switch --detach v1.5.0-maestro        # 이 릴리스로 고정 (선택)
 ```
 
 ### 2-A. 소스 체크아웃에서 실행 (개발·실습)
