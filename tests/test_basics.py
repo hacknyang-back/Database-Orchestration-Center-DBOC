@@ -164,6 +164,20 @@ def test_the_key_boxes_hold_what_the_table_gives():
     assert "PRIMARY KEY (student_id)" in students and re.search(r"UNIQUE KEY \w+ \(email\)", students) and re.search(r"email +VARCHAR\(100\) +NOT NULL", students)
 
 
+def test_the_parts_of_a_table_are_where_the_buttons_say():
+    b = block("T03", "parts")
+    kinds = {k["id"]: k for k in b["kinds"]}
+    assert {"table", "degree", "cardinality", "null"} <= set(kinds)
+    for k in b["kinds"]:
+        assert 1 <= len(k["mark"]) <= len(b["tables"]) and any(k["mark"]) and k["says"]
+        for t, m in zip(b["tables"], k["mark"]):
+            got = table("T03", t["ex"])
+            assert set(m.get("cols", [])) <= set(got["columns"]) and all(r < len(got["rows"]) for r in m.get("rows", []))
+    dept = table("T03", "T03-02")
+    words = {r[2]: r[3] for r in block("T03", "grid")["grid"]["rows"]}
+    assert f"{len(dept['columns'])}입니다" in words["차수 (degree)"] and f"{len(dept['rows'])}입니다" in words["카디널리티 (cardinality)"]
+
+
 def test_the_rules_that_are_broken_and_the_one_that_is_not():
     codes = {e: results("T04")["examples"][e][0]["error"]["code"] for e in results("T04")["examples"] if "error" in results("T04")["examples"][e][0]}
     assert sorted(codes.values()) == [1048, 1062, 1366, 1451, 1452, 4025]

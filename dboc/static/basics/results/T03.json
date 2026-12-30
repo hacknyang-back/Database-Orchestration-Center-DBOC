@@ -1,0 +1,32 @@
+{"unit": "T03", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+ "T03-01": [
+  {"sql": "SELECT emp_id, emp_name, dept_id, email\nFROM   employees\nWHERE  emp_id >= 6\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "dept_id", "email"], "rows": [
+   ["6", "윤태오", "30", "taeo.yoon@example.com"],
+   ["7", "배나은", "40", "naeun.bae@example.com"],
+   ["8", "서이안", null, null],
+   ["9", "노유찬", "50", "yuchan.noh@example.com"],
+   ["10", "임다온", null, null]
+  ]}
+ ],
+ "T03-02": [
+  {"sql": "SELECT dept_id, dept_name, location\nFROM   departments\nORDER  BY dept_id;", "columns": ["dept_id", "dept_name", "location"], "rows": [
+   ["10", "인프라", "서울"],
+   ["20", "보안", "서울"],
+   ["30", "개발", "대전"],
+   ["40", "영업", "부산"],
+   ["50", "고객지원", "부산"],
+   ["60", "품질관리", null]
+  ]}
+ ],
+ "T03-03": [
+  {"sql": "CREATE TEMPORARY TABLE visits (\n  student_id INT, place VARCHAR(20)\n);", "done": true},
+  {"sql": "INSERT INTO visits\nVALUES (101, '도서관'), (101, '도서관');", "changed": 2},
+  {"sql": "SELECT * FROM visits\nORDER  BY student_id;", "columns": ["student_id", "place"], "rows": [
+   ["101", "도서관"],
+   ["101", "도서관"]
+  ]},
+  {"sql": "SELECT DISTINCT * FROM visits\nORDER  BY student_id;", "columns": ["student_id", "place"], "rows": [
+   ["101", "도서관"]
+  ]}
+ ]
+}}

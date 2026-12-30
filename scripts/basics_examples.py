@@ -47,6 +47,14 @@ def join(kind, order, on="\nON     e.dept_id = d.dept_id"):
     return f"SELECT e.emp_id, e.emp_name, d.dept_id, d.dept_name\nFROM   employees AS e\n{kind} JOIN departments AS d{on}\nORDER  BY {order};"
 
 
+T03 = [
+    E("T03-01", "company", S("SELECT emp_id, emp_name, dept_id, email\nFROM   employees\nWHERE  emp_id >= 6\nORDER  BY emp_id;", rows=5)),
+    E("T03-02", "company", S("SELECT dept_id, dept_name, location\nFROM   departments\nORDER  BY dept_id;", rows=6)),
+    # a table without a key takes the same line twice
+    E("T03-03", "academy", "CREATE TEMPORARY TABLE visits (\n  student_id INT, place VARCHAR(20)\n);",
+      "INSERT INTO visits\nVALUES (101, '도서관'), (101, '도서관');", S("SELECT * FROM visits\nORDER  BY student_id;", rows=2), S("SELECT DISTINCT * FROM visits\nORDER  BY student_id;", rows=1)),
+]
+
 T04 = [
     E("T04-01", "academy", S("SELECT *\nFROM   students\nORDER  BY student_id;", rows=3)),
     # each rule of the tables, broken once
@@ -190,4 +198,4 @@ F = [
         "SELECT e.emp_id, d.dept_id FROM departments AS d LEFT JOIN employees AS e ON e.dept_id = d.dept_id;", rows=0)),
 ]
 
-EXAMPLES = T04 + T05 + T06 + S05 + F
+EXAMPLES = T03 + T04 + T05 + T06 + S05 + F
