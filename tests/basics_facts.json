@@ -1,0 +1,192 @@
+{"unit": "F", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+ "F-01": [
+  {"sql": "SELECT @@sql_mode;", "columns": ["@@sql_mode"], "rows": [
+   ["STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION"]
+  ]},
+  {"sql": "SELECT dept_id, emp_name, COUNT(*)\nFROM   employees\nGROUP  BY dept_id\nORDER  BY dept_id;", "columns": ["dept_id", "emp_name", "COUNT(*)"], "rows": [
+   [null, "서이안", "2"],
+   ["10", "한지우", "3"],
+   ["20", "오세린", "2"],
+   ["30", "윤태오", "1"],
+   ["40", "배나은", "1"],
+   ["50", "노유찬", "1"]
+  ]}
+ ],
+ "F-02": [
+  {"sql": "SELECT @@transaction_isolation, @@innodb_snapshot_isolation;", "columns": ["@@transaction_isolation", "@@innodb_snapshot_isolation"], "rows": [
+   ["REPEATABLE-READ", "1"]
+  ]}
+ ],
+ "F-03": [
+  {"who": "A", "sql": "START TRANSACTION;", "done": true},
+  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4200000"]
+  ]},
+  {"who": "B", "sql": "UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", "changed": 1},
+  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4200000"]
+  ]},
+  {"who": "A", "sql": "UPDATE employees SET salary = salary + 50000 WHERE emp_id = 5;", "error": {"code": 1020, "message": "Record has changed since last read in table 'employees'; try restarting transaction"}},
+  {"who": "A", "sql": "ROLLBACK;", "done": true},
+  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4300000"]
+  ]}
+ ],
+ "F-04": [
+  {"who": "A", "sql": "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED;", "done": true},
+  {"who": "A", "sql": "START TRANSACTION;", "done": true},
+  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4200000"]
+  ]},
+  {"who": "B", "sql": "UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", "changed": 1},
+  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4300000"]
+  ]},
+  {"who": "A", "sql": "UPDATE employees SET salary = salary + 50000 WHERE emp_id = 5;", "changed": 1},
+  {"who": "A", "sql": "COMMIT;", "done": true},
+  {"who": "A", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4350000"]
+  ]}
+ ],
+ "F-05": [
+  {"who": "A", "sql": "START TRANSACTION;", "done": true},
+  {"who": "A", "sql": "UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", "changed": 1},
+  {"who": "B", "sql": "SET SESSION innodb_lock_wait_timeout = 2;", "done": true},
+  {"who": "B", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4200000"]
+  ]},
+  {"who": "B", "sql": "UPDATE employees SET salary = 4400000 WHERE emp_id = 5;", "waited": true, "error": {"code": 1205, "message": "Lock wait timeout exceeded; try restarting transaction"}},
+  {"who": "A", "sql": "COMMIT;", "done": true},
+  {"who": "B", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4300000"]
+  ]}
+ ],
+ "F-06": [
+  {"who": "A", "sql": "START TRANSACTION;", "done": true},
+  {"who": "A", "sql": "UPDATE employees SET salary = 4300000 WHERE emp_id = 5;", "changed": 1},
+  {"who": "B", "sql": "UPDATE employees SET salary = 4400000 WHERE emp_id = 5;", "waited": true, "changed": 1},
+  {"who": "A", "sql": "COMMIT;", "done": true},
+  {"who": "B", "sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["4400000"]
+  ]}
+ ],
+ "F-07": [
+  {"sql": "START TRANSACTION;", "done": true},
+  {"sql": "UPDATE employees SET salary = 1 WHERE emp_id = 5;", "changed": 1},
+  {"sql": "CREATE TABLE memo (id INT PRIMARY KEY);", "done": true},
+  {"sql": "ROLLBACK;", "done": true},
+  {"sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["1"]
+  ]}
+ ],
+ "F-08": [
+  {"sql": "CREATE TABLE memo (id INT PRIMARY KEY);", "done": true},
+  {"sql": "START TRANSACTION;", "done": true},
+  {"sql": "UPDATE employees SET salary = 1 WHERE emp_id = 5;", "changed": 1},
+  {"sql": "ALTER TABLE memo ADD note TEXT;", "done": true},
+  {"sql": "ROLLBACK;", "done": true},
+  {"sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["1"]
+  ]},
+  {"sql": "START TRANSACTION;", "done": true},
+  {"sql": "UPDATE employees SET salary = 2 WHERE emp_id = 5;", "changed": 1},
+  {"sql": "TRUNCATE TABLE memo;", "done": true},
+  {"sql": "ROLLBACK;", "done": true},
+  {"sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["2"]
+  ]},
+  {"sql": "START TRANSACTION;", "done": true},
+  {"sql": "UPDATE employees SET salary = 3 WHERE emp_id = 5;", "changed": 1},
+  {"sql": "DROP TABLE memo;", "done": true},
+  {"sql": "ROLLBACK;", "done": true},
+  {"sql": "SELECT salary FROM employees WHERE emp_id = 5;", "columns": ["salary"], "rows": [
+   ["3"]
+  ]}
+ ],
+ "F-09": [
+  {"sql": "INSERT INTO departments VALUES (10, '새 부서', NULL);", "error": {"code": 1062, "message": "Duplicate entry '10' for key 'PRIMARY'"}},
+  {"sql": "INSERT INTO departments VALUES (70, '보안', NULL);", "error": {"code": 1062, "message": "Duplicate entry '보안' for key 'uq_dept_name'"}},
+  {"sql": "INSERT INTO departments VALUES (70, NULL, NULL);", "error": {"code": 1048, "message": "Column 'dept_name' cannot be null"}},
+  {"sql": "UPDATE employees SET dept_id = 99 WHERE emp_id = 1;", "error": {"code": 1452, "message": "Cannot add or update a child row: a foreign key constraint fails (`hacknyang_company_lab`.`employees`, CONSTRAINT `fk_emp_dept` FOREIGN KEY (`dept_id`) REFERENCES `departments` (`dept_id`))"}},
+  {"sql": "DELETE FROM departments WHERE dept_id = 10;", "error": {"code": 1451, "message": "Cannot delete or update a parent row: a foreign key constraint fails (`hacknyang_company_lab`.`employees`, CONSTRAINT `fk_emp_dept` FOREIGN KEY (`dept_id`) REFERENCES `departments` (`dept_id`))"}},
+  {"sql": "UPDATE employees SET salary = 0 WHERE emp_id = 1;", "error": {"code": 4025, "message": "CONSTRAINT `ck_emp_salary` failed for `hacknyang_company_lab`.`employees`"}},
+  {"sql": "UPDATE departments SET location = REPEAT('가', 31) WHERE dept_id = 10;", "error": {"code": 1406, "message": "Data too long for column 'location' at row 1"}}
+ ],
+ "F-10": [
+  {"who": "A", "sql": "CREATE USER 'lab_reader'@'localhost' IDENTIFIED BY 'only-in-this-lab';", "done": true},
+  {"who": "A", "sql": "GRANT SELECT ON hacknyang_company_lab.* TO 'lab_reader'@'localhost';", "done": true},
+  {"who": "B", "sql": "SELECT COUNT(*) FROM orders;", "columns": ["COUNT(*)"], "rows": [
+   ["12"]
+  ]},
+  {"who": "B", "sql": "DELETE FROM orders WHERE order_id = 1001;", "error": {"code": 1142, "message": "DELETE command denied to user 'lab_reader'@'localhost' for table `hacknyang_company_lab`.`orders`"}},
+  {"who": "A", "sql": "DROP USER 'lab_reader'@'localhost';", "done": true}
+ ],
+ "F-11": [
+  {"sql": "EXPLAIN SELECT * FROM index_lab WHERE city = 'c1';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "100001", "Using where"]
+  ]},
+  {"sql": "CREATE INDEX ix_city ON index_lab (city);", "done": true},
+  {"sql": "EXPLAIN SELECT * FROM index_lab WHERE city = 'c1';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "ref", "ix_city", "ix_city", "42", "const", "1000", "Using index condition"]
+  ]},
+  {"sql": "EXPLAIN SELECT * FROM index_lab WHERE city <> 'c1';", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "ALL", "ix_city", null, null, null, "100152", "Using where"]
+  ]},
+  {"sql": "CREATE INDEX ix_date_amount ON index_lab (order_date, amount);", "done": true},
+  {"sql": "EXPLAIN SELECT * FROM index_lab WHERE order_date = '2026-05-01' AND amount > 100000;", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "range", "ix_date_amount", "ix_date_amount", "9", null, "237", "Using index condition"]
+  ]},
+  {"sql": "EXPLAIN SELECT * FROM index_lab WHERE amount = 1000;", "columns": ["id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"], "vary": ["rows"], "rows": [
+   ["1", "SIMPLE", "index_lab", "ALL", null, null, null, null, "100152", "Using where"]
+  ]}
+ ],
+ "F-12": [
+  {"sql": "SELECT dept_name FROM departments\nWHERE  dept_id NOT IN (SELECT dept_id FROM employees);", "columns": ["dept_name"], "rows": []},
+  {"sql": "SELECT dept_name FROM departments\nWHERE  dept_id NOT IN (SELECT dept_id FROM employees WHERE dept_id IS NOT NULL);", "columns": ["dept_name"], "rows": [
+   ["품질관리"]
+  ]}
+ ],
+ "F-13": [
+  {"sql": "SELECT @@collation_database, 'k' = 'K';", "columns": ["@@collation_database", "'k' = 'K'"], "rows": [
+   ["utf8mb4_uca1400_ai_ci", "1"]
+  ]}
+ ],
+ "F-14": [
+  {"sql": "CHECKSUM TABLE departments, employees, customers, orders;", "columns": ["Table", "Checksum"], "rows": [
+   ["hacknyang_company_lab.departments", "259543402"],
+   ["hacknyang_company_lab.employees", "3836459527"],
+   ["hacknyang_company_lab.customers", "1187827550"],
+   ["hacknyang_company_lab.orders", "3375253642"]
+  ]},
+  {"sh": "mariadb-dump --single-transaction hacknyang_company_lab > backup.sql", "exit": 0},
+  {"sql": "DELETE FROM orders;", "changed": 12},
+  {"sql": "SELECT COUNT(*) FROM orders;", "columns": ["COUNT(*)"], "rows": [
+   ["0"]
+  ]},
+  {"sh": "mariadb hacknyang_company_lab < backup.sql", "exit": 0},
+  {"sql": "SELECT COUNT(*) FROM orders;", "columns": ["COUNT(*)"], "rows": [
+   ["12"]
+  ]},
+  {"sql": "CHECKSUM TABLE departments, employees, customers, orders;", "columns": ["Table", "Checksum"], "rows": [
+   ["hacknyang_company_lab.departments", "259543402"],
+   ["hacknyang_company_lab.employees", "3836459527"],
+   ["hacknyang_company_lab.customers", "1187827550"],
+   ["hacknyang_company_lab.orders", "3375253642"]
+  ]}
+ ],
+ "F-15": [
+  {"sql": "(SELECT DISTINCT student_id, student_name, email FROM class_flat EXCEPT SELECT * FROM students)\nUNION ALL\n(SELECT * FROM students EXCEPT SELECT student_id, student_name, email FROM class_flat);", "columns": ["student_id", "student_name", "email"], "rows": []},
+  {"sql": "(SELECT course_id, course_name, instructor_id FROM class_flat EXCEPT SELECT * FROM courses)\nUNION ALL\n(SELECT * FROM courses EXCEPT SELECT course_id, course_name, instructor_id FROM class_flat);", "columns": ["course_id", "course_name", "instructor_id"], "rows": []},
+  {"sql": "(SELECT instructor_id, instructor_name FROM class_flat EXCEPT SELECT * FROM instructors)\nUNION ALL\n(SELECT * FROM instructors EXCEPT SELECT instructor_id, instructor_name FROM class_flat);", "columns": ["instructor_id", "instructor_name"], "rows": []},
+  {"sql": "(SELECT student_id, course_id FROM class_flat EXCEPT SELECT * FROM enrollments)\nUNION ALL\n(SELECT * FROM enrollments EXCEPT SELECT student_id, course_id FROM class_flat);", "columns": ["student_id", "course_id"], "rows": []}
+ ],
+ "F-16": [
+  {"sql": "SELECT COUNT(*), COUNT(e.emp_id)\nFROM   departments AS d\nLEFT JOIN employees AS e ON e.dept_id = d.dept_id\nWHERE  d.dept_id = 60;", "columns": ["COUNT(*)", "COUNT(e.emp_id)"], "rows": [
+   ["1", "0"]
+  ]},
+  {"sql": "SELECT COUNT(*), COUNT(DISTINCT c.customer_id)\nFROM   customers AS c\nLEFT JOIN orders AS o ON c.customer_id = o.customer_id\nWHERE  c.customer_id IN (1, 7);", "columns": ["COUNT(*)", "COUNT(DISTINCT c.customer_id)"], "rows": [
+   ["5", "2"]
+  ]},
+  {"sql": "SELECT e.emp_id, d.dept_id FROM employees AS e RIGHT JOIN departments AS d ON e.dept_id = d.dept_id\nEXCEPT ALL\nSELECT e.emp_id, d.dept_id FROM departments AS d LEFT JOIN employees AS e ON e.dept_id = d.dept_id;", "columns": ["emp_id", "dept_id"], "rows": []}
+ ]
+}}
