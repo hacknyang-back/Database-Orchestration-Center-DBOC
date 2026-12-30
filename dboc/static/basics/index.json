@@ -2,7 +2,7 @@
   "server": "11.8.10",
   "parts": [
     {"id": "T", "no": "PART 01", "title": "데이터베이스 이론", "line": "데이터베이스가 무엇이고, 왜 표를 나누고, 키가 왜 필요한지 배웁니다.", "units": [
-      {"id": "T01", "no": "01", "title": "데이터베이스와 DBMS", "line": "데이터, DB, DBMS, SQL의 차이", "ready": false},
+      {"id": "T01", "no": "01", "title": "데이터베이스와 DBMS", "line": "데이터, DB, DBMS, SQL의 차이", "ready": true},
       {"id": "T02", "no": "02", "title": "데이터베이스의 발전", "line": "파일에서 관계형을 지나 NoSQL까지", "ready": true},
       {"id": "T03", "no": "03", "title": "관계형 데이터베이스의 구조", "line": "표, 줄, 열과 릴레이션", "ready": true},
       {"id": "T04", "no": "04", "title": "키와 무결성", "line": "기본 키, 외래 키, 제약", "ready": true},
@@ -65,7 +65,14 @@
     "ms-norm": {"t": "Description of the database normalization basics", "url": "https://learn.microsoft.com/en-us/previous-versions/troubleshoot/microsoft-365/microsoft-365-apps/access/database-normalization-description", "prod": "Microsoft Learn", "checked": "1NF~3NF의 쉬운 설명. 대부분 3NF까지면 되고, 작은 표가 많아지면 느려질 수 있음", "date": "2026-12-30"},
     "mdb-insert": {"t": "INSERT", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/inserting-loading-data/insert", "prod": "MariaDB Server", "checked": "INSERT INTO 표 VALUES (값)의 모양", "date": "2026-12-30"},
     "mdb-order": {"t": "ORDER BY", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/order-by", "prod": "MariaDB Server", "checked": "결과의 순서를 정함. 따로 쓰지 않으면 작은 값부터", "date": "2026-12-30"},
+    "mdb-intro": {"t": "Introduction to Relational Databases", "url": "https://mariadb.com/docs/general-resources/database-theory/introduction-to-relational-databases", "prod": "MariaDB 문서", "checked": "데이터베이스와 그것을 다루는 소프트웨어를 함께 DBMS라 함. SQL은 MariaDB, PostgreSQL, MySQL, Oracle, SQL Server가 대부분 함께 쓰는 말", "date": "2026-12-30"},
     "oracle-db": {"t": "What Is a Database?", "url": "https://www.oracle.com/database/what-is-database/", "prod": "Oracle", "checked": "DB는 정리해 모아 둔 자료, DBMS는 자료와 쓰는 사람·프로그램 사이에 서는 소프트웨어", "date": "2026-12-30"},
+    "mdb-connect": {"t": "Connecting to MariaDB Guide", "url": "https://mariadb.com/docs/server/mariadb-quickstart-guides/mariadb-connecting-guide", "prod": "MariaDB Server", "checked": "주소를 따로 안 주면 localhost이고 소켓 파일로 접속. TCP의 기본 포트는 3306. SOCKET은 같은 서버 안의 접속", "date": "2026-12-30"},
+    "mdb-user": {"t": "CREATE USER", "url": "https://mariadb.com/docs/server/reference/sql-statements/account-management-sql-statements/create-user", "prod": "MariaDB Server", "checked": "계정은 '사용자'@'호스트' 모양. 리눅스에서 localhost는 소켓 접속만 뜻하고 127.0.0.1과 다름", "date": "2026-12-30"},
+    "mdb-socket": {"t": "Authentication Plugin - Unix Socket", "url": "https://mariadb.com/docs/server/reference/plugins/authentication-plugins/authentication-plugin-unix-socket", "prod": "MariaDB Server", "checked": "root@localhost는 기본으로 unix_socket을 씀. 소켓에 접속한 리눅스 사용자와 이름이 같은 DB 계정으로 들어감", "date": "2026-12-30"},
+    "mdb-innodb": {"t": "InnoDB Introduction", "url": "https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-storage-engine-introduction", "prod": "MariaDB Server", "checked": "InnoDB가 기본 저장 엔진", "date": "2026-12-30"},
+    "mdb-pool": {"t": "InnoDB Buffer Pool", "url": "https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-buffer-pool", "prod": "MariaDB Server", "checked": "최근에 읽은 자료를 메모리에 두어 다시 빨리 읽음", "date": "2026-12-30"},
+    "mdb-redo": {"t": "InnoDB Redo Log", "url": "https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-redo-log", "prod": "MariaDB Server", "checked": "디스크에 적는 변경 기록. 서버가 갑자기 멈춘 뒤 다시 켤 때 이것으로 되살림", "date": "2026-12-30"},
     "mdb-early": {"t": "Exploring Early Database Models", "url": "https://mariadb.com/docs/general-resources/database-theory/exploring-early-database-models", "prod": "MariaDB 문서", "checked": "DBMS가 없던 때의 문제: 서로 관계없는 파일, 중복, 어긋난 자료", "date": "2026-12-30"},
     "mdb-hier": {"t": "Understanding the Hierarchical Database Model", "url": "https://mariadb.com/docs/general-resources/database-theory/understanding-the-hierarchical-database-model", "prod": "MariaDB 문서", "checked": "나무 모양. 부모는 하나. 다대다 관계를 담기 어려움", "date": "2026-12-30"},
     "mdb-net": {"t": "Understanding the Network Database Model", "url": "https://mariadb.com/docs/general-resources/database-theory/understanding-the-network-database-model", "prod": "MariaDB 문서", "checked": "부모가 여럿일 수 있음. 프로그래머가 구조를 잘 알아야 함", "date": "2026-12-30"},

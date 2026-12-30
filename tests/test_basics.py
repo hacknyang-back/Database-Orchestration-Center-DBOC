@@ -63,6 +63,13 @@ def test_the_contents_has_seventeen_units_in_order():
     assert titles["S02"] == "SELECT로 찾기" and titles["S06"] == "서브쿼리와 WITH"
 
 
+def test_the_units_that_can_be_opened_lead_to_each_other():
+    assert READY[:7] == [f"T{n:02d}" for n in range(1, 8)]
+    titles = {u["id"]: f"{'이론' if u['id'][0] == 'T' else 'SQL'} {u['no']} {u['title']}" for u in UNITS}
+    for a, b in zip(READY, READY[1:]):
+        assert unit(a)["next"]["href"] == f"#/basics/{b}" and unit(a)["next"]["title"] == titles[b], a
+
+
 def test_a_unit_that_is_not_ready_has_no_link_and_no_files():
     assert not [u["id"] for u in UNITS if not u.get("ready") and ("href" in u or (BASE / "units" / f"{u['id']}.json").exists())]
     assert {p.stem for p in (BASE / "units").glob("*.json")} == set(READY)
@@ -107,6 +114,30 @@ def test_a_lesson_has_every_part_it_must_have(i):
         assert "mistake" in kinds and len(tries) == 2 and all(t["ex"] for t in tries)
     for b in doc["blocks"]:
         assert re.search(rf"^  {b['type']}: \(b\) =>", JS, re.M), f"basics.js draws no {b['type']}"
+
+
+def test_every_clause_is_explained_where_it_first_appears():
+    clause = re.compile(r"^\s*(SELECT|FROM|(?:(?:LEFT|RIGHT|INNER|CROSS) )?JOIN|ON|WHERE|GROUP BY|HAVING|ORDER BY|INSERT INTO|VALUES|UPDATE|SET|DELETE FROM|CREATE (?:TEMPORARY )?TABLE|FOREIGN KEY|EXCEPT|UNION(?: ALL)?|WITH)\b")
+    known = set()
+    for i in WITH_SQL:
+        doc, ex = unit(i), results(i)["examples"]
+        reads = {k: [x for x, _ in v] for k, v in doc.get("reads", {}).items()}
+        for b in doc["blocks"]:
+            if b["type"] == "join":
+                reads |= {k["ex"]: [x for x, _ in b["reads"] if any(flat(x) in flat(table(i, y["ex"])["sql"]) for y in b["kinds"])] for k in b["kinds"]}
+                assert len(reads[b["kinds"][0]["ex"]]) == len(b["reads"]), "a clause none of the four has"
+        own = {m[1] for v in reads.values() for x in v if (m := clause.match(flat(x)))} | {"SET" for v in reads.values() for x in v if "SET " in x}
+        for k, v in doc.get("reads", {}).items():
+            for x, says in v:
+                assert says and any(flat(x) in flat(s.get("sql", "")) for s in ex[k]), (i, k, x)
+        for k, steps in ex.items():
+            for line in (ln for s in steps for ln in s.get("sql", "").split("\n")):
+                if (m := clause.match(flat(line))) and m[1] not in known | own:
+                    raise AssertionError(f"{k}: nobody explains {m[1]}")
+        known |= own
+    join = {x.split(" ")[0] for x, _ in block("S05", "join")["reads"]}
+    assert {"SELECT", "FROM", "INNER", "LEFT", "RIGHT", "CROSS", "ON", "ORDER"} <= join, "the JOIN unit explains all of it again"
+    assert "별명" in dict(block("S05", "join")["reads"])["FROM employees AS e"]
 
 
 def test_exam_words_stand_beside_the_easy_words():
