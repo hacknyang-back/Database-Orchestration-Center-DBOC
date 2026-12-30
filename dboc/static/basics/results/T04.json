@@ -1,0 +1,35 @@
+{"unit": "T04", "server": "MariaDB 11.8.10", "made": "2026-12-30", "examples": {
+ "T04-01": [
+  {"sql": "SELECT *\nFROM   students\nORDER  BY student_id;", "columns": ["student_id", "student_name", "email"], "rows": [
+   ["101", "김민수", "minsu@example.com"],
+   ["102", "이지은", "jieun@example.com"],
+   ["103", "박준호", "junho@example.com"]
+  ]}
+ ],
+ "T04-02": [
+  {"sql": "INSERT INTO students\nVALUES (101, '한도윤', 'do@example.com');", "error": {"code": 1062, "message": "Duplicate entry '101' for key 'PRIMARY'"}}
+ ],
+ "T04-03": [
+  {"sql": "INSERT INTO students\nVALUES (NULL, '한도윤', 'do@example.com');", "error": {"code": 1048, "message": "Column 'student_id' cannot be null"}}
+ ],
+ "T04-04": [
+  {"sql": "INSERT INTO enrollments\nVALUES (102, 999);", "error": {"code": 1452, "message": "Cannot add or update a child row: a foreign key constraint fails (`hacknyang_academy_lab`.`enrollments`, CONSTRAINT `fk_enroll_course` FOREIGN KEY (`course_id`) REFERENCES `courses` (`course_id`))"}}
+ ],
+ "T04-05": [
+  {"sql": "DELETE FROM courses\nWHERE  course_id = 301;", "error": {"code": 1451, "message": "Cannot delete or update a parent row: a foreign key constraint fails (`hacknyang_academy_lab`.`enrollments`, CONSTRAINT `fk_enroll_course` FOREIGN KEY (`course_id`) REFERENCES `courses` (`course_id`))"}}
+ ],
+ "T04-06": [
+  {"sql": "INSERT INTO courses\nVALUES ('삼백사', 'Security', 202);", "error": {"code": 1366, "message": "Incorrect integer value: '삼백사' for column `hacknyang_academy_lab`.`courses`.`course_id` at row 1"}}
+ ],
+ "T04-07": [
+  {"sql": "UPDATE employees SET salary = 0\nWHERE  emp_id = 1;", "error": {"code": 4025, "message": "CONSTRAINT `ck_emp_salary` failed for `hacknyang_company_lab`.`employees`"}}
+ ],
+ "T04-08": [
+  {"sql": "INSERT INTO employees\n  (emp_id, emp_name, dept_id, salary, hire_date)\nVALUES (11, '고나린', NULL, 3300000, '2026-12-28');", "changed": 1},
+  {"sql": "SELECT emp_id, emp_name, dept_id\nFROM   employees\nWHERE  dept_id IS NULL\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "dept_id"], "rows": [
+   ["8", "서이안", null],
+   ["10", "임다온", null],
+   ["11", "고나린", null]
+  ]}
+ ]
+}}

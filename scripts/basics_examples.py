@@ -47,6 +47,20 @@ def join(kind, order, on="\nON     e.dept_id = d.dept_id"):
     return f"SELECT e.emp_id, e.emp_name, d.dept_id, d.dept_name\nFROM   employees AS e\n{kind} JOIN departments AS d{on}\nORDER  BY {order};"
 
 
+T04 = [
+    E("T04-01", "academy", S("SELECT *\nFROM   students\nORDER  BY student_id;", rows=3)),
+    # each rule of the tables, broken once
+    E("T04-02", "academy", S("INSERT INTO students\nVALUES (101, '한도윤', 'do@example.com');", err=1062)),
+    E("T04-03", "academy", S("INSERT INTO students\nVALUES (NULL, '한도윤', 'do@example.com');", err=1048)),
+    E("T04-04", "academy", S("INSERT INTO enrollments\nVALUES (102, 999);", err=1452)),
+    E("T04-05", "academy", S("DELETE FROM courses\nWHERE  course_id = 301;", err=1451)),
+    E("T04-06", "academy", S("INSERT INTO courses\nVALUES ('삼백사', 'Security', 202);", err=1366)),
+    E("T04-07", "company", S("UPDATE employees SET salary = 0\nWHERE  emp_id = 1;", err=4025)),
+    # a foreign key that may be empty
+    E("T04-08", "company", "INSERT INTO employees\n  (emp_id, emp_name, dept_id, salary, hire_date)\nVALUES (11, '고나린', NULL, 3300000, '2026-12-28');",
+      S("SELECT emp_id, emp_name, dept_id\nFROM   employees\nWHERE  dept_id IS NULL\nORDER  BY emp_id;", rows=3)),
+]
+
 T05 = [
     E("T05-01", "academy", S("SELECT * FROM students ORDER BY student_id;", rows=3)),
     E("T05-02", "academy", S("SELECT * FROM enrollments ORDER BY student_id, course_id;", rows=4)),
@@ -176,4 +190,4 @@ F = [
         "SELECT e.emp_id, d.dept_id FROM departments AS d LEFT JOIN employees AS e ON e.dept_id = d.dept_id;", rows=0)),
 ]
 
-EXAMPLES = T05 + T06 + S05 + F
+EXAMPLES = T04 + T05 + T06 + S05 + F

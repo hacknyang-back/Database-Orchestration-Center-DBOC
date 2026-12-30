@@ -109,6 +109,19 @@ def test_a_lesson_has_every_part_it_must_have(i):
         assert re.search(rf"^  {b['type']}: \(b\) =>", JS, re.M), f"basics.js draws no {b['type']}"
 
 
+def test_exam_words_stand_beside_the_easy_words():
+    for i in READY:
+        text = (BASE / "units" / f"{i}.json").read_text("utf-8")
+        assert re.search(r"table\)", text), i
+        if i not in ("T01", "T02", "T07"):
+            assert "row)" in text and "column)" in text, i
+    for w in ("부분 함수 종속", "이행 함수 종속", "완전 함수 종속"):
+        assert w in JS + (BASE / "units" / "T06.json").read_text("utf-8"), w
+    t06 = (BASE / "units" / "T06.json").read_text("utf-8")
+    assert all(w in t06 for w in ("결정자", "종속자", "슈퍼키", "다치 종속", "조인 종속", "무손실 분해"))
+    assert all(w in (BASE / "units" / "T04.json").read_text("utf-8") for w in ("유일성", "최소성", "사용자 정의 무결성", "자연키", "대리키"))
+
+
 def fks(tables):
     return {(t["name"], c, to) for t in tables for c, to in t.get("fk", {}).items()}
 
@@ -134,6 +147,31 @@ def test_the_relation_drawing_is_what_the_server_says():
                 assert {r[cols.index(c)] for r in table(i, x["ex"])["rows"]} <= {r[col] for r in there["rows"]}
     # the lines of the drawing grow with the steps
     assert [len(fks(s["tables"])) for s in block("T06", "norm")["stages"]] == [0, 0, 2, 3]
+
+
+def test_the_key_boxes_hold_what_the_table_gives():
+    t, nest = table("T04", "T04-01"), block("T04", "nest")
+    cols = t["columns"]
+    unique = {"student_id", "email"}          # the declared rules, not only the three lines
+    supers = {frozenset(c for k, c in enumerate(cols) if n >> k & 1) for n in range(1, 2 ** len(cols))}
+    supers = {s for s in supers if s & unique}
+    for s in supers:
+        assert len({tuple(r[cols.index(c)] for c in s) for r in t["rows"]}) == len(t["rows"])
+    drawn = [{frozenset(x.strip("{}").split(", ")) for x in la["sets"]} for la in nest["layers"]]
+    assert drawn[0] == supers and drawn[1] == {s for s in supers if not any(o < s for o in supers)} and drawn[2] == {frozenset({"student_id"})}
+    create = SQL["academy.sql"]
+    students = create[create.index("CREATE TABLE hacknyang_academy_lab.students"):].split(";")[0]
+    assert "PRIMARY KEY (student_id)" in students and re.search(r"UNIQUE KEY \w+ \(email\)", students) and re.search(r"email +VARCHAR\(100\) +NOT NULL", students)
+
+
+def test_the_rules_that_are_broken_and_the_one_that_is_not():
+    codes = {e: results("T04")["examples"][e][0]["error"]["code"] for e in results("T04")["examples"] if "error" in results("T04")["examples"][e][0]}
+    assert sorted(codes.values()) == [1048, 1062, 1366, 1451, 1452, 4025]
+    put, seen = results("T04")["examples"]["T04-08"]          # a foreign key may be empty where the column allows it
+    assert put["changed"] == 1 and "NULL" in put["sql"]
+    assert any(r[0] == "11" and r[2] is None for r in seen["rows"])
+    one = results("T05")["examples"]["T05-08"]
+    assert "UNIQUE" in one[0]["sql"] and one[1]["changed"] == 1 and one[2]["error"]["code"] == 1062
 
 
 @pytest.mark.parametrize("i,b", [("T05", b) for b in unit("T05")["blocks"] if b["type"] == "links"] + [("S05", d["chain"]) for d in walk(unit("S05")) if "chain" in d])
