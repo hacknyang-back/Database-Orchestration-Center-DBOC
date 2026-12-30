@@ -8,7 +8,7 @@
       {"id": "T04", "no": "04", "title": "키와 무결성", "line": "기본 키, 외래 키, 제약", "ready": false},
       {"id": "T05", "no": "05", "title": "표의 관계와 ERD", "line": "1:1, 1:N, N:M과 관계 그림", "ready": false},
       {"id": "T06", "no": "06", "title": "정규화와 이상 현상", "line": "왜 표를 나누는가", "ready": true},
-      {"id": "T07", "no": "07", "title": "여러 가지 데이터베이스", "line": "문서형, 키-값, 그래프 등", "ready": false}
+      {"id": "T07", "no": "07", "title": "여러 가지 데이터베이스", "line": "문서형, 키-값, 그래프 등", "ready": true}
     ]},
     {"id": "S", "no": "PART 02", "title": "SQL 기초와 실습", "line": "연습 자료에 SQL을 쳐 보며 찾고, 잇고, 고치고, 지키는 법을 배웁니다.", "units": [
       {"id": "S01", "no": "01", "title": "DB와 표 확인", "line": "무엇이 들어 있는지 보기", "ready": false},
@@ -65,11 +65,22 @@
     "ms-norm": {"t": "Description of the database normalization basics", "url": "https://learn.microsoft.com/en-us/previous-versions/troubleshoot/microsoft-365/microsoft-365-apps/access/database-normalization-description", "prod": "Microsoft Learn", "checked": "1NF~3NF의 쉬운 설명. 대부분 3NF까지면 되고, 작은 표가 많아지면 느려질 수 있음", "date": "2026-12-30"},
     "mdb-insert": {"t": "INSERT", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/inserting-loading-data/insert", "prod": "MariaDB Server", "checked": "INSERT INTO 표 VALUES (값)의 모양", "date": "2026-12-30"},
     "mdb-order": {"t": "ORDER BY", "url": "https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/selecting-data/order-by", "prod": "MariaDB Server", "checked": "결과의 순서를 정함. 따로 쓰지 않으면 작은 값부터", "date": "2026-12-30"},
+    "mongo-nosql": {"t": "What Is NoSQL?", "url": "https://www.mongodb.com/resources/basics/databases/nosql-explained", "prod": "MongoDB", "checked": "2000년대 후반에 나타남. 문서, 키-값, 와이드 컬럼, 그래프의 네 종류", "date": "2026-12-30"},
+    "crdb": {"t": "Architecture Overview", "url": "https://docs.cockroachlabs.com/docs/stable/architecture/overview", "prod": "CockroachDB", "checked": "여러 서버에 자료를 나눠 셋 이상 복제하고, 어느 서버에나 SQL을 보낼 수 있음", "date": "2026-12-30"},
+    "mdb-vector": {"t": "Vector Overview", "url": "https://mariadb.com/docs/server/reference/sql-structure/vectors/vector-overview", "prod": "MariaDB Server", "checked": "AI 모델이 만든 벡터를 저장하고 가까운 것을 찾음. 11.8부터 정식", "date": "2026-12-30"},
     "wiki-fd": {"t": "Functional dependency", "url": "https://en.wikipedia.org/wiki/Functional_dependency", "prod": "Wikipedia", "checked": "결정자(determinant)와 종속자(dependent)", "date": "2026-12-30"},
     "wiki-bcnf": {"t": "Boyce–Codd normal form", "url": "https://en.wikipedia.org/wiki/Boyce%E2%80%93Codd_normal_form", "prod": "Wikipedia", "checked": "당연하지 않은 모든 함수 종속의 결정자가 슈퍼키", "date": "2026-12-30"},
     "wiki-4nf": {"t": "Fourth normal form", "url": "https://en.wikipedia.org/wiki/Fourth_normal_form", "prod": "Wikipedia", "checked": "다치 종속(multivalued dependency)", "date": "2026-12-30"},
     "wiki-5nf": {"t": "Fifth normal form", "url": "https://en.wikipedia.org/wiki/Fifth_normal_form", "prod": "Wikipedia", "checked": "조인 종속(join dependency). 후보키가 같은 경우를 빼고 더 작은 표로 무손실 분해되지 않는 상태", "date": "2026-12-30"},
-    "wiki-lossless": {"t": "Lossless join decomposition", "url": "https://en.wikipedia.org/wiki/Lossless_join_decomposition", "prod": "Wikipedia", "checked": "나눈 표를 자연 조인하면 원래 표가 그대로 나옴", "date": "2026-12-30"}
+    "wiki-lossless": {"t": "Lossless join decomposition", "url": "https://en.wikipedia.org/wiki/Lossless_join_decomposition", "prod": "Wikipedia", "checked": "나눈 표를 자연 조인하면 원래 표가 그대로 나옴", "date": "2026-12-30"},
+    "aws-nosql": {"t": "What is NoSQL?", "url": "https://aws.amazon.com/nosql/", "prod": "AWS", "checked": "키-값, 문서, 그래프, 메모리 저장소의 쓰임. 그래프로 클라우드 보안의 관계를 분석한 예", "date": "2026-12-30"},
+    "ms-models": {"t": "Understand data models", "url": "https://learn.microsoft.com/en-us/azure/architecture/data-guide/technology-choices/understand-data-store-models", "prod": "Microsoft Learn", "checked": "종류마다 맞는 일과 주의할 점. 한 제품이 여러 종류를 지원하기도 함", "date": "2026-12-30"},
+    "redis": {"t": "Redis data types", "url": "https://redis.io/docs/latest/develop/data-types/", "prod": "Redis", "checked": "문자열, 해시, JSON, 시계열, 벡터 등 여러 자료 모양을 지원함", "date": "2026-12-30"},
+    "neo4j": {"t": "Graph database concepts", "url": "https://neo4j.com/docs/getting-started/appendix/graphdb-concepts/", "prod": "Neo4j", "checked": "노드와 관계로 저장함", "date": "2026-12-30"},
+    "cassandra": {"t": "Overview", "url": "https://cassandra.apache.org/doc/latest/cassandra/architecture/overview.html", "prod": "Apache Cassandra", "checked": "파티션으로 나눈 와이드 컬럼 구조. 나중에 같아지는 일관성(eventual consistency)", "date": "2026-12-30"},
+    "influx": {"t": "Get started with InfluxDB", "url": "https://docs.influxdata.com/influxdb/v2/get-started/", "prod": "InfluxDB", "checked": "시계열은 시간 순서로 쌓은 값", "date": "2026-12-30"},
+    "qdrant": {"t": "Qdrant overview", "url": "https://qdrant.tech/documentation/overview/", "prod": "Qdrant", "checked": "글, 그림, 소리를 벡터로 바꿔 뜻이 가까운 것을 찾음", "date": "2026-12-30"},
+    "mdb-json": {"t": "JSON Data Type", "url": "https://mariadb.com/docs/server/reference/data-types/string-data-types/json", "prod": "MariaDB Server", "checked": "JSON은 LONGTEXT의 다른 이름. JSON_VALID로 모양을 확인함", "date": "2026-12-30"}
   },
   "lab": {
     "names": "공식 컨테이너(11.8.10)에는 `mysql`, `mysqldump`라는 이름이 없어서 `mariadb`, `mariadb-dump`를 씁니다. 이 이름은 다른 컴퓨터의 공식 컨테이너에서 확인했습니다.",

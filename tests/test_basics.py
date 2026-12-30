@@ -113,6 +113,12 @@ def fks(tables):
     return {(t["name"], c, to) for t in tables for c, to in t.get("fk", {}).items()}
 
 
+def test_the_eight_kinds_say_the_same_five_things():
+    g = block("T07", "grid")["grid"]
+    assert g["columns"] == ["종류", "담는 모양", "관계형과 다른 점", "장점", "제품과 쓰는 곳", "주의할 점"]
+    assert [r[0] for r in g["rows"]] == ["관계형", "문서형", "키-값", "그래프", "와이드 컬럼", "시계열", "벡터", "분산 SQL"] and all(all(r) for r in g["rows"])
+
+
 def test_the_page_has_no_number_that_only_looks_like_a_result():
     for i in READY:
         for d in walk(unit(i)):
