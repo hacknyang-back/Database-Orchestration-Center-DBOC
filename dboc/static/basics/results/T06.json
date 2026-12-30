@@ -67,7 +67,7 @@
   ]}
  ],
  "T06-10": [
-  {"sql": "SELECT DISTINCT course_id, course_name, instructor_id, instructor_name\nFROM   class_flat ORDER BY course_id;", "columns": ["course_id", "course_name", "instructor_id", "instructor_name"], "rows": [
+  {"sql": "SELECT DISTINCT course_id, course_name,\n       instructor_id, instructor_name\nFROM   class_flat ORDER BY course_id;", "columns": ["course_id", "course_name", "instructor_id", "instructor_name"], "rows": [
    ["301", "Linux", "201", "최강사"],
    ["302", "Docker", "201", "최강사"],
    ["303", "Network", "202", "정강사"]

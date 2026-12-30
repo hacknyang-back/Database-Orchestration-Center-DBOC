@@ -66,8 +66,8 @@ T03 = [
 T04 = [
     E("T04-01", "academy", S("SELECT *\nFROM   students\nORDER  BY student_id;", rows=3)),
     # each rule of the tables, broken once
-    E("T04-02", "academy", S("INSERT INTO students\nVALUES (101, '한도윤', 'do@example.com');", err=1062)),
-    E("T04-03", "academy", S("INSERT INTO students\nVALUES (NULL, '한도윤', 'do@example.com');", err=1048)),
+    E("T04-02", "academy", S("INSERT INTO students\nVALUES\n  (101, '한도윤', 'do@example.com');", err=1062)),
+    E("T04-03", "academy", S("INSERT INTO students\nVALUES\n  (NULL, '한도윤', 'do@example.com');", err=1048)),
     E("T04-04", "academy", S("INSERT INTO enrollments\nVALUES (102, 999);", err=1452)),
     E("T04-05", "academy", S("DELETE FROM courses\nWHERE  course_id = 301;", err=1451)),
     E("T04-06", "academy", S("INSERT INTO courses\nVALUES ('삼백사', 'Security', 202);", err=1366)),
@@ -107,7 +107,7 @@ T06 = [
     E("T06-08", "academy", "DELETE FROM enrollments\nWHERE  student_id = 103 AND course_id = 303;", S("SELECT * FROM courses ORDER BY course_id;", rows=3)),
     # 2NF: three tables cut out of class_flat
     E("T06-09", "academy", S("SELECT DISTINCT student_id, student_name, email\nFROM   class_flat ORDER BY student_id;", rows=3)),
-    E("T06-10", "academy", S("SELECT DISTINCT course_id, course_name, instructor_id, instructor_name\nFROM   class_flat ORDER BY course_id;", rows=3)),
+    E("T06-10", "academy", S("SELECT DISTINCT course_id, course_name,\n       instructor_id, instructor_name\nFROM   class_flat ORDER BY course_id;", rows=3)),
     E("T06-11", "academy", S("SELECT student_id, course_id\nFROM   class_flat ORDER BY student_id, course_id;", rows=4)),
     # 3NF: courses is cut once more
     E("T06-12", "academy", S("SELECT DISTINCT course_id, course_name, instructor_id\nFROM   class_flat ORDER BY course_id;", rows=3)),
@@ -163,7 +163,7 @@ S03 = [
     E("S03-04", "company", S("SELECT TRUE AND NULL, FALSE AND NULL,\n       TRUE OR NULL,  FALSE OR NULL;", rows=1)),
     E("S03-05", "company", S("SELECT customer_id, city, email\nFROM   customers\nWHERE  city = '서울'\n   OR  city = '부산'\n  AND  email IS NOT NULL\nORDER  BY customer_id;", rows=4)),
     E("S03-06", "company", S("SELECT customer_id, city, email\nFROM   customers\nWHERE  (city = '서울'\n   OR   city = '부산')\n  AND  email IS NOT NULL\nORDER  BY customer_id;", rows=3)),
-    E("S03-07", "company", S("SELECT customer_id,\n       COALESCE(city, '모름') AS city_shown\nFROM   customers\nWHERE  customer_id IN (4, 5)\nORDER  BY customer_id;", rows=2)),
+    E("S03-07", "company", S("SELECT customer_id,\n       COALESCE(city, '모름')\n         AS city_shown\nFROM   customers\nWHERE  customer_id IN (4, 5)\nORDER  BY customer_id;", rows=2)),
     E("S03-08", "company", S("SELECT customer_id, city\nFROM   customers\nWHERE  city = NULL;", rows=0)),
     E("S03-09", "company", S("SELECT customer_id, city\nFROM   customers\nWHERE  city IS NULL\nORDER  BY customer_id;", rows=1)),
     E("S03-10", "company", S("SELECT customer_id, city\nFROM   customers\nWHERE  NOT city = '서울'\nORDER  BY customer_id;", rows=5)),
@@ -253,7 +253,7 @@ S06 = [
 
 FIVE = "SELECT salary FROM employees WHERE emp_id = 5;"
 BOSS = S("SELECT emp_name, salary FROM employees WHERE emp_id = 1;", rows=1)
-SWAP = ("START TRANSACTION;", "UPDATE orders SET status = '취소' WHERE order_id = 1011;", "INSERT INTO orders (order_id, customer_id, order_date, amount)\nVALUES (1013, 1, '2026-12-28', 1800000);")
+SWAP = ("START TRANSACTION;", "UPDATE orders SET status = '취소' WHERE order_id = 1011;", "INSERT INTO orders\n  (order_id, customer_id, order_date, amount)\nVALUES (1013, 1, '2026-12-28', 1800000);")
 SWAPPED = "SELECT order_id, amount, status FROM orders\nWHERE  order_id IN (1011, 1013) ORDER BY order_id;"
 
 
@@ -266,7 +266,7 @@ def two(level, *steps):
 UP = "UPDATE employees SET salary = {} WHERE emp_id = 5;"
 
 S07 = [
-    E("S07-01", "company", "INSERT INTO orders\n  (order_id, customer_id, order_date, amount)\nVALUES (1013, 7, '2026-12-28', 500000);",
+    E("S07-01", "company", "INSERT INTO orders\n  (order_id, customer_id,\n   order_date, amount)\nVALUES (1013, 7, '2026-12-28', 500000);",
       S("SELECT customer_id, status, note\nFROM   orders WHERE order_id = 1013;", rows=1)),
     E("S07-02", "company", "UPDATE orders\nSET    status = '배송'\nWHERE  order_id = 1012;", S("SELECT order_id, status\nFROM   orders WHERE order_id = 1012;", rows=1)),
     E("S07-03", "company", "DELETE FROM orders\nWHERE  order_id = 1005;", S("SELECT COUNT(*)\nFROM   orders;", rows=1)),
@@ -276,8 +276,8 @@ S07 = [
     E("S07-06", "company", "START TRANSACTION;", UP.format(5000000), "CREATE TABLE memo (id INT);", "ROLLBACK;", S(FIVE, rows=1)),
     # two sessions, the same line
     E("S07-07", "company", *two(None, ("A", "START TRANSACTION;"), ("A", UP.format(4300000)), ("B", FIVE), ("B", UP.format(4400000), {"waits": True}), ("A", "COMMIT;"), ("B", FIVE))),
-    E("S07-08", "company", *two("REPEATABLE READ", ("A", "START TRANSACTION;"), ("A", FIVE), ("B", UP.format(4300000)), ("A", FIVE), ("A", UP.format("salary + 50000"), {"err": 1020}), ("A", FIVE))),
-    E("S07-09", "company", *two("READ COMMITTED", ("A", "START TRANSACTION;"), ("A", FIVE), ("B", UP.format(4300000)), ("A", FIVE), ("A", UP.format("salary + 50000")), ("A", "COMMIT;"), ("A", FIVE))),
+    E("S07-08", "company", *two("REPEATABLE READ", ("A", "START TRANSACTION;"), ("A", FIVE), ("B", UP.format(4300000)), ("A", FIVE), ("A", UP.format("salary + 50000").replace(" WHERE", "\nWHERE "), {"err": 1020}), ("A", FIVE))),
+    E("S07-09", "company", *two("READ COMMITTED", ("A", "START TRANSACTION;"), ("A", FIVE), ("B", UP.format(4300000)), ("A", FIVE), ("A", UP.format("salary + 50000").replace(" WHERE", "\nWHERE ")), ("A", "COMMIT;"), ("A", FIVE))),
     # WHERE forgotten: for good, and with a way back
     E("S07-10", "company", "UPDATE employees SET salary = 4300000;", "ROLLBACK;", BOSS),
     E("S07-11", "company", "START TRANSACTION;", "UPDATE employees SET salary = 4300000;", "ROLLBACK;", BOSS),

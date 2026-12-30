@@ -9,10 +9,10 @@
   ]}
  ],
  "T04-02": [
-  {"sql": "INSERT INTO students\nVALUES (101, '한도윤', 'do@example.com');", "error": {"code": 1062, "message": "Duplicate entry '101' for key 'PRIMARY'"}}
+  {"sql": "INSERT INTO students\nVALUES\n  (101, '한도윤', 'do@example.com');", "error": {"code": 1062, "message": "Duplicate entry '101' for key 'PRIMARY'"}}
  ],
  "T04-03": [
-  {"sql": "INSERT INTO students\nVALUES (NULL, '한도윤', 'do@example.com');", "error": {"code": 1048, "message": "Column 'student_id' cannot be null"}}
+  {"sql": "INSERT INTO students\nVALUES\n  (NULL, '한도윤', 'do@example.com');", "error": {"code": 1048, "message": "Column 'student_id' cannot be null"}}
  ],
  "T04-04": [
   {"sql": "INSERT INTO enrollments\nVALUES (102, 999);", "error": {"code": 1452, "message": "Cannot add or update a child row: a foreign key constraint fails (`hacknyang_academy_lab`.`enrollments`, CONSTRAINT `fk_enroll_course` FOREIGN KEY (`course_id`) REFERENCES `courses` (`course_id`))"}}

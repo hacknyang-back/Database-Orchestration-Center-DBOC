@@ -51,7 +51,7 @@
   ]}
  ],
  "S03-07": [
-  {"sql": "SELECT customer_id,\n       COALESCE(city, '모름') AS city_shown\nFROM   customers\nWHERE  customer_id IN (4, 5)\nORDER  BY customer_id;", "columns": ["customer_id", "city_shown"], "rows": [
+  {"sql": "SELECT customer_id,\n       COALESCE(city, '모름')\n         AS city_shown\nFROM   customers\nWHERE  customer_id IN (4, 5)\nORDER  BY customer_id;", "columns": ["customer_id", "city_shown"], "rows": [
    ["4", "대전"],
    ["5", "모름"]
   ]}

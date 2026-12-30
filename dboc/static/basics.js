@@ -370,7 +370,7 @@ function duoHTML(s, on) {
 
 /* one deletion, and what it leaves on the Primary, on the Replica and in the backup made before it */
 function fateHTML(b, s) {
-  return `<p>${fmt(s.says)}</p><div class="b-fate">${b.places.map((p, i) => `${i ? `<div class="b-to${s.arrows[i - 1] ? " on" : ""}" aria-hidden="true">${s.arrows[i - 1] === "back" ? "←" : s.arrows[i - 1] ? "→" : ""}</div>` : ""}
+  return `<p>${fmt(s.says)}</p><div class="b-fate">${b.places.map((p, i) => `${i ? `<div class="b-arrow${s.arrows[i - 1] ? " on" : ""}" aria-hidden="true">${s.arrows[i - 1] === "back" ? "←" : s.arrows[i - 1] ? "→" : ""}</div>` : ""}
     <div class="b-page${s.now.includes(i) ? " on" : ""}"><h4>${e(p.name)}</h4><p class="b-count-left">${s.left[i] === null ? "아직 없음" : `orders ${s.left[i]}줄`}</p><p class="muted">${e(p.says)}</p></div>`).join("")}</div>`;
 }
 
