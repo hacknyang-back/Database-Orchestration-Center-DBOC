@@ -372,6 +372,31 @@ S09 = [
     E("S09-15", "company", plan("SELECT dept_id, dept_name\nFROM   departments;", rows=1)),
 ]
 
+def account(name, *grants):
+    return (f"CREATE USER '{name}'@'localhost'\nIDENTIFIED BY 'only-in-this-lab';", *(f"GRANT {g}\nTO '{name}'@'localhost';" for g in grants))
+
+
+READER = account("lab_reader", "SELECT\nON hacknyang_company_lab.*")
+APP = {"who": "B", "user": "lab_app"}
+COUNT = "SELECT COUNT(*) FROM orders;"
+S10 = [
+    E("S10-01", "company", *READER, "SHOW GRANTS FOR 'lab_reader'@'localhost';"),
+    E("S10-02", "company", *READER, S(COUNT, who="B", user="lab_reader", rows=1), S("DELETE FROM orders\nWHERE  order_id = 1001;", who="B", user="lab_reader", err=1142)),
+    E("S10-03", "company", *READER, "REVOKE SELECT\nON hacknyang_company_lab.*\nFROM 'lab_reader'@'localhost';", "SHOW GRANTS FOR 'lab_reader'@'localhost';", "DROP USER 'lab_reader'@'localhost';"),
+    E("S10-04", "company", "PREPARE find_emp FROM\n'SELECT emp_id, emp_name\n FROM   employees\n WHERE  emp_name = ?\n ORDER  BY emp_id';",
+      S("EXECUTE find_emp USING '김서준';", rows=2), S("EXECUTE find_emp USING 'O''Brien';", rows=0)),
+    # the backup, the accident, the way back
+    E("S10-05", "company", SUMS, Q("mariadb-dump --single-transaction \\\n  hacknyang_company_lab > backup.sql"), "DELETE FROM orders;", S(COUNT, rows=1),
+      Q("mariadb hacknyang_company_lab < backup.sql"), S(COUNT, rows=1), SUMS),
+    E("S10-06", "company", *account("lab_app", "ALL PRIVILEGES\nON hacknyang_company_lab.*"), S("DELETE FROM orders;", **APP), S(COUNT, rows=1, **APP)),
+    E("S10-07", "company", *account("lab_app", "SELECT, INSERT, UPDATE\nON hacknyang_company_lab.*"), S("DELETE FROM orders;", err=1142, **APP), S(COUNT, rows=1, **APP)),
+    E("S10-08", "company", *account("lab_hr", "SELECT\nON hacknyang_company_lab.employees"), S("SELECT COUNT(*) FROM employees;", who="B", user="lab_hr", rows=1),
+      S(COUNT, who="B", user="lab_hr", err=1142), "DROP USER 'lab_hr'@'localhost';"),
+    # a backup is tried by restoring it beside the original
+    E("S10-09", "company", Q("mariadb-dump --single-transaction \\\n  hacknyang_company_lab > backup.sql"), "CREATE DATABASE hacknyang_restore_check;", Q("mariadb hacknyang_restore_check < backup.sql"),
+      "CHECKSUM TABLE\n  hacknyang_company_lab.orders,\n  hacknyang_restore_check.orders;", "DROP DATABASE hacknyang_restore_check;"),
+]
+
 F = [
     E("F-01", "company", "SELECT @@sql_mode;", S("SELECT dept_id, emp_name, COUNT(*)\nFROM   employees\nGROUP  BY dept_id\nORDER  BY dept_id;", rows=6)),
     E("F-02", "company", "SELECT @@transaction_isolation, @@innodb_snapshot_isolation;"),
@@ -392,12 +417,7 @@ F = [
       S("INSERT INTO departments VALUES (70, NULL, NULL);", err=1048), S("UPDATE employees SET dept_id = 99 WHERE emp_id = 1;", err=1452),
       S("DELETE FROM departments WHERE dept_id = 10;", err=1451), S("UPDATE employees SET salary = 0 WHERE emp_id = 1;", err=4025),
       S("UPDATE departments SET location = REPEAT('가', 31) WHERE dept_id = 10;", err=1406)),
-    E("F-10", "company", "CREATE USER 'lab_reader'@'localhost' IDENTIFIED BY 'only-in-this-lab';", "GRANT SELECT ON hacknyang_company_lab.* TO 'lab_reader'@'localhost';",
-      S("SELECT COUNT(*) FROM orders;", who="B", user="lab_reader"), S("DELETE FROM orders WHERE order_id = 1001;", who="B", user="lab_reader", err=1142),
-      "DROP USER 'lab_reader'@'localhost';"),
     E("F-13", "company", "SELECT @@collation_database, 'k' = 'K';"),
-    E("F-14", "company", SUMS, Q("mariadb-dump --single-transaction hacknyang_company_lab > backup.sql"), "DELETE FROM orders;", "SELECT COUNT(*) FROM orders;",
-      Q("mariadb hacknyang_company_lab < backup.sql"), "SELECT COUNT(*) FROM orders;", SUMS),
     # the tables cut out of class_flat in T06 are the four tables of the practice data
     E("F-15", "academy", S("(SELECT DISTINCT student_id, student_name, email FROM class_flat EXCEPT SELECT * FROM students)\nUNION ALL\n"
                            "(SELECT * FROM students EXCEPT SELECT student_id, student_name, email FROM class_flat);", rows=0),
@@ -414,4 +434,4 @@ F = [
         "SELECT e.emp_id, d.dept_id FROM departments AS d LEFT JOIN employees AS e ON e.dept_id = d.dept_id;", rows=0)),
 ]
 
-EXAMPLES = T01 + T03 + T04 + T05 + T06 + S01 + S02 + S03 + S04 + S05 + S06 + S07 + S08 + S09 + F
+EXAMPLES = T01 + T03 + T04 + T05 + T06 + S01 + S02 + S03 + S04 + S05 + S06 + S07 + S08 + S09 + S10 + F

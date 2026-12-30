@@ -57,7 +57,7 @@ function viewContents(v) {
       <ol class="b-path">${o.steps.map((s) => `<li><a href="${e(s.href)}"><b>${e(s.title)}</b><span>${e(s.line)}</span><span class="b-from"><b>앞에서 배운 것</b> ${e(s.from)}</span><span class="b-to">→ ${e(s.to)}</span></a></li>`).join("")}</ol></section>
     ${nextBox({ href: `#/basics/${first.id}`, title: named(first), line: "처음이면 여기서 시작합니다." })}`;
 }
-const nextBox = (n) => `<nav class="b-next" aria-label="다음 할 일"><span>다음 할 일</span><a class="btn primary" href="${e(n.href)}">${e(n.title)} →</a><span class="muted">${e(n.line)}</span></nav>`;
+const nextBox = (n) => `<nav class="b-next" aria-label="다음 할 일"><span>다음 할 일</span><a class="btn primary" href="${e(n.href)}">${e(n.title)} →</a>${n.also ? `<a class="btn" href="${e(n.also.href)}">${e(n.also.title)} →</a>` : ""}<span class="muted">${e(n.line)}</span></nav>`;
 
 /* ---------- practice files ---------- */
 function viewLab(v) {
@@ -83,8 +83,19 @@ function viewUnit(v, part, unit, doc, res, at) {
   const kind = part.id === "T" ? "이론" : "SQL", all = ready(), before = all[all.indexOf(unit) - 1];
   v.innerHTML = `${X.page(`<span class="b-part">${kind} ${e(unit.no)}</span> ${e(unit.title)}`, `<b>마치면</b> ${fmt(doc.goal)}`, `${before ? `<a class="btn ghost" href="#/basics/${before.id}" title="${e(named(before))}">← 이전 단원</a>` : ""}<a class="btn ghost" href="#/basics">목차</a><a class="btn ghost" href="#/basics/lab">실습 준비</a>`)}
     ${res ? `<p class="b-ran" role="note"><b>미리 돌린 결과</b><span>이 화면의 SQL 결과와 오류는 ${e(res.made)}에 ${e(res.server)} 기본 설정에서 돌려 저장한 것입니다. 지금 실행한 것이 아니고, 등록된 서버와도 관계없습니다.</span><span class="b-hint">화면보다 넓은 표와 그림은 옆으로 밀어서 봅니다.</span></p>` : ""}
-    <div class="b-unit">${doc.blocks.map((b, i) => `<div class="b-block${b.half ? " half" : ""}" data-block="${i}">${BLOCK[b.type](b)}</div>`).join("")}</div>${nextBox(doc.next)}`;
+    <div class="b-unit">${doc.blocks.map((b, i) => `<div class="b-block${b.half ? " half" : ""}" data-block="${i}"${b.page ? ` data-page="${e(b.page)}"` : ""}>${BLOCK[b.type](b)}</div>${doc.pages && !i ? `<div class="b-pages">${seg("이 단원의 두 부분", doc.pages, 0)}</div>` : ""}`).join("")}</div>${doc.pages ? `<nav class="b-next" aria-label="다음 할 일" data-part><span>다음 할 일</span><button type="button" class="btn primary">${e(doc.pages[1].label)} →</button><span class="muted">이 단원의 나머지 반입니다.</span></nav>` : ""}${nextBox(doc.next)}`;
   doc.blocks.forEach((b, i) => { const el = v.querySelector(`[data-block="${i}"]`); if (LIVE[b.type]) LIVE[b.type](el, b, at); });
+  if (doc.pages) {       // a long unit in two parts: one is shown at a time. An address that names a step opens the part the step is in
+    const holds = (b) => b.page && [b.steps, b.kinds].some((l) => l?.some((x) => x.id === at));
+    const show = (id) => {
+      v.querySelectorAll("[data-page]").forEach((el) => { el.hidden = el.dataset.page !== id; });
+      v.querySelectorAll(".b-pages button").forEach((b, k) => { const on = doc.pages[k].id === id; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+      const last = id === doc.pages[1].id; v.querySelector("[data-part]").hidden = last; v.querySelector(".b-next:not([data-part])").hidden = !last;
+    };
+    v.querySelector("[data-part] button").addEventListener("click", () => { show(doc.pages[1].id); const b = v.querySelector(".b-pages .on"); b.focus(); b.scrollIntoView({ block: "start" }); });
+    v.querySelector(".b-pages").addEventListener("click", (ev) => { const b = ev.target.closest("button"); if (b) show(doc.pages[+b.dataset.i].id); });
+    show(doc.pages.find((p) => p.id === at)?.id || doc.blocks.find(holds)?.page || doc.pages[0].id);
+  }
   bindCopy(v);
 }
 
@@ -132,10 +143,12 @@ function readsHTML(list, sql) {
 /* `pick`: only these statements of the example, the rest stands somewhere else on the page */
 function exHTML(id, fold = [], inner = false, pick = null) {
   const steps = RES.examples[id], all = DOC.reads?.[id] || [], said = new Set();       // a part that comes again is not said again
-  const prep = (list) => (list.length ? `<details class="b-prep"><summary>먼저 ${list.some((x) => x.includes("TEMPORARY")) ? "임시 표를" : list.some((x) => x.includes("CREATE TABLE")) ? "표를" : "인덱스를"} 만드는 문장 보기</summary>${list.join("")}</details>` : "");
+  const prep = (list) => (list.length ? `<details class="b-prep"><summary>먼저 ${list.some((x) => x.includes("TEMPORARY")) ? "임시 표를" : list.some((x) => x.includes("CREATE TABLE")) ? "표를" : list.some((x) => x.includes("CREATE USER")) ? "계정을" : "인덱스를"} 만드는 문장 보기</summary>${list.join("")}</details>` : "");
   const shown = steps.map((st, i) => {
-    const reads = all.filter((x) => !said.has(x) && flat(st.sql).includes(flat(x[0]))), says = readsHTML(reads, st.sql); reads.forEach((x) => said.add(x));
-    const body = `${says ? `<div class="b-said">${codeHTML(st.sql, inner, didHTML(st))}${says}</div>` : codeHTML(st.sql, inner, didHTML(st))}${outHTML(st)}`;
+    const code = st.sql ?? st.sh, reads = all.filter((x) => !said.has(x) && flat(code).includes(flat(x[0]))), says = readsHTML(reads, code); reads.forEach((x) => said.add(x));
+    // who signs in is said once, when it changes; a shell command is not typed inside MariaDB
+    const by = st.sh ? "셸에서 (MariaDB 밖)" : st.user && steps[i - 1]?.user !== st.user ? `${st.user}로 접속해서` : steps[i - 1]?.sh || (!st.user && steps[i - 1]?.user) ? "MariaDB 안에서, 관리자로" : "";
+    const box = codeHTML(code, inner, didHTML(st)), body = `${by ? `<p class="b-by">${e(by)}</p>` : ""}${says ? `<div class="b-said">${box}${says}</div>` : box}${outHTML(st)}`;
     return [fold.includes(i), body];
   }).filter((_, i) => !pick || pick.includes(i));
   return `<div class="b-ex" data-ex="${e(id)}">${prep(shown.filter((x) => x[0]).map((x) => x[1]))}${shown.filter((x) => !x[0]).map((x) => x[1]).join("")}</div>`;
@@ -165,6 +178,7 @@ const BLOCK = {
   sift: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
   order: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>${sqlFold([...new Set(b.stages.map((s) => s.ex))])}`),
   inner: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
+  fate: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>${paras(b.after)}`),
   tree: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>${paras(b.after)}`),
   duo: (b) => panel(b.title, `<p>${fmt(b.lead)}</p><div data-live></div>`),
   rejoin: (b) => panel(b.title, `${paras(b.body)}<div class="beside">${exHTML(b.ex)}</div>`),
@@ -216,6 +230,7 @@ const LIVE = {
   sift: (el, b, at) => live(el, b.title, b.steps, startAt(b.steps, at), (s) => siftHTML(b, s)),
   order: (el, b, at) => live(el, b.title, b.stages, startAt(b.stages, at), (s, i) => orderHTML(b, s, i)),
   inner: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), innerHTML),
+  fate: (el, b, at) => live(el, b.title, b.steps, startAt(b.steps, at), (s) => fateHTML(b, s)),
   tree: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), (k) => treeHTML(b, k)),
   duo: (el, b, at = "") => {
     const [id, n] = at.split("-"); let scene, on;
@@ -349,6 +364,12 @@ function duoHTML(s, on) {
     <ol class="b-duo">${steps.slice(0, on).map((st, i) => { const n = i + 1, wait = n === waits && on < over;
       return `<li class="${st.who === "B" ? "two" : "one"}${n === on ? " now" : ""}"><div><h3><span class="b-count">${n}</span>세션 ${st.who}${n === waits && !wait && over > waits ? ` <span class="muted small">${over}단계 뒤에 끝남</span>` : ""}</h3>
         ${codeHTML(st.sql, false, wait ? `<p class="b-did wait"><i aria-hidden="true">…</i> 기다리는 중</p>` : didHTML(st))}${readsHTML(DOC.reads?.[s.ex], st.sql)}${wait || !st.rows ? (st.error && !wait ? outHTML(st) : "") : `<p class="b-one"><span class="muted">결과</span> ${e(st.columns[0])} <b>${e(st.rows[0][0])}</b></p>`}</div></li>`; }).join("")}</ol>`;
+}
+
+/* one deletion, and what it leaves on the Primary, on the Replica and in the backup made before it */
+function fateHTML(b, s) {
+  return `<p>${fmt(s.says)}</p><div class="b-fate">${b.places.map((p, i) => `${i ? `<div class="b-to${s.arrows[i - 1] ? " on" : ""}" aria-hidden="true">${s.arrows[i - 1] === "back" ? "←" : s.arrows[i - 1] ? "→" : ""}</div>` : ""}
+    <div class="b-page${s.now.includes(i) ? " on" : ""}"><h4>${e(p.name)}</h4><p class="b-count-left">${s.left[i] === null ? "아직 없음" : `orders ${s.left[i]}줄`}</p><p class="muted">${e(p.says)}</p></div>`).join("")}</div>`;
 }
 
 /* the two trees of a small table, and the pages one search reads. Pages of four lines, so that they fit on the screen */

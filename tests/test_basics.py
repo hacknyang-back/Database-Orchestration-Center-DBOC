@@ -130,7 +130,7 @@ def test_every_clause_is_explained_where_it_first_appears():
         own = {m[1] for v in reads.values() for x in v if (m := clause.match(flat(x)))} | {"SET" for v in reads.values() for x in v if "SET " in x}
         for k, v in doc.get("reads", {}).items():
             for x, says in v:
-                assert says and any(flat(x) in flat(s.get("sql", "")) for s in ex[k]), (i, k, x)
+                assert says and any(flat(x) in flat(s.get("sql") or s["sh"]) for s in ex[k]), (i, k, x)
         for k, steps in ex.items():
             for line in (ln for s in steps for ln in s.get("sql", "").split("\n")):
                 if (m := clause.match(flat(line))) and m[1] not in known | own:
@@ -285,7 +285,9 @@ def test_result_files_have_one_shape(path):
                 assert all(c is None or isinstance(c, str) for r in s["rows"] for c in r), ex
                 if len(s["rows"]) > 1:
                     # `loose`: a lesson shows what happens without ORDER BY, and the page says that the order may differ
-                    assert re.search(r"ORDER\s+BY|EXPLAIN|SHOW|DESCRIBE|CHECKSUM TABLE", s["sql"]) or s.get("loose"), (ex, "rows without ORDER BY")
+                    # EXECUTE runs the statement that PREPARE named: that one is looked at
+                    asked = next(x["sql"] for x in steps if x.get("sql", "").startswith("PREPARE")) if s["sql"].startswith("EXECUTE") else s["sql"]
+                    assert re.search(r"ORDER\s+BY|EXPLAIN|SHOW|DESCRIBE|CHECKSUM TABLE", asked) or s.get("loose"), (ex, "rows without ORDER BY")
             if "error" in s:
                 assert isinstance(s["error"]["code"], int) and s["error"]["message"], ex
 
@@ -425,6 +427,24 @@ def test_what_the_index_unit_says_about_each_plan():
     assert set(timed) == {"S09-02", "S09-03", "S09-14"} and timed["S09-02"] > 2 * timed["S09-03"] and "CPU 4개" in json.dumps(unit("S09"), ensure_ascii=False)
     size = table("S09", "S09-08", -1)["rows"][0]
     assert int(size[2]) > int(size[1]) / 2 and table("S09", "S09-08", 1)["rows"][0][2] == "0"
+
+
+def test_accounts_backup_and_what_is_left_after_a_deletion():
+    ex, doc = results("S10")["examples"], unit("S10")
+    code = lambda k, i: ex[k][i].get("error", {}).get("code")
+    assert code("S10-02", -1) == code("S10-07", -2) == code("S10-08", -2) == 1142 and ex["S10-06"][-2]["changed"] == 12
+    # after the restore the four tables are what they were
+    first, last = ex["S10-05"][0]["rows"], ex["S10-05"][-1]["rows"]
+    assert len(first) == 4 and first == last and ex["S10-05"][3]["rows"] == [["0"]] and ex["S10-05"][5]["rows"] == [["12"]]
+    assert len({r[1] for r in ex["S10-09"][3]["rows"]}) == 1
+    # who signs in stands in the results, and every account an example leaves behind is one the runner removes
+    assert {s["user"] for steps in ex.values() for s in steps if "user" in s} == {"lab_reader", "lab_app", "lab_hr"}
+    fate = next(b for b in doc["blocks"] if b["type"] == "fate")
+    assert [s["left"] for s in fate["steps"]] == [[12, 12, 12], [0, 12, 12], [0, 0, 12], [12, 12, 12]]
+    assert "위의 실습과 같게" in fate["lead"] and "설명을 위한 그림" in fate["lead"]
+    grids = {t["label"]: t["grid"]["rows"] for b in doc["blocks"] if b["type"] == "tabs" for t in b["tabs"] if "grid" in t}
+    assert [r[0] for r in grids["여섯 가지 상황"]] == ["프로세스 종료", "서버 장애", "저장장치 장애", "실수로 삭제", "잘못된 UPDATE", "네트워크 장애"]
+    assert [r[0] for r in grids["여덟 가지 낱말"]] == ["Backup", "Restore", "Replication", "Failover", "Galera", "ProxySQL", "RPO", "RTO"]
 
 
 # ---------- sources ----------

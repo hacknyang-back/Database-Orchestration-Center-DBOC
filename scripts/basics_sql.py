@@ -154,6 +154,8 @@ def run_example(srv, ex):
             join(st.get("after"))
             join(who)
             rec = {"who": who} if any("who" in s for s in ex["steps"]) and "sh" not in st else {}
+            if st.get("user"):
+                rec["user"] = st["user"]
             out.append(rec)
             if "sh" in st:
                 r = srv.sh(st["sh"])

@@ -20,7 +20,7 @@
       {"id": "S07", "no": "07", "title": "고치기와 트랜잭션", "line": "두 사람이 동시에 고치면", "ready": true},
       {"id": "S08", "no": "08", "title": "표 만들기", "line": "자료형과 제약", "ready": true},
       {"id": "S09", "no": "09", "title": "인덱스와 EXPLAIN", "line": "10만 줄에서 빨리 찾기", "ready": true},
-      {"id": "S10", "no": "10", "title": "계정, 백업, 장애", "line": "이 DB가 죽으면?", "ready": false}
+      {"id": "S10", "no": "10", "title": "계정, 백업, 장애", "line": "이 DB가 죽으면?", "ready": true}
     ]}
   ],
   "ops": {"no": "PART 03", "title": "운영과 아키텍처", "line": "서버 여러 대로 넘어갑니다. 이미 있는 아키텍처 탐색 화면으로 이어집니다.", "steps": [
@@ -190,6 +190,24 @@
     "mdb-bestindex": {"t": "Building the best INDEX for a given SELECT", "url": "https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/optimization-and-indexes/building-the-best-index-for-a-given-select", "prod": "MariaDB Server", "checked": "맞는 줄이 많으면 인덱스를 쓰지 않음. 인덱스가 많으면 INSERT가 느려짐", "date": "2026-12-30"},
     "mdb-btree": {"t": "Storage Engine Index Types", "url": "https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/optimization-and-indexes/storage-engine-index-types", "prod": "MariaDB Server", "checked": "InnoDB는 BTREE. LIKE는 앞 글자가 정해져 있을 때만 인덱스를 씀", "date": "2026-12-30"},
     "mdb-idxguide": {"t": "MariaDB Indexes Guide", "url": "https://mariadb.com/docs/server/mariadb-quickstart-guides/mariadb-indexes-guide", "prod": "MariaDB 문서", "checked": "인덱스의 종류와 만들고, 보고, 지우는 법", "date": "2026-12-30"},
+    "mdb-createuser": {"t": "CREATE USER", "url": "https://mariadb.com/docs/server/reference/sql-statements/account-management-sql-statements/create-user", "prod": "MariaDB Server", "checked": "계정은 이름과 호스트. 호스트를 빼면 '%'. localhost의 뜻", "date": "2026-12-30"},
+    "mdb-grant": {"t": "GRANT", "url": "https://mariadb.com/docs/server/reference/sql-statements/account-management-sql-statements/grant", "prod": "MariaDB Server", "checked": "권한을 데이터베이스나 표 단위로 주는 법", "date": "2026-12-30"},
+    "mdb-revoke": {"t": "REVOKE", "url": "https://mariadb.com/docs/server/reference/sql-statements/account-management-sql-statements/revoke", "prod": "MariaDB Server", "checked": "준 권한을 거두는 문법", "date": "2026-12-30"},
+    "mdb-showgrants": {"t": "SHOW GRANTS", "url": "https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-grants", "prod": "MariaDB Server", "checked": "계정의 권한을 보는 문법", "date": "2026-12-30"},
+    "mdb-dropuser": {"t": "DROP USER", "url": "https://mariadb.com/docs/server/reference/sql-statements/account-management-sql-statements/drop-user", "prod": "MariaDB Server", "checked": "이미 이어진 접속은 권한을 가진 채 남음", "date": "2026-12-30"},
+    "mdb-remote": {"t": "MariaDB Remote Connection Guide", "url": "https://mariadb.com/docs/server/mariadb-quickstart-guides/mariadb-remote-connection-guide", "prod": "MariaDB 문서", "checked": "bind-address와 방화벽", "date": "2026-12-30"},
+    "mdb-prepare": {"t": "PREPARE Statement", "url": "https://mariadb.com/docs/server/reference/sql-statements/prepared-statements/prepare-statement", "prod": "MariaDB Server", "checked": "?가 매개변수 자리. 표와 열 이름은 매개변수로 쓸 수 없음", "date": "2026-12-30"},
+    "mdb-execute": {"t": "EXECUTE Statement", "url": "https://mariadb.com/docs/server/reference/sql-statements/prepared-statements/execute-statement", "prod": "MariaDB Server", "checked": "USING으로 값을 넣음", "date": "2026-12-30"},
+    "owasp-sqli": {"t": "SQL Injection Prevention Cheat Sheet", "url": "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html", "prod": "OWASP", "checked": "매개변수로 막는 법, 앱 계정에 관리자 권한을 주지 말 것", "date": "2026-12-30"},
+    "mdb-dump": {"t": "mariadb-dump", "url": "https://mariadb.com/docs/server/clients-and-utilities/backup-restore-and-import-clients/mariadb-dump", "prod": "MariaDB Server", "checked": "--single-transaction의 뜻, 되살리는 법", "date": "2026-12-30"},
+    "mdb-backup": {"t": "Backup and Restore Overview", "url": "https://mariadb.com/docs/server/server-usage/backup-and-restore/backup-and-restore-overview", "prod": "MariaDB Server", "checked": "논리 백업과 물리 백업의 차이", "date": "2026-12-30"},
+    "mdb-mbackup": {"t": "mariadb-backup Overview", "url": "https://mariadb.com/docs/server/server-usage/backup-and-restore/mariadb-backup/mariadb-backup-overview", "prod": "MariaDB Server", "checked": "물리 백업 도구", "date": "2026-12-30"},
+    "mdb-pitr": {"t": "Point-In-Time Recovery", "url": "https://mariadb.com/docs/server/server-usage/backup-and-restore/mariadb-backup/point-in-time-recovery-pitr-mariadb-backup", "prod": "MariaDB Server", "checked": "백업을 되살린 뒤 바이너리 로그를 원하는 때까지 적용", "date": "2026-12-30"},
+    "mdb-repl": {"t": "Replication Overview", "url": "https://mariadb.com/docs/server/ha-and-performance/standard-replication/replication-overview", "prod": "MariaDB Server", "checked": "바이너리 로그의 모든 변경을 Replica가 따라감. Replica를 Primary로 올림", "date": "2026-12-30"},
+    "galera-guide": {"t": "MariaDB Galera Cluster Guide", "url": "https://mariadb.com/docs/galera-cluster/galera-cluster-quickstart-guides/mariadb-galera-cluster-guide", "prod": "MariaDB Galera Cluster", "checked": "확정 전에 변경을 함께 인증", "date": "2026-12-30"},
+    "galera-quorum": {"t": "Quorum Control with Weighted Votes", "url": "https://mariadb.com/docs/galera-cluster/galera-architecture/quorum-control-with-weighted-votes", "prod": "MariaDB Galera Cluster", "checked": "과반이 있는 쪽만 계속 씀", "date": "2026-12-30"},
+    "proxysql-home": {"t": "ProxySQL", "url": "https://proxysql.com/", "prod": "ProxySQL", "checked": "상태를 살펴 연결을 다른 서버로 돌림", "date": "2026-12-30"},
+    "aws-dr": {"t": "Disaster recovery objectives", "url": "https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/disaster-recovery-dr-objectives.html", "prod": "AWS", "checked": "RPO와 RTO는 조직이 정하는 목표", "date": "2026-12-30"},
     "mdb-json": {"t": "JSON Data Type", "url": "https://mariadb.com/docs/server/reference/data-types/string-data-types/json", "prod": "MariaDB Server", "checked": "JSON은 LONGTEXT의 다른 이름. JSON_VALID로 모양을 확인함", "date": "2026-12-30"}
   },
   "lab": {
