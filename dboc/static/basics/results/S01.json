@@ -1,0 +1,74 @@
+{"unit": "S01", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["S01-01", "S01-02", "S01-03", "S01-04", "S01-05", "S01-06", "S01-07", "S01-08", "S01-09", "S01-10", "S01-11"]},
+ "examples": {
+ "S01-01": [
+  {"sql": "SHOW DATABASES;", "columns": ["Database"], "rows": [
+   ["hacknyang_academy_lab"],
+   ["hacknyang_company_lab"],
+   ["information_schema"],
+   ["mysql"],
+   ["performance_schema"],
+   ["sys"]
+  ]}
+ ],
+ "S01-02": [
+  {"sql": "SELECT DATABASE();", "columns": ["DATABASE()"], "rows": [
+   [null]
+  ]},
+  {"sql": "USE hacknyang_company_lab;", "done": true},
+  {"sql": "SELECT DATABASE();", "columns": ["DATABASE()"], "rows": [
+   ["hacknyang_company_lab"]
+  ]}
+ ],
+ "S01-03": [
+  {"sql": "SELECT VERSION();", "columns": ["VERSION()"], "vary": ["VERSION()"], "rows": [
+   ["11.8.10-MariaDB-ubu2204"]
+  ]}
+ ],
+ "S01-04": [
+  {"sql": "SHOW TABLES;", "columns": ["Tables_in_hacknyang_company_lab"], "rows": [
+   ["customers"],
+   ["departments"],
+   ["employees"],
+   ["orders"]
+  ]}
+ ],
+ "S01-05": [
+  {"sql": "DESCRIBE employees;", "columns": ["Field", "Type", "Null", "Key", "Default", "Extra"], "rows": [
+   ["emp_id", "int(11)", "NO", "PRI", null, ""],
+   ["emp_name", "varchar(30)", "NO", "", null, ""],
+   ["dept_id", "int(11)", "YES", "MUL", null, ""],
+   ["manager_id", "int(11)", "YES", "MUL", null, ""],
+   ["salary", "decimal(12,0)", "NO", "", null, ""],
+   ["hire_date", "date", "NO", "", null, ""],
+   ["email", "varchar(100)", "YES", "UNI", null, ""]
+  ]}
+ ],
+ "S01-06": [
+  {"sql": "SHOW CREATE TABLE employees;", "columns": ["Table", "Create Table"], "rows": [
+   ["employees", "CREATE TABLE `employees` (\n  `emp_id` int(11) NOT NULL,\n  `emp_name` varchar(30) NOT NULL,\n  `dept_id` int(11) DEFAULT NULL,\n  `manager_id` int(11) DEFAULT NULL,\n  `salary` decimal(12,0) NOT NULL,\n  `hire_date` date NOT NULL,\n  `email` varchar(100) DEFAULT NULL,\n  PRIMARY KEY (`emp_id`),\n  UNIQUE KEY `uq_emp_email` (`email`),\n  KEY `fk_emp_dept` (`dept_id`),\n  KEY `fk_emp_manager` (`manager_id`),\n  CONSTRAINT `fk_emp_dept` FOREIGN KEY (`dept_id`) REFERENCES `departments` (`dept_id`),\n  CONSTRAINT `fk_emp_manager` FOREIGN KEY (`manager_id`) REFERENCES `employees` (`emp_id`),\n  CONSTRAINT `ck_emp_salary` CHECK (`salary` > 0)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci"]
+  ]}
+ ],
+ "S01-07": [
+  {"sql": "SHOW TABLES;", "error": {"code": 1046, "message": "No database selected"}}
+ ],
+ "S01-08": [
+  {"sql": "SELECT * FROM Employees;", "error": {"code": 1146, "message": "Table 'hacknyang_company_lab.Employees' doesn't exist"}}
+ ],
+ "S01-09": [
+  {"sql": "SELEC * FROM employees;", "error": {"code": 1064, "message": "You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near 'SELEC * FROM employees' at line 1"}}
+ ],
+ "S01-10": [
+  {"sql": "SHOW CREATE TABLE orders;", "columns": ["Table", "Create Table"], "rows": [
+   ["orders", "CREATE TABLE `orders` (\n  `order_id` int(11) NOT NULL,\n  `customer_id` int(11) NOT NULL,\n  `order_date` date NOT NULL,\n  `amount` decimal(12,0) NOT NULL,\n  `status` varchar(10) NOT NULL DEFAULT '접수',\n  `note` varchar(100) DEFAULT NULL,\n  PRIMARY KEY (`order_id`),\n  KEY `fk_order_customer` (`customer_id`),\n  CONSTRAINT `fk_order_customer` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`customer_id`),\n  CONSTRAINT `ck_order_amount` CHECK (`amount` >= 0)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci"]
+  ]}
+ ],
+ "S01-11": [
+  {"sql": "DESCRIBE customers;", "columns": ["Field", "Type", "Null", "Key", "Default", "Extra"], "rows": [
+   ["customer_id", "int(11)", "NO", "PRI", null, ""],
+   ["customer_name", "varchar(50)", "NO", "", null, ""],
+   ["city", "varchar(30)", "YES", "", null, ""],
+   ["email", "varchar(100)", "YES", "", null, ""]
+  ]}
+ ]
+}}

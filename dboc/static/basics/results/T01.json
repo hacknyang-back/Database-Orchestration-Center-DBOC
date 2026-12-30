@@ -1,0 +1,16 @@
+{"unit": "T01", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_academy_lab": ["T01-01", "T01-02"]},
+ "examples": {
+ "T01-01": [
+  {"sql": "SELECT *\nFROM   students\nORDER  BY student_id;", "columns": ["student_id", "student_name", "email"], "rows": [
+   ["101", "김민수", "minsu@example.com"],
+   ["102", "이지은", "jieun@example.com"],
+   ["103", "박준호", "junho@example.com"]
+  ]}
+ ],
+ "T01-02": [
+  {"sql": "SELECT CURRENT_USER();", "columns": ["CURRENT_USER()"], "rows": [
+   ["root@localhost"]
+  ]}
+ ]
+}}

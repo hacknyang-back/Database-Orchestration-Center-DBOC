@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 INCLUDE = [
     ".gitignore", "README.md", "CHANGELOG.md", "VERSION", "LICENSE", "NOTICE", "BRAND.md", "requirements.txt", "deploy/dboc.service",
     "dboc/*.py", "dboc/mariadb/*.py", "dboc/proxysql/*.py", "dboc/assets/*.gpg",
-    "dboc/static/*", "dboc/static/brand/*", "dboc/static/hn/**", "dboc/static/skins/*", "dboc/static/trust/**",
+    "dboc/static/*", "dboc/static/brand/*", "dboc/static/hn/**", "dboc/static/skins/*", "dboc/static/trust/**", "dboc/static/basics/**",
     "docs/INSTALL.md", "docs/QUICKSTART.md", "docs/GALLERY.md", "docs/RELEASE.md", "docs/SECURITY_AND_TRUST.md",
     "docs/VERIFICATION.md", "docs/TO_VERIFY.md", "docs/LESSONS.md", "docs/ROADMAP.md", "docs/DEVLOG.md", "docs/evidence/*/*",
     # 1.0.1 real-node captures (addresses masked) and 1.1 captures from an isolated synthetic-data Controller. The
@@ -31,8 +31,8 @@ INCLUDE = [
     "docs/screenshots/*.webp", "docs/screenshots/v1.1/*.webp", "docs/screenshots/v1.3/*.webp",
     "scripts/install-controller.sh", "scripts/run-dboc.sh", "scripts/controller_backup.py", "scripts/build_trust_report.py",
     "scripts/make_release.py", "scripts/brand_crop.py", "docs/brand/*",
-    "scripts/bench.py", "scripts/real_nodes.py", "docs/RULES.md",
-    "tests/*.py", "tests/stories/*.json",
+    "scripts/bench.py", "scripts/real_nodes.py", "scripts/basics_sql.py", "scripts/basics_examples.py", "docs/RULES.md", "docs/DB_BASICS.md",
+    "tests/*.py", "tests/basics_facts.json", "tests/stories/*.json",
     "CLAUDE.md", "memory/*",        # the memory set of the HackNyang Dev Kit; memory/private/ is not in Git
 ]
 UNSUMMED = ("memory/LOG.md",)       # the publishing gate writes the test and review lines after everything else is final

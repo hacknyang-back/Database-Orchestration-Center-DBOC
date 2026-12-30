@@ -1,0 +1,141 @@
+{"unit": "S04", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["S04-01", "S04-02", "S04-03", "S04-04", "S04-05", "S04-06", "S04-07", "S04-08", "S04-09", "S04-10", "S04-11", "S04-12", "S04-13", "S04-14", "S04-15", "S04-16", "S04-17"]},
+ "examples": {
+ "S04-01": [
+  {"sql": "SELECT COUNT(*), COUNT(note),\n       COUNT(DISTINCT customer_id)\nFROM   orders;", "columns": ["COUNT(*)", "COUNT(note)", "COUNT(DISTINCT customer_id)"], "rows": [
+   ["12", "4", "6"]
+  ]}
+ ],
+ "S04-02": [
+  {"sql": "SELECT SUM(amount), AVG(amount),\n       MIN(amount), MAX(amount)\nFROM   orders;", "columns": ["SUM(amount)", "AVG(amount)", "MIN(amount)", "MAX(amount)"], "rows": [
+   ["13740000", "1145000.0000", "0", "5200000"]
+  ]}
+ ],
+ "S04-03": [
+  {"sql": "SELECT order_id, customer_id, amount, status\nFROM   orders\nORDER  BY order_id;", "columns": ["order_id", "customer_id", "amount", "status"], "rows": [
+   ["1001", "1", "1200000", "완료"],
+   ["1002", "2", "350000", "완료"],
+   ["1003", "1", "800000", "완료"],
+   ["1004", "3", "2500000", "완료"],
+   ["1005", "4", "600000", "취소"],
+   ["1006", "1", "450000", "완료"],
+   ["1007", "5", "5200000", "배송"],
+   ["1008", "2", "350000", "완료"],
+   ["1009", "6", "90000", "완료"],
+   ["1010", "3", "700000", "배송"],
+   ["1011", "1", "1500000", "접수"],
+   ["1012", "5", "0", "접수"]
+  ]}
+ ],
+ "S04-04": [
+  {"sql": "SELECT order_id, customer_id, amount, status\nFROM   orders\nWHERE  status <> '취소'\nORDER  BY order_id;", "columns": ["order_id", "customer_id", "amount", "status"], "rows": [
+   ["1001", "1", "1200000", "완료"],
+   ["1002", "2", "350000", "완료"],
+   ["1003", "1", "800000", "완료"],
+   ["1004", "3", "2500000", "완료"],
+   ["1006", "1", "450000", "완료"],
+   ["1007", "5", "5200000", "배송"],
+   ["1008", "2", "350000", "완료"],
+   ["1009", "6", "90000", "완료"],
+   ["1010", "3", "700000", "배송"],
+   ["1011", "1", "1500000", "접수"],
+   ["1012", "5", "0", "접수"]
+  ]}
+ ],
+ "S04-05": [
+  {"sql": "SELECT customer_id,\n       GROUP_CONCAT(order_id ORDER BY order_id\n                    SEPARATOR ', ') AS order_ids,\n       COUNT(*)    AS order_count,\n       SUM(amount) AS total\nFROM   orders\nWHERE  status <> '취소'\nGROUP  BY customer_id\nORDER  BY customer_id;", "columns": ["customer_id", "order_ids", "order_count", "total"], "rows": [
+   ["1", "1001, 1003, 1006, 1011", "4", "3950000"],
+   ["2", "1002, 1008", "2", "700000"],
+   ["3", "1004, 1010", "2", "3200000"],
+   ["5", "1007, 1012", "2", "5200000"],
+   ["6", "1009", "1", "90000"]
+  ]}
+ ],
+ "S04-06": [
+  {"sql": "SELECT customer_id,\n       GROUP_CONCAT(order_id ORDER BY order_id\n                    SEPARATOR ', ') AS order_ids,\n       COUNT(*)    AS order_count,\n       SUM(amount) AS total\nFROM   orders\nWHERE  status <> '취소'\nGROUP  BY customer_id\nHAVING COUNT(*) >= 2\nORDER  BY customer_id;", "columns": ["customer_id", "order_ids", "order_count", "total"], "rows": [
+   ["1", "1001, 1003, 1006, 1011", "4", "3950000"],
+   ["2", "1002, 1008", "2", "700000"],
+   ["3", "1004, 1010", "2", "3200000"],
+   ["5", "1007, 1012", "2", "5200000"]
+  ]}
+ ],
+ "S04-07": [
+  {"sql": "SELECT customer_id,\n       COUNT(*)    AS order_count,\n       SUM(amount) AS total\nFROM   orders\nWHERE  status <> '취소'\nGROUP  BY customer_id\nHAVING COUNT(*) >= 2\nORDER  BY customer_id;", "columns": ["customer_id", "order_count", "total"], "rows": [
+   ["1", "4", "3950000"],
+   ["2", "2", "700000"],
+   ["3", "2", "3200000"],
+   ["5", "2", "5200000"]
+  ]}
+ ],
+ "S04-08": [
+  {"sql": "SELECT customer_id,\n       COUNT(*)    AS order_count,\n       SUM(amount) AS total\nFROM   orders\nWHERE  status <> '취소'\nGROUP  BY customer_id\nHAVING COUNT(*) >= 2\nORDER  BY total DESC;", "columns": ["customer_id", "order_count", "total"], "rows": [
+   ["5", "2", "5200000"],
+   ["1", "4", "3950000"],
+   ["3", "2", "3200000"],
+   ["2", "2", "700000"]
+  ]}
+ ],
+ "S04-09": [
+  {"sql": "SELECT customer_id,\n       COUNT(*)    AS order_count,\n       SUM(amount) AS total\nFROM   orders\nWHERE  status <> '취소'\nGROUP  BY customer_id\nHAVING COUNT(*) >= 2\nORDER  BY total DESC\nLIMIT  3;", "columns": ["customer_id", "order_count", "total"], "rows": [
+   ["5", "2", "5200000"],
+   ["1", "4", "3950000"],
+   ["3", "2", "3200000"]
+  ]}
+ ],
+ "S04-10": [
+  {"sql": "SELECT customer_id, COUNT(*), SUM(amount)\nFROM   orders\nWHERE  amount >= 1000000\nGROUP  BY customer_id\nORDER  BY customer_id;", "columns": ["customer_id", "COUNT(*)", "SUM(amount)"], "rows": [
+   ["1", "2", "2700000"],
+   ["3", "1", "2500000"],
+   ["5", "1", "5200000"]
+  ]}
+ ],
+ "S04-11": [
+  {"sql": "SELECT customer_id, COUNT(*), SUM(amount)\nFROM   orders\nGROUP  BY customer_id\nHAVING SUM(amount) >= 1000000\nORDER  BY customer_id;", "columns": ["customer_id", "COUNT(*)", "SUM(amount)"], "rows": [
+   ["1", "4", "3950000"],
+   ["3", "2", "3200000"],
+   ["5", "2", "5200000"]
+  ]}
+ ],
+ "S04-12": [
+  {"sql": "SELECT dept_id, emp_name, COUNT(*)\nFROM   employees\nGROUP  BY dept_id\nORDER  BY dept_id;", "columns": ["dept_id", "emp_name", "COUNT(*)"], "vary": ["emp_name"], "rows": [
+   [null, "서이안", "2"],
+   ["10", "한지우", "3"],
+   ["20", "오세린", "2"],
+   ["30", "윤태오", "1"],
+   ["40", "배나은", "1"],
+   ["50", "노유찬", "1"]
+  ]}
+ ],
+ "S04-13": [
+  {"sql": "SET SESSION sql_mode =\n  CONCAT(@@sql_mode, ',ONLY_FULL_GROUP_BY');", "done": true},
+  {"sql": "SELECT dept_id, emp_name, COUNT(*)\nFROM   employees\nGROUP  BY dept_id\nORDER  BY dept_id;", "error": {"code": 1055, "message": "'hacknyang_company_lab.employees.emp_name' isn't in GROUP BY"}}
+ ],
+ "S04-14": [
+  {"sql": "SELECT city, COUNT(*)\nFROM   customers\nGROUP  BY city\nORDER  BY COUNT(*) DESC, city;", "columns": ["city", "COUNT(*)"], "rows": [
+   ["부산", "2"],
+   ["서울", "2"],
+   [null, "1"],
+   ["대전", "1"],
+   ["인천", "1"],
+   ["제주", "1"]
+  ]}
+ ],
+ "S04-15": [
+  {"sql": "SELECT dept_id, COUNT(*), AVG(salary)\nFROM   employees\nWHERE  dept_id IS NOT NULL\nGROUP  BY dept_id\nHAVING COUNT(*) >= 2\nORDER  BY dept_id;", "columns": ["dept_id", "COUNT(*)", "AVG(salary)"], "rows": [
+   ["10", "3", "4766666.6667"],
+   ["20", "2", "5100000.0000"]
+  ]}
+ ],
+ "S04-16": [
+  {"sql": "CREATE TEMPORARY TABLE scores (\n  name VARCHAR(10), score INT\n);", "done": true},
+  {"sql": "INSERT INTO scores\nVALUES ('가', 80), ('나', NULL), ('다', 100);", "changed": 3},
+  {"sql": "SELECT COUNT(*), COUNT(score), SUM(score),\n       AVG(score),\n       AVG(COALESCE(score, 0))\nFROM   scores;", "columns": ["COUNT(*)", "COUNT(score)", "SUM(score)", "AVG(score)", "AVG(COALESCE(score, 0))"], "rows": [
+   ["3", "2", "180", "90.0000", "60.0000"]
+  ]}
+ ],
+ "S04-17": [
+  {"sql": "SELECT COUNT(*), SUM(amount)\nFROM   orders\nWHERE  status = '환불';", "columns": ["COUNT(*)", "SUM(amount)"], "rows": [
+   ["0", null]
+  ]}
+ ]
+}}

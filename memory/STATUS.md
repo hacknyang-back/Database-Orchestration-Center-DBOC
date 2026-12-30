@@ -1,10 +1,15 @@
 # 지금 상태
 
-- 갱신: 2026-12-27
-- 하는 일: v1.4.0-maestro 발행. 장애가 겹쳐도 두 곳에 쓰지 않게 규칙을 적고, 깨 보고, 고침
-- 된 것: 규칙 12개(docs/RULES.md), 약점 아홉 가지 수정(SF-39~47), 모델 시험(tests/role_model.py), 진짜 MariaDB 장면(scripts/real_nodes.py), 속도 재기(scripts/bench.py), 1.3.2에서 올리기와 되돌리기 확인
-- 확인하지 않은 것: 여러 VM의 실제 DB 노드, 진짜 systemd(설치, 재부팅, 강제 종료), Galera, ProxySQL이 앱의 연결을 옮기는 것, 브라우저에서 눈으로 보기
+- 갱신: 2026-12-31
+- 마지막 발행: v1.5.0-maestro. "DB 기초"(이론 7단원, SQL 10단원)를 더함. 기능 동결의 예외는 이 학습 화면뿐이고, 서버를 다루는 기능은 1.4.0과 같음
+- 하는 일: 없음. 새 기능은 넣지 않음(기능 동결). 다음 차례는 docs/ROADMAP.md
+- 단원의 글은 `dboc/static/basics/units/`, 돌린 결과는 `results/`, 그리는 코드는 `basics.js`. 결과를 손으로 적지 않음
+- 결과 만들기와 확인: `python scripts/basics_sql.py make|check --mariadb 풀어_둔_11.8_폴더` (requirements.txt의 PyMySQL이 있는 파이썬으로)
+- 단원을 고치려면: `scripts/basics_examples.py`에 SQL → `make` → `units/단원.json` → `tests/test_basics.py`. 처음 나오는 SQL 구절은 그 단원의 `reads`에서 설명함
+- `tests/basics_facts.json`은 화면에 SQL로 나오지 않는 말의 근거를 돌려 본 결과
+- 안 돌린 것(NOT RUN): 도커에서 다듬은 뒤의 받는 파일과 SQL 10의 `docker exec` 명령, 장애를 겹친 모델 시험의 긴 판(서버의 코드가 1.4.0과 같음)
+- 전부터 확인하지 않은 것: 여러 VM의 실제 DB 노드, 진짜 systemd(설치, 재부팅, 강제 종료), Galera, ProxySQL이 앱의 연결을 옮기는 것
 - 다시 할 보안 검사: DAST, Malware, Network, Behavior (기록은 RETEST REQUIRED)
-- 발행 전에 돌릴 긴 판: `python -m tests.role_model --minutes 50 --workers 4 --seed 새_숫자 --out broken/`
-- 다음: 실습 클러스터에서 docs/TO_VERIFY.md 0절과 2절 확인 (docs/ROADMAP.md)
-- 막힌 곳: 없음. 실제 노드가 켜져 있어야 다음 일을 할 수 있음
+- 서버의 코드를 바꾼 다음 발행에는 긴 판을 돌릴 것: `python -m tests.role_model --minutes 50 --workers 4 --seed 새_숫자 --out broken/`
+- 다음에 할 것: docs/TO_VERIFY.md 0절과 2절(실습 클러스터). "화면에서 직접 쳐 보는 연습"은 로드맵의 다섯 조건으로 따로 설계하고 승인받은 뒤에만
+- 막힌 곳: 없음

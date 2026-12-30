@@ -1,0 +1,128 @@
+{
+  "id": "T04",
+  "goal": "키의 종류를 구별하고, 제약을 어겼을 때 나오는 오류를 읽을 수 있습니다.",
+  "db": "academy",
+  "reads": {
+    "T04-02": [["INSERT INTO students", "이 표에 새 줄을 넣습니다."], ["VALUES", "넣을 값을 열의 순서대로 적습니다."]],
+    "T04-05": [["DELETE FROM courses", "이 표에서 줄을 지웁니다."], ["WHERE course_id = 301", "이 조건에 맞는 줄만 지웁니다."]],
+    "T04-07": [["UPDATE employees", "이 표의 줄을 고칩니다."], ["SET salary = 0", "급여를 0으로 바꿉니다."], ["WHERE emp_id = 1", "1번 직원만 고칩니다."]],
+    "T04-08": [
+      ["INSERT INTO employees", "이 표에 새 줄을 넣습니다."],
+      ["(emp_id, emp_name, dept_id, salary, hire_date)", "값을 넣을 열을 고릅니다. 안 적은 열은 기본값(여기서는 NULL)입니다."],
+      ["VALUES", "위에 적은 열의 순서대로 값을 적습니다."],
+      ["WHERE dept_id IS NULL", "부서번호가 비어 있는 줄만 봅니다."]
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "title": "무엇이고 왜 필요한가",
+      "body": [
+        "**키(key)**는 표(테이블, table)의 줄(행, row)을 구별하거나 다른 표의 줄을 가리키는 열(column)입니다. **무결성(integrity)**은 자료가 규칙에 맞는 상태를 말합니다. 규칙을 표에 걸어 두면(제약, constraint) 틀린 값이 들어오려 할 때 DBMS가 막아 줍니다. 사람이나 앱이 실수해도 지켜집니다.",
+        "아래 학생 표에서 학생번호도 이메일도 학생마다 다릅니다."
+      ],
+      "ex": "T04-01"
+    },
+    {
+      "type": "nest",
+      "title": "키의 종류",
+      "lead": "줄을 구별할 수 있는 성질이 **유일성**(uniqueness), 꼭 필요한 열만 있는 성질이 **최소성**(minimality)입니다. 안쪽 상자는 바깥 상자의 조건을 모두 갖춥니다.",
+      "layers": [
+        {
+          "name": "슈퍼키",
+          "en": "super key",
+          "says": "줄을 구별할 수 있는 열 모음 전부입니다. 없어도 되는 열이 끼어 있어도 됩니다.",
+          "sets": ["{student_id}", "{email}", "{student_id, email}", "{student_id, student_name}", "{email, student_name}", "{student_id, student_name, email}"],
+          "rule": "유일성"
+        },
+        {"name": "후보키", "en": "candidate key", "says": "슈퍼키 가운데 하나라도 빼면 줄을 구별하지 못하는 것입니다.", "sets": ["{student_id}", "{email}"], "rule": "유일성 + 최소성"},
+        {"name": "기본 키", "en": "primary key, PK", "says": "후보키 가운데 대표로 하나를 고른 것입니다. 겹칠 수 없고 NULL도 안 됩니다.", "sets": ["{student_id}"], "rule": "후보키 중 대표 하나"}
+      ],
+      "others": [
+        {"name": "대체키", "en": "alternate key", "says": "후보키인데 기본 키로 뽑히지 않은 것입니다. 여기서는 `email`입니다. UNIQUE로 겹치지 않게 지킵니다."},
+        {
+          "name": "복합키",
+          "en": "composite key",
+          "says": "열 둘 이상을 묶은 키입니다. `enrollments`의 기본 키 (`student_id`, `course_id`)가 그렇습니다. **기본 키 안에 드는 더 작은 상자가 아니라**, 열이 몇 개인지로 붙인 이름입니다."
+        },
+        {
+          "name": "외래 키",
+          "en": "foreign key, FK",
+          "says": "다른 표의 줄을 가리키는 열입니다. `courses.instructor_id`가 그렇습니다. 이것도 상자 그림에 들지 않습니다. 줄을 구별하는 것이 아니라서 **값이 겹쳐도 되고**(201이 두 번), NULL을 허용하게 만들면 비워 둘 수도 있습니다. 보충에서 넣어 봅니다."
+        },
+        {"name": "자연키와 대리키", "en": "natural key, surrogate key", "says": "이메일처럼 원래 있던 값을 쓰면 자연키, 구별하려고 새로 만든 번호를 쓰면 대리키입니다. 고르는 법은 보충에 있습니다."}
+      ]
+    },
+    {
+      "type": "cards",
+      "title": "규칙을 하나씩 어겨 보면",
+      "items": [
+        {
+          "title": "개체 무결성 (entity integrity)",
+          "text": ["기본 키는 겹치지도, 비지도 않는다."],
+          "ex": "T04-02",
+          "says": "101번은 이미 있습니다. UNIQUE가 걸린 이메일이 겹쳐도 같은 1062입니다.",
+          "ex2": "T04-03",
+          "says2": "기본 키는 비울 수 없습니다."
+        },
+        {
+          "title": "참조 무결성 (referential integrity)",
+          "text": ["외래 키가 가리키는 줄은 있어야 한다."],
+          "ex": "T04-04",
+          "says": "999번 과목이 없습니다. 없는 것을 가리킬 수 없습니다.",
+          "ex2": "T04-05",
+          "says2": "수강 줄이 301번을 가리키고 있어 지우지 못합니다."
+        },
+        {
+          "title": "도메인 무결성 (domain integrity)",
+          "text": ["열에는 정해 둔 종류의 값만 들어간다."],
+          "ex": "T04-06",
+          "says": "정수를 넣을 열에 글자를 넣었습니다.",
+          "ex2": "T04-07",
+          "says2": "**사용자 정의 무결성**(user-defined integrity)의 예입니다. '급여는 0보다 크다'는 회사의 업무 규칙을 CHECK로 걸어 두었습니다."
+        }
+      ],
+      "after": ["여섯 번 모두 아무것도 바뀌지 않았습니다. 오류 번호와 제약 이름을 읽으면 어느 규칙을 어겼는지 알 수 있습니다."]
+    },
+    {
+      "type": "confuse",
+      "half": true,
+      "title": "자주 헷갈리는 것: 기본 키와 UNIQUE는 같은가?",
+      "body": [
+        "둘 다 겹치는 값을 막지만 다릅니다. **기본 키는 표에 하나**이고 NULL이 안 됩니다. **UNIQUE는 여러 개** 걸 수 있고, 열이 허용하면 NULL이 들어갑니다. 이론 03의 직원 표에서 이메일은 UNIQUE인데 NULL인 직원이 둘입니다. NULL끼리는 겹친 것으로 보지 않습니다."
+      ]
+    },
+    {
+      "type": "quiz",
+      "half": true,
+      "items": [
+        {"q": "외래 키 열에 같은 값이 여러 번 나와도 되나요?", "a": ["됩니다. 강사 한 명이 과목 둘을 맡으면 `courses.instructor_id`에 201이 두 번 나옵니다. 겹치면 안 되는 쪽은 가리켜지는 `instructors`의 기본 키입니다."]},
+        {
+          "interview": true,
+          "q": "후보키, 기본 키, 대체키의 차이를 말해 보세요.",
+          "a": ["후보키는 줄을 구별하는 데 꼭 필요한 열만 모은 것이고, 여러 개일 수 있습니다.", "그 가운데 하나를 골라 기본 키로 쓰고, 나머지를 대체키라고 합니다. 학생 표라면 학생번호가 기본 키, 이메일이 대체키입니다."]
+        }
+      ]
+    },
+    {
+      "type": "more",
+      "items": [
+        {
+          "title": "NULL을 허용하는 외래 키에 NULL 넣어 보기",
+          "body": ["회사 자료의 `employees.dept_id`는 부서를 가리키는 외래 키이고, NULL을 허용합니다. 부서가 아직 없는 새 직원을 넣어 봅니다."],
+          "ex": "T04-08",
+          "after": ["오류 없이 들어갔습니다. NULL은 가리키는 곳이 없다는 뜻이라 참조 무결성을 어긴 것이 아닙니다. 없는 부서번호 99를 넣으면 1452 오류가 납니다."]
+        },
+        {
+          "title": "자연키와 대리키",
+          "body": [
+            "**자연키**(natural key)는 원래 있던 값을 키로 쓰는 것입니다. 이메일이 그 예입니다. **대리키**(surrogate key)는 구별하려고 새로 만든 번호입니다. MariaDB에서는 `AUTO_INCREMENT`로 번호를 저절로 붙일 수 있습니다.",
+            "이메일은 바뀔 수 있습니다. 기본 키가 바뀌면 그것을 가리키던 외래 키도 모두 바꿔야 합니다. 그래서 바뀌지 않는 번호를 기본 키로 두고, 이메일에는 UNIQUE를 거는 일이 많습니다."
+          ]
+        }
+      ],
+      "refs": ["mdb-keys", "mdb-fkt", "mdb-pk", "mdb-constraint", "mdb-fk", "wiki-super", "wiki-integ", "mdb-terms", "mdb-errors", "mdb-insert"]
+    }
+  ],
+  "next": {"href": "#/basics/T05", "title": "이론 05 표의 관계와 ERD", "line": "외래 키로 이어진 표들을 그림으로 읽습니다."}
+}

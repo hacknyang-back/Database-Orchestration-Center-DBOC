@@ -1,0 +1,104 @@
+{
+  "id": "S04",
+  "goal": "줄을 묶어 세고 더할 수 있고, WHERE와 HAVING을 어디에 써야 하는지 말할 수 있습니다.",
+  "db": "company",
+  "reads": {
+    "S04-01": [["COUNT(*)", "줄의 수를 셉니다."], ["COUNT(note)", "메모가 있는 줄만 셉니다. NULL은 세지 않습니다."], ["COUNT(DISTINCT customer_id)", "서로 다른 고객번호가 몇 가지인지 셉니다."]],
+    "S04-02": [["SUM(amount)", "모두 더합니다."], ["AVG(amount)", "평균입니다."], ["MIN(amount), MAX(amount)", "가장 작은 값과 가장 큰 값입니다."]],
+    "S04-03": [["FROM orders", "이 표에서 읽습니다."]],
+    "S04-05": [
+      ["GROUP_CONCAT(order_id ORDER BY order_id SEPARATOR ', ')", "묶음에 든 주문번호를 쉼표로 이어 보여 줍니다. 무엇이 묶였는지 보려고 썼습니다."],
+      ["GROUP BY customer_id", "고객번호가 같은 줄을 한 묶음으로 만듭니다. 묶음마다 결과가 한 줄입니다."]
+    ],
+    "S04-06": [["HAVING COUNT(*) >= 2", "묶은 뒤에, 줄이 둘 이상인 묶음만 남깁니다."]],
+    "S04-10": [["WHERE amount >= 1000000", "묶기 전에, 100만 이상인 주문만 남깁니다."], ["GROUP BY customer_id", "남은 주문을 고객마다 묶습니다."]],
+    "S04-11": [["HAVING SUM(amount) >= 1000000", "묶은 뒤에, 합이 100만 이상인 고객만 남깁니다."]],
+    "S04-13": [["SET SESSION sql_mode", "이 접속에서만 서버의 설정을 바꿉니다."], ["CONCAT(@@sql_mode, ',ONLY_FULL_GROUP_BY')", "지금 설정의 뒤에 이 이름을 덧붙입니다."]],
+    "S04-16": [
+      ["CREATE TEMPORARY TABLE scores", "접속을 끊으면 사라지는 임시 표를 만듭니다."],
+      ["name VARCHAR(10), score INT", "이름은 10자까지의 글자, 점수는 정수입니다."],
+      ["INSERT INTO scores", "이 표에 줄을 넣습니다."],
+      ["VALUES", "넣을 값입니다."],
+      ["AVG(COALESCE(score, 0))", "NULL을 0으로 바꾼 다음 평균을 냅니다."]
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "title": "무엇을 왜 하는가",
+      "body": [
+        "'주문이 몇 건인가', '고객마다 얼마를 샀나'처럼 표(테이블, table)의 줄(행, row) 여러 개를 **하나의 값으로 줄이는** 일입니다. 이런 함수를 집계 함수(aggregate function)라고 합니다. `GROUP BY`를 쓰면 표 전체가 아니라 **묶음마다** 값이 하나씩 나오고, `HAVING`은 그 묶음을 고릅니다."
+      ]
+    },
+    {
+      "type": "cards",
+      "two": true,
+      "title": "주문 표 전체를 한 줄로",
+      "items": [{"ex": "S04-01", "says": "**NULL은 집계에서 빠집니다.** 12건 가운데 메모가 있는 것은 4건입니다."}, {"ex": "S04-02", "says": "`COUNT(*)` 말고는 모두 그 열(column)의 NULL을 빼고 셈합니다."}]
+    },
+    {
+      "type": "order",
+      "title": "쓰는 순서와 처리되는 순서",
+      "lead": "고객마다 주문 수와 합을 구하는 문장입니다. 위에서부터 쓰지만 **숫자 순서로 처리된다고 생각하면** 결과를 맞힐 수 있습니다. 차례로 눌러 줄이 얼마나 남는지 보세요.",
+      "whole": "S04-09",
+      "stages": [
+        {"id": "from", "label": "1 FROM·JOIN", "word": "FROM", "ex": "S04-03", "says": "**표를 읽습니다.** 주문 12줄에서 시작합니다. JOIN(다음 단원)이 있으면 여기서 잇습니다."},
+        {"id": "where", "label": "2 WHERE", "word": "WHERE", "ex": "S04-04", "says": "**줄을 거릅니다.** 취소된 주문이 빠집니다. 아직 묶기 전이라 합이나 개수로는 거를 수 없습니다."},
+        {"id": "group", "label": "3 GROUP BY", "word": "GROUP", "ex": "S04-05", "group": true, "says": "**고객번호가 같은 줄을 묶습니다.** 이제 한 줄이 주문 하나가 아니라 고객 한 명입니다."},
+        {"id": "having", "label": "4 HAVING", "word": "HAVING", "ex": "S04-06", "group": true, "says": "**묶음을 거릅니다.** 주문이 한 건뿐인 6번 고객이 빠집니다."},
+        {
+          "id": "select",
+          "label": "5 SELECT",
+          "word": "SELECT",
+          "ex": "S04-07",
+          "group": true,
+          "says": "**보여 줄 열을 정합니다.** `total`이라는 별명은 여기서 생깁니다. 그래서 `WHERE`에서는 쓸 수 없습니다."
+        },
+        {"id": "distinct", "label": "6 DISTINCT", "ex": "S04-07", "group": true, "says": "**겹치는 줄을 뺍니다.** 이 문장에는 DISTINCT가 없어 그대로 지나갑니다."},
+        {"id": "order", "label": "7 ORDER BY", "word": "ORDER", "ex": "S04-08", "group": true, "says": "**늘어놓습니다.** SELECT 뒤라서 `total`을 쓸 수 있습니다."},
+        {"id": "limit", "label": "8 LIMIT", "word": "LIMIT", "ex": "S04-09", "group": true, "says": "**앞에서 세 줄만 줍니다.** 이것이 이 문장의 결과입니다."}
+      ],
+      "after": ["이 순서는 **뜻을 이해하는 논리적인 순서**입니다. 실제로 어떤 길로 읽을지는 서버의 옵티마이저(optimizer)가 정하고, 결과는 같습니다."]
+    },
+    {
+      "type": "cards",
+      "two": true,
+      "title": "WHERE와 HAVING은 고르는 대상이 다르다",
+      "items": [
+        {"title": "WHERE: 100만 이상인 '주문'만", "ex": "S04-10", "says": "작은 주문은 셈에 들어가지도 않았습니다."},
+        {"title": "HAVING: 합이 100만 이상인 '고객'만", "ex": "S04-11", "says": "남은 고객은 같지만 건수와 합이 다릅니다. 작은 주문까지 더한 값이기 때문입니다."}
+      ]
+    },
+    {
+      "type": "mistake",
+      "title": "자주 하는 실수: 묶지 않은 열을 함께 적는다",
+      "body": ["부서마다 직원 수를 세면서 이름도 적었습니다. 인프라(10)에는 세 명이 있는데 이름은 하나만 나옵니다. MariaDB의 기본 설정에서는 **오류 없이 묶음 안의 아무 이름**이나 나옵니다."],
+      "cells": [
+        {"ex": "S04-12", "says": "이번에는 이 이름이 나왔을 뿐, 누구의 이름이 나올지는 정해져 있지 않습니다. 믿으면 안 되는 값입니다."},
+        {"ex": "S04-13", "says": "`ONLY_FULL_GROUP_BY`를 켜면 오류로 알려 줍니다. `SELECT`에는 `GROUP BY`에 쓴 열과 집계 함수만 적습니다."}
+      ]
+    },
+    {
+      "type": "try",
+      "items": [
+        {"q": "도시마다 고객이 몇 명인지, 많은 도시부터 세어 보세요. (`customers`)", "ex": "S04-14", "a": "도시를 모르는 고객도 NULL이라는 한 묶음이 됩니다."},
+        {"q": "직원이 두 명 이상인 부서의 평균 급여를 구해 보세요. 부서가 없는 직원은 뺍니다.", "ex": "S04-15", "a": "부서가 없는 줄은 `WHERE`로 먼저 빼고, 두 명 이상은 묶은 뒤에 `HAVING`으로 고릅니다."}
+      ]
+    },
+    {
+      "type": "more",
+      "items": [
+        {
+          "title": "평균에서 NULL을 빼는 것과 0으로 보는 것",
+          "body": ["시험을 안 본 사람의 점수가 NULL입니다. 어느 쪽이 맞는지는 업무 규칙이 정합니다."],
+          "ex": "S04-16",
+          "fold": [0, 1],
+          "after": ["`AVG(score)`는 두 사람의 평균 90, NULL을 0으로 바꾸면 세 사람의 평균 60입니다."]
+        },
+        {"title": "맞는 줄이 하나도 없으면", "body": ["`COUNT`는 0을, `SUM`은 NULL을 돌려줍니다. 앱에서 0이 필요하면 `COALESCE(SUM(amount), 0)`으로 씁니다."], "ex": "S04-17"}
+      ],
+      "refs": ["mdb-group", "mdb-count", "mdb-countd", "mdb-sum", "mdb-avg", "mdb-max", "mdb-group-concat", "mdb-sqlmode", "mdb-null", "ms-order", "pg-select"]
+    }
+  ],
+  "next": {"href": "#/basics/S05", "title": "SQL 05 JOIN", "line": "나눈 표를 다시 함께 봅니다."}
+}

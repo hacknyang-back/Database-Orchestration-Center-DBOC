@@ -1,0 +1,244 @@
+{"unit": "S05", "server": "MariaDB 11.8.10", "made": "2026-12-31",
+ "use": {"hacknyang_company_lab": ["S05-01", "S05-02", "S05-03", "S05-04", "S05-05", "S05-06", "S05-07", "S05-08", "S05-09", "S05-10", "S05-11", "S05-12", "S05-13", "S05-14", "S05-15", "S05-16", "S05-17", "S05-18", "S05-19"]},
+ "examples": {
+ "S05-01": [
+  {"sql": "SELECT emp_id, emp_name, dept_id\nFROM   employees\nORDER  BY emp_id;", "columns": ["emp_id", "emp_name", "dept_id"], "rows": [
+   ["1", "한지우", "10"],
+   ["2", "오세린", "20"],
+   ["3", "김서준", "10"],
+   ["4", "김서준", "10"],
+   ["5", "문가온", "20"],
+   ["6", "윤태오", "30"],
+   ["7", "배나은", "40"],
+   ["8", "서이안", null],
+   ["9", "노유찬", "50"],
+   ["10", "임다온", null]
+  ]}
+ ],
+ "S05-02": [
+  {"sql": "SELECT dept_id, dept_name\nFROM   departments\nORDER  BY dept_id;", "columns": ["dept_id", "dept_name"], "rows": [
+   ["10", "인프라"],
+   ["20", "보안"],
+   ["30", "개발"],
+   ["40", "영업"],
+   ["50", "고객지원"],
+   ["60", "품질관리"]
+  ]}
+ ],
+ "S05-03": [
+  {"sql": "SELECT e.emp_id, e.emp_name, d.dept_id, d.dept_name\nFROM   employees AS e\nINNER JOIN departments AS d\nON     e.dept_id = d.dept_id\nORDER  BY e.emp_id;", "columns": ["emp_id", "emp_name", "dept_id", "dept_name"], "rows": [
+   ["1", "한지우", "10", "인프라"],
+   ["2", "오세린", "20", "보안"],
+   ["3", "김서준", "10", "인프라"],
+   ["4", "김서준", "10", "인프라"],
+   ["5", "문가온", "20", "보안"],
+   ["6", "윤태오", "30", "개발"],
+   ["7", "배나은", "40", "영업"],
+   ["9", "노유찬", "50", "고객지원"]
+  ]}
+ ],
+ "S05-04": [
+  {"sql": "SELECT e.emp_id, e.emp_name, d.dept_id, d.dept_name\nFROM   employees AS e\nLEFT JOIN departments AS d\nON     e.dept_id = d.dept_id\nORDER  BY e.emp_id;", "columns": ["emp_id", "emp_name", "dept_id", "dept_name"], "rows": [
+   ["1", "한지우", "10", "인프라"],
+   ["2", "오세린", "20", "보안"],
+   ["3", "김서준", "10", "인프라"],
+   ["4", "김서준", "10", "인프라"],
+   ["5", "문가온", "20", "보안"],
+   ["6", "윤태오", "30", "개발"],
+   ["7", "배나은", "40", "영업"],
+   ["8", "서이안", null, null],
+   ["9", "노유찬", "50", "고객지원"],
+   ["10", "임다온", null, null]
+  ]}
+ ],
+ "S05-05": [
+  {"sql": "SELECT e.emp_id, e.emp_name, d.dept_id, d.dept_name\nFROM   employees AS e\nRIGHT JOIN departments AS d\nON     e.dept_id = d.dept_id\nORDER  BY d.dept_id, e.emp_id;", "columns": ["emp_id", "emp_name", "dept_id", "dept_name"], "rows": [
+   ["1", "한지우", "10", "인프라"],
+   ["3", "김서준", "10", "인프라"],
+   ["4", "김서준", "10", "인프라"],
+   ["2", "오세린", "20", "보안"],
+   ["5", "문가온", "20", "보안"],
+   ["6", "윤태오", "30", "개발"],
+   ["7", "배나은", "40", "영업"],
+   ["9", "노유찬", "50", "고객지원"],
+   [null, null, "60", "품질관리"]
+  ]}
+ ],
+ "S05-06": [
+  {"sql": "SELECT e.emp_id, e.emp_name, d.dept_id, d.dept_name\nFROM   employees AS e\nCROSS JOIN departments AS d\nORDER  BY e.emp_id, d.dept_id;", "columns": ["emp_id", "emp_name", "dept_id", "dept_name"], "rows": [
+   ["1", "한지우", "10", "인프라"],
+   ["1", "한지우", "20", "보안"],
+   ["1", "한지우", "30", "개발"],
+   ["1", "한지우", "40", "영업"],
+   ["1", "한지우", "50", "고객지원"],
+   ["1", "한지우", "60", "품질관리"],
+   ["2", "오세린", "10", "인프라"],
+   ["2", "오세린", "20", "보안"],
+   ["2", "오세린", "30", "개발"],
+   ["2", "오세린", "40", "영업"],
+   ["2", "오세린", "50", "고객지원"],
+   ["2", "오세린", "60", "품질관리"],
+   ["3", "김서준", "10", "인프라"],
+   ["3", "김서준", "20", "보안"],
+   ["3", "김서준", "30", "개발"],
+   ["3", "김서준", "40", "영업"],
+   ["3", "김서준", "50", "고객지원"],
+   ["3", "김서준", "60", "품질관리"],
+   ["4", "김서준", "10", "인프라"],
+   ["4", "김서준", "20", "보안"],
+   ["4", "김서준", "30", "개발"],
+   ["4", "김서준", "40", "영업"],
+   ["4", "김서준", "50", "고객지원"],
+   ["4", "김서준", "60", "품질관리"],
+   ["5", "문가온", "10", "인프라"],
+   ["5", "문가온", "20", "보안"],
+   ["5", "문가온", "30", "개발"],
+   ["5", "문가온", "40", "영업"],
+   ["5", "문가온", "50", "고객지원"],
+   ["5", "문가온", "60", "품질관리"],
+   ["6", "윤태오", "10", "인프라"],
+   ["6", "윤태오", "20", "보안"],
+   ["6", "윤태오", "30", "개발"],
+   ["6", "윤태오", "40", "영업"],
+   ["6", "윤태오", "50", "고객지원"],
+   ["6", "윤태오", "60", "품질관리"],
+   ["7", "배나은", "10", "인프라"],
+   ["7", "배나은", "20", "보안"],
+   ["7", "배나은", "30", "개발"],
+   ["7", "배나은", "40", "영업"],
+   ["7", "배나은", "50", "고객지원"],
+   ["7", "배나은", "60", "품질관리"],
+   ["8", "서이안", "10", "인프라"],
+   ["8", "서이안", "20", "보안"],
+   ["8", "서이안", "30", "개발"],
+   ["8", "서이안", "40", "영업"],
+   ["8", "서이안", "50", "고객지원"],
+   ["8", "서이안", "60", "품질관리"],
+   ["9", "노유찬", "10", "인프라"],
+   ["9", "노유찬", "20", "보안"],
+   ["9", "노유찬", "30", "개발"],
+   ["9", "노유찬", "40", "영업"],
+   ["9", "노유찬", "50", "고객지원"],
+   ["9", "노유찬", "60", "품질관리"],
+   ["10", "임다온", "10", "인프라"],
+   ["10", "임다온", "20", "보안"],
+   ["10", "임다온", "30", "개발"],
+   ["10", "임다온", "40", "영업"],
+   ["10", "임다온", "50", "고객지원"],
+   ["10", "임다온", "60", "품질관리"]
+  ]}
+ ],
+ "S05-07": [
+  {"sql": "SELECT e.emp_id, e.emp_name, d.dept_id, d.dept_name\nFROM   employees AS e\nLEFT JOIN departments AS d\nON     e.dept_id = d.dept_id\n  AND  d.dept_name = '보안'\nORDER  BY e.emp_id;", "columns": ["emp_id", "emp_name", "dept_id", "dept_name"], "rows": [
+   ["1", "한지우", null, null],
+   ["2", "오세린", "20", "보안"],
+   ["3", "김서준", null, null],
+   ["4", "김서준", null, null],
+   ["5", "문가온", "20", "보안"],
+   ["6", "윤태오", null, null],
+   ["7", "배나은", null, null],
+   ["8", "서이안", null, null],
+   ["9", "노유찬", null, null],
+   ["10", "임다온", null, null]
+  ]}
+ ],
+ "S05-08": [
+  {"sql": "SELECT e.emp_id, e.emp_name, d.dept_id, d.dept_name\nFROM   employees AS e\nLEFT JOIN departments AS d\nON     e.dept_id = d.dept_id\nWHERE  d.dept_name = '보안'\nORDER  BY e.emp_id;", "columns": ["emp_id", "emp_name", "dept_id", "dept_name"], "rows": [
+   ["2", "오세린", "20", "보안"],
+   ["5", "문가온", "20", "보안"]
+  ]}
+ ],
+ "S05-09": [
+  {"sql": "SELECT c.customer_id, c.customer_name, o.order_id, o.amount\nFROM   customers AS c\nLEFT JOIN orders AS o\nON     c.customer_id = o.customer_id\nWHERE  c.customer_id IN (1, 7)\nORDER  BY c.customer_id, o.order_id;", "columns": ["customer_id", "customer_name", "order_id", "amount"], "rows": [
+   ["1", "푸른별상사", "1001", "1200000"],
+   ["1", "푸른별상사", "1003", "800000"],
+   ["1", "푸른별상사", "1006", "450000"],
+   ["1", "푸른별상사", "1011", "1500000"],
+   ["7", "노을여행", null, null]
+  ]}
+ ],
+ "S05-10": [
+  {"sql": "SELECT COUNT(*)\nFROM   employees\nFULL OUTER JOIN departments\nON     employees.dept_id\n       = departments.dept_id;", "error": {"code": 1064, "message": "You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near 'OUTER JOIN departments\nON     employees.dept_id\n       = departments.dept_id' at line 3"}}
+ ],
+ "S05-11": [
+  {"sql": "SELECT COUNT(*)\nFROM   employees\nFULL JOIN departments;", "columns": ["COUNT(*)"], "rows": [
+   ["60"]
+  ]}
+ ],
+ "S05-12": [
+  {"sql": "SELECT COUNT(*)\nFROM   employees\nFULL JOIN departments\nON     employees.dept_id\n       = departments.dept_id;", "error": {"code": 1054, "message": "Unknown column 'employees.dept_id' in 'ON'"}}
+ ],
+ "S05-13": [
+  {"sql": "SELECT c.customer_id, c.customer_name\nFROM   customers AS c\nLEFT JOIN orders AS o\nON     c.customer_id = o.customer_id\nWHERE  o.order_id IS NULL\nORDER  BY c.customer_id;", "columns": ["customer_id", "customer_name"], "rows": [
+   ["7", "노을여행"],
+   ["8", "안개카페"]
+  ]}
+ ],
+ "S05-14": [
+  {"sql": "SELECT d.dept_id, d.dept_name,\n       COUNT(e.emp_id) AS emp_count\nFROM   departments AS d\nLEFT JOIN employees AS e\nON     e.dept_id = d.dept_id\nGROUP  BY d.dept_id, d.dept_name\nORDER  BY d.dept_id;", "columns": ["dept_id", "dept_name", "emp_count"], "rows": [
+   ["10", "인프라", "3"],
+   ["20", "보안", "2"],
+   ["30", "개발", "1"],
+   ["40", "영업", "1"],
+   ["50", "고객지원", "1"],
+   ["60", "품질관리", "0"]
+  ]}
+ ],
+ "S05-15": [
+  {"sql": "SELECT e.emp_id, e.emp_name, m.emp_name AS manager_name\nFROM   employees AS e\nLEFT JOIN employees AS m\nON     e.manager_id = m.emp_id\nORDER  BY e.emp_id;", "columns": ["emp_id", "emp_name", "manager_name"], "rows": [
+   ["1", "한지우", null],
+   ["2", "오세린", null],
+   ["3", "김서준", "한지우"],
+   ["4", "김서준", "한지우"],
+   ["5", "문가온", "오세린"],
+   ["6", "윤태오", "한지우"],
+   ["7", "배나은", null],
+   ["8", "서이안", null],
+   ["9", "노유찬", "배나은"],
+   ["10", "임다온", null]
+  ]}
+ ],
+ "S05-16": [
+  {"sql": "SELECT e.emp_name, d.dept_name\nFROM   employees AS e\nLEFT JOIN departments AS d ON e.dept_id = d.dept_id\nUNION ALL\nSELECT e.emp_name, d.dept_name\nFROM   employees AS e\nRIGHT JOIN departments AS d ON e.dept_id = d.dept_id\nWHERE  e.emp_id IS NULL\nORDER  BY dept_name, emp_name;", "columns": ["emp_name", "dept_name"], "rows": [
+   ["서이안", null],
+   ["임다온", null],
+   ["윤태오", "개발"],
+   ["노유찬", "고객지원"],
+   ["문가온", "보안"],
+   ["오세린", "보안"],
+   ["배나은", "영업"],
+   ["김서준", "인프라"],
+   ["김서준", "인프라"],
+   ["한지우", "인프라"],
+   [null, "품질관리"]
+  ]}
+ ],
+ "S05-17": [
+  {"sql": "SELECT e.emp_name, d.dept_name\nFROM   employees AS e\nLEFT JOIN departments AS d ON e.dept_id = d.dept_id\nUNION\nSELECT e.emp_name, d.dept_name\nFROM   employees AS e\nRIGHT JOIN departments AS d ON e.dept_id = d.dept_id\nORDER  BY dept_name, emp_name;", "columns": ["emp_name", "dept_name"], "rows": [
+   ["서이안", null],
+   ["임다온", null],
+   ["윤태오", "개발"],
+   ["노유찬", "고객지원"],
+   ["문가온", "보안"],
+   ["오세린", "보안"],
+   ["배나은", "영업"],
+   ["김서준", "인프라"],
+   ["한지우", "인프라"],
+   [null, "품질관리"]
+  ]}
+ ],
+ "S05-18": [
+  {"sql": "SELECT customer_id, customer_name\nFROM   customers\nWHERE  customer_id IN (1, 7)\nORDER  BY customer_id;", "columns": ["customer_id", "customer_name"], "rows": [
+   ["1", "푸른별상사"],
+   ["7", "노을여행"]
+  ]}
+ ],
+ "S05-19": [
+  {"sql": "SELECT order_id, customer_id, amount\nFROM   orders\nWHERE  customer_id IN (1, 7)\nORDER  BY customer_id, order_id;", "columns": ["order_id", "customer_id", "amount"], "rows": [
+   ["1001", "1", "1200000"],
+   ["1003", "1", "800000"],
+   ["1006", "1", "450000"],
+   ["1011", "1", "1500000"]
+  ]}
+ ]
+}}
