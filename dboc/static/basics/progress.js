@@ -28,6 +28,7 @@ export function valid(s, id) {
   return s?.v === 1 && Number.isSafeInteger(s.seed) && s.seed >= 0 && s.seed < 1e9 &&
     ["predict","observe","exam","review","explain","complete"].includes(s.phase) &&
     typeof s.done === "boolean" && (s.phase !== "complete" || s.done) &&
+    (!s.done || (short(s.lastSpeech,800) && s.lastSpeech.trim().length > 0)) &&
     short(s.prediction,10) && Number.isInteger(s.step) && s.step >= 0 && s.step < 20 &&
     Array.isArray(s.answers) && s.answers.length <= (id === "final" ? 8 : 5) &&
     s.answers.every(x => x === null || short(x,200)) && short(s.speech,800);
@@ -60,10 +61,17 @@ export function notebook(storage) {
   async function save(id, data) {
     records[id] = data;
     dirty.add(id);
-    if (!(id in raw)) return;
+    if (!(id in raw)) {
+      // Permission can return mid-session. A nonempty unread slot is never replaced.
+      try {
+        if (storage().getItem(prefix+id) !== null) return;
+        raw[id] = null;
+      } catch { return; }
+    }
     const text = JSON.stringify(data);
     try {
       await locked(() => {
+        if (records[id] !== data) return;  // a more recent keystroke is already queued
         const store = storage();
         if (store.getItem(prefix+id) !== raw[id]) {
           issues[id] = "다른 탭의 변경을 보존했습니다. 이 탭의 변경은 저장되지 않았습니다. 새로고침해 최신 기록을 확인하세요.";
@@ -71,7 +79,7 @@ export function notebook(storage) {
         }
         store.setItem(prefix+id, text);
         raw[id] = text;
-        if (JSON.stringify(records[id]) === text) dirty.delete(id);
+        dirty.delete(id);
         delete issues[id];
       });
     } catch {

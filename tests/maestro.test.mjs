@@ -61,3 +61,67 @@ test("stale tabs, unknown versions, corrupt records, storage errors and recovery
   await a.erase();
   assert.deepEqual([...map], [["dboc_theme","light"]]);
 });
+
+import { observation, explain } from "../dboc/static/basics/observe.js";
+
+test("each prediction is consistent with its stored example or labelled model", () => {
+  const expected = [3,2,5,2,4,2,7,7,3,1,5,10,1,1,1,1000,12,1];
+  for (const [i,id] of ids.entries()) {
+    const doc = id==="final" ? null : JSON.parse(readFileSync(new URL(`../dboc/static/basics/units/${id}.json`, import.meta.url)));
+    const recorded = doc?.db ? data(id).examples : examples;
+    const task = observation(id,recorded,doc);
+    assert.equal(task.expected, expected[i],id);
+    assert.ok(task.prompt && task.steps.length >= 2 && (explain[id] || id==="final"));
+    for (const step of task.steps) {
+      assert.ok(step.title && step.why);
+      if (["T02","T07"].includes(id)) assert.ok(step.figure);
+      else assert.ok(step.st.sql && recorded[step.key].includes(step.st));
+    }
+  }
+});
+
+test("unit calculation keys for a two-by-three example and a three-by-four retry", () => {
+  // Known counts worked separately for the two scenarios, independent of question order.
+  const pairs = [
+    [[5,6],[7,12]], [[2,6],[3,12]], [[3,7],[4,10]], [[1,5],[2,7]],
+    [[3,6],[8,12]], [[2,6],[3,12]], [[2,6],[3,12]], [[2,3],[3,4]],
+    [[2,3],[3,7]], [[2,3],[3,4]], [[1,2],[2,3]], [[4,6],[9,12]],
+    [[2,3],[3,4]], [[2,2],[3,7]], [[2,3],[3,4]], [[2,5],[3,7]], [[2,5],[3,7]]
+  ];
+  units.forEach((id,i)=>pairs[i].forEach((pair,seed)=>{
+    const calc = questions(id,seed).filter(q=>!q.options);
+    assert.deepEqual(calc.map(q=>Number(q.answer)).sort((a,b)=>a-b),pair,id);
+    assert.equal(grade(calc,["",""]).score,0);
+    assert.equal(grade(calc,calc.map(q=>"0"+q.answer)).score,2);
+  }));
+});
+
+test("correct answer positions vary and old answers do not unlock the next attempt", () => {
+  for (const id of ids) {
+    const positions = new Set();
+    for (let seed=0; seed<50; seed++) {
+      const set = questions(id,seed,examples);
+      positions.add(set.map(q=>q.options?.indexOf(q.answer)??"-").join(""));
+      assert.ok(!grade(questions(id,seed+1,examples),set.map(q=>q.answer)).passed);
+    }
+    assert.ok(positions.size>5,id);
+  }
+});
+
+test("a failed write is retried without overwriting malformed or future records", async () => {
+  let failure = true;
+  const map = new Map();
+  const book = notebook(()=>{
+    if (failure) throw Error();
+    return {getItem:k=>map.get(k)??null, setItem:(k,v)=>map.set(k,v)};
+  });
+  await book.save("T01",fresh(1));
+  failure = false;
+  await book.save("T01",fresh(2));
+  assert.equal(JSON.parse(map.get(prefix+"T01")).seed,2);
+  assert.equal(book.issues.T01,undefined);
+  map.set(prefix+"T02",JSON.stringify({...fresh(),done:true,phase:"complete"}));
+  await book.save("T02",fresh(3));
+  assert.ok(book.issues.T02);
+  assert.equal(JSON.parse(map.get(prefix+"T02")).phase,"complete");
+});

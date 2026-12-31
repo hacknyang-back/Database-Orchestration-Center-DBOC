@@ -13,6 +13,7 @@ INDEX = json.loads((BASE / "index.json").read_text("utf-8"))
 UNITS = [u for p in INDEX["parts"] for u in p["units"]]
 READY = [u["id"] for u in UNITS if u.get("ready")]
 JS = (STATIC / "basics.js").read_text("utf-8")
+COURSE_JS = "\n".join([JS, *(p.read_text("utf-8") for p in BASE.rglob("*.js"))])
 APP = (STATIC / "app.js").read_text("utf-8")
 SQL = {p.name: p.read_text("utf-8") for p in (BASE / "sql").glob("*.sql")}
 
@@ -533,8 +534,8 @@ def test_the_practice_server_is_not_open_to_the_network():
 
 # ---------- it shows files and does nothing else ----------
 def test_the_course_never_talks_to_the_api_or_a_server():
-    assert not re.search(r"/api/|\bapi\b\s*[(,}]|WebSocket|EventSource|XMLHttpRequest|sendBeacon", JS)
-    assert len(re.findall(r"\bfetch\(", JS)) == 1 and 'fetch(BASE + path, { credentials: "omit" })' in JS and 'const BASE = "/static/basics/"' in JS
+    assert not re.search(r"/api/|\bapi\b\s*[(,}]|WebSocket|EventSource|XMLHttpRequest|sendBeacon", COURSE_JS)
+    assert len(re.findall(r"\bfetch\(", COURSE_JS)) == 1 and 'fetch(BASE + path, { credentials: "omit" })' in JS and 'const BASE = "/static/basics/"' in JS
     call = re.search(r"viewBasics\(v, arg, \{([^}]*)\}\)", APP)
     assert {w.strip() for w in call[1].split(",")} == {"esc", "page", "toast"}, "the course is not given the api"
     assert not [p.name for p in (ROOT / "dboc").rglob("*.py") if "basics" in p.read_text("utf-8")], "no server code belongs to the course"
@@ -548,8 +549,8 @@ def test_the_course_is_loaded_only_when_it_is_opened():
 
 def test_the_course_stays_inside_the_content_policy():
     css = (STATIC / "basics.css").read_text("utf-8")
-    assert not re.search(r"\sstyle=|\son\w+=\"|javascript:|document\.(querySelector|getElementById)", JS)
-    assert not re.search(r"https?://|@import|@font-face|url\(", css) and not re.search(r"https?://", JS)
+    assert not re.search(r"\sstyle=|\son\w+=\"|javascript:|document\.(querySelector|getElementById)", COURSE_JS)
+    assert not re.search(r"https?://|@import|@font-face|url\(", css) and not re.search(r"https?://", COURSE_JS)
     for name in sorted(p.name for p in BASE.rglob("*.json")):
         text = next(BASE.rglob(name)).read_text("utf-8")
         assert not re.search(r"<\w+[^>]*>|javascript:", text), f"{name}: the lessons are plain text, the page does the drawing"

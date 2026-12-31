@@ -37,7 +37,7 @@ function calculations(id, n, m, odd) {
       number(`급여가 기준보다 큰 직원 ${m}명, 같은 직원 ${n}명입니다. ${odd ? ">=" : ">"} 조건으로 몇 명을 받나요?`, odd ? total : m, odd ? "같은 값도 포함합니다." : "같은 값은 제외합니다.")];
     case "S03": return [
       number(`메일 ${total}칸 중 NULL이 ${n}개, 나머지는 빈 문자열입니다. email IS NOT NULL인 줄은?`, m, "빈 문자열은 NULL이 아닙니다."),
-      number(`서울 ${n}명, 부산 ${m}명, 미입력(NULL) ${limit}명 중 NOT (city = '서울')이 참인 사람 수는?`, m, "도시 미입력은 알 수 없음으로 남고 부산만 참입니다.")];
+      number(`서울 ${m}명, 부산 ${n}명, 미입력(NULL) ${limit}명 중 NOT (city = '서울')이 참인 사람 수는?`, n, "도시 미입력은 알 수 없음으로 남고 부산만 참입니다.")];
     case "S04": return [
       number(`고객 ${n}명의 주문이 각 ${m}건입니다. 한 명의 주문만 전부 취소입니다. 취소 제외 후 고객별 GROUP BY 결과 줄 수는?`, n-1, "취소 고객은 묶기 전에 사라집니다."),
       number(`${total}건 중 금액 NULL이 ${m}건, 나머지 금액은 0입니다. COUNT(amount)는?`, n, "NULL만 빼고 0도 셉니다.")];
@@ -52,7 +52,7 @@ function calculations(id, n, m, odd) {
       number(`잔액 ${total}에서 ${m}을 빼고 확정했습니다. 새 트랜잭션에서 ${n}을 더하다 취소하면 잔액은?`, n, "취소 범위는 마지막 확정 뒤입니다.")];
     case "S08": return [
       number(`전체 팀원 ${total}명 중 ${m}명이 속한 팀을 ON DELETE CASCADE로 지우면 남을 팀원은?`, n, "그 팀을 참조한 줄만 함께 사라집니다."),
-      number(`팀원 ${n}명의 팀을 지웠습니다. 모두 같은 팀이고 ON DELETE SET NULL이 성공하면 남은 팀원 줄 수는?`, n, "팀번호만 비어도 팀원 줄은 남습니다.")];
+      number(`팀원 ${m}명의 팀을 지웠습니다. 모두 같은 팀이고 ON DELETE SET NULL이 성공하면 남은 팀원 줄 수는?`, m, "팀번호만 비어도 팀원 줄은 남습니다.")];
     case "S09": return [
       number(`EXPLAIN의 rows가 ${n*m*100}에서 ${m*100}으로 변했습니다. 전 추정치는 후의 몇 배인가요?`, n, "두 추정치를 나눕니다. 실행 시간의 비율은 따로 재야 합니다."),
       number(`같은 자료에서 조건에 맞는 줄이 ${total}개입니다. 인덱스 추가 뒤 같은 COUNT(*)의 값은?`, total, "찾아가는 길만 바뀝니다.")];
@@ -74,7 +74,9 @@ function project(seed, examples, flip) {
   return [
     number(`강사 ${teacher}의 이름을 한 곳에서만 관리하면 통합 수강표보다 몇 칸 줄어드나요?`, repeated-1, `해당 강사 이름 ${repeated}칸이 강사 표 한 칸이 됩니다.`),
     choice(cases.T06[4+odd], flip()),
-    choice(cases.T05[odd ? 5 : 1], flip()),
+    choice(odd
+      ? ["한 과목을 여러 강사가 함께 맡고 강사도 여러 과목을 맡습니다. 중복 배정을 막는 기본 키는?", "담당 표의 (course_id, instructor_id)", "담당 표의 course_id 하나", "과목만 유일하면 두 번째 강사를 넣을 수 없습니다. 각 번호는 과목과 강사 표를 참조합니다."]
+      : ["같은 과목의 중복 수강을 막되 여러 과목을 들을 수 있게 하려면?", "수강 표의 (student_id, course_id)를 기본 키로", "수강 표의 student_id만 기본 키로", "학생 하나만 유일하면 두 번째 과목을 넣을 수 없습니다. 각각 학생과 과목을 참조합니다."], flip()),
     number(`${intro} 결과 줄 수는?`, counts.reduce((s,c) => s+Math.max(1,c),0), `일치 건수는 차례로 ${counts.join(", ")}입니다. 0건도 한 줄 남깁니다.`),
     number(`${intro} 고객별로 묶은 뒤 COUNT(order_id)가 0인 묶음 수는?`, counts.filter(c => !c).length, "주문번호가 NULL뿐인 묶음만 해당합니다."),
     choice(odd ? cases.S07[1] : cases.S07[3], flip()),
@@ -100,6 +102,9 @@ export function questions(id, seed, examples) {
 }
 
 export function grade(set, answers) {
-  const correct = set.map((q,i) => q.answer === answers[i]?.trim());
+  const correct = set.map((q,i) => {
+    const value = answers[i]?.trim();
+    return q.options ? value === q.answer : /^[0-9]+$/.test(value) && Number(value) === Number(q.answer);
+  });
   return { correct, score: correct.filter(Boolean).length, passed: correct.every(Boolean) };
 }
