@@ -812,7 +812,15 @@ class Lab:
             self.svc = self.app.state.svc
         self.svc.ssh.connect = self._ssh_connect
         self.svc.trust.ssh_connect = self._cert_ssh
-        self.w.dead, self.w.on_death = False, self.svc.db._conn.close      # a dead process writes nothing more
+        # A dead controller writes nothing more. Another simulated worker may
+        # still be inside SQLite, so close under the same lock as db.one().
+        db = self.svc.db
+
+        def stop_controller():
+            with db._lock:
+                db._conn.close()
+
+        self.w.dead, self.w.on_death = False, stop_controller
         self.w.step = lambda: (self.svc.db.one("SELECT key FROM job_steps WHERE status='running' ORDER BY id DESC LIMIT 1") or {}).get("key")
         self._http = None
         if self.light:
