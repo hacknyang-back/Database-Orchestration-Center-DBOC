@@ -56,8 +56,16 @@ export function notebook(storage) {
     }
   }
   ids.forEach(read);
-  const locked = fn => globalThis.navigator?.locks
-    ? navigator.locks.request(prefix, fn) : Promise.resolve(fn());
+  async function locked(fn) {
+    if (!globalThis.navigator?.locks) return fn();
+    // Firefox reports exceptions thrown directly out of the Web Locks callback
+    // even when the returned promise is handled. Propagate after releasing it.
+    const failure = await navigator.locks.request(prefix, () => {
+      try { fn(); }
+      catch (err) { return err; }
+    });
+    if (failure) throw failure;
+  }
   async function save(id, data) {
     records[id] = data;
     dirty.add(id);
