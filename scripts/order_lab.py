@@ -182,7 +182,7 @@ def restore(srv, c, root, emit):
     pos = query(c, "SHOW MASTER STATUS")[0][:2]
     dump = srv.dir / "orders.sql"
     with dump.open("xb") as out:
-        subprocess.run(["mariadb-dump", "--single-transaction", "-B", COMPANY], env=srv.env, stdout=out, check=True, timeout=20)
+        subprocess.run([*srv.client("mariadb-dump"), "--single-transaction", "-B", COMPANY], env=srv.env, stdout=out, check=True, timeout=20)
     digest = hashlib.sha256(dump.read_bytes()).digest()
     require(dump.stat().st_size, "empty dump")
     emit("restore", "dump", 12, total, None)
@@ -197,7 +197,7 @@ def restore(srv, c, root, emit):
         emit("restore", "hash", None, None, None)
         start = time.monotonic()
         with dump.open("rb") as src:
-            subprocess.run(["mariadb"], env=target.env, stdin=src, check=True, timeout=20)
+            subprocess.run(target.client(), env=target.env, stdin=src, check=True, timeout=20)
         elapsed = lambda: round((time.monotonic()-start)*1000, 2)
         emit("restore", "load", None, None, elapsed())
         with closing(target.connect(COMPANY)) as dest:
@@ -210,9 +210,9 @@ def restore(srv, c, root, emit):
                 require(one(app, "SELECT COUNT(*) FROM orders") == '12' and not query(app, lookup), "app read")
                 emit("restore", "app", 12, total, elapsed())
             log = srv.dir / "data" / pos[0]
-            replay = subprocess.run(["mariadb-binlog", "--no-defaults", "--start-position="+pos[1], "--stop-position="+end[1], log],
+            replay = subprocess.run([srv.usr / "bin/mariadb-binlog", "--no-defaults", "--start-position="+pos[1], "--stop-position="+end[1], log],
                                     env=srv.env, stdout=subprocess.PIPE, check=True, timeout=20)
-            subprocess.run(["mariadb"], input=replay.stdout, env=target.env, check=True, timeout=20)
+            subprocess.run(target.client(), input=replay.stdout, env=target.env, check=True, timeout=20)
             require(snapshot(dest) == goal, "point in time recovery")
             with closing(target.connect(COMPANY, "reader")) as app:
                 require(query(app, lookup) == [('1013',)], "app after replay")

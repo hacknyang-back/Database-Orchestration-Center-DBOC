@@ -14,6 +14,7 @@ import argparse
 import datetime
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -46,7 +47,7 @@ class Server:
         self.dir = Path(tempfile.mkdtemp(prefix="basics-", dir="/tmp"))       # a socket path has to be short
         self.sock = self.dir / "s"
         libs = [str(self.usr / "lib/x86_64-linux-gnu"), str(self.usr.parent / "lib/x86_64-linux-gnu")]
-        (self.dir / ".my.cnf").write_text(f"[client]\nsocket={self.sock}\nuser=root\ndefault-character-set=utf8mb4\n")
+        (self.dir / ".my.cnf").write_text(f"[client]\nprotocol=socket\nsocket={self.sock}\nuser=root\ndefault-character-set=utf8mb4\n")
         self.env = {"PATH": f"{self.usr}/bin:/usr/bin:/bin", "LD_LIBRARY_PATH": ":".join(libs), "HOME": str(self.dir), "LANG": "C.UTF-8", "TZ": "Asia/Seoul"}
 
     def __enter__(self):
@@ -101,13 +102,21 @@ class Server:
         # conv={}: values stay the text the server sent, and NULL stays None. autocommit=None: the server's own default
         return pymysql.connect(unix_socket=str(self.sock), user=user, password=password, database=db, charset="utf8mb4", conv={}, autocommit=None, read_timeout=120)
 
+    def client(self, name="mariadb"):
+        # Ignore host-wide client sections, including host, init-command and protocol.
+        if name not in ("mariadb", "mariadb-dump"):
+            raise Wrong("unexpected client")
+        return [str(self.usr / "bin" / name), f"--defaults-file={self.dir}/.my.cnf"]
+
     def sh(self, command, stdin=None):
+        program, _, args = command.partition(" ")
+        command = shlex.join(self.client(program)) + " " + args
         return subprocess.run(["bash", "-c", command], cwd=self.dir, env=self.env, input=stdin, capture_output=True, text=True, timeout=300)
 
     def file(self, name, interactive=False):
         """One of the downloaded files through the client: `mariadb < file`, or `source file` typed inside the client (which goes on after an error)."""
         path = self.practice / name
-        return self.sh("mariadb --force" if interactive else f"mariadb < '{path}'", f"source {path}\n" if interactive else None)
+        return self.sh("mariadb --force" if interactive else "mariadb < " + shlex.quote(str(path)), f"source {path}\n" if interactive else None)
 
     def fresh(self, needs):
         c = self.connect()
