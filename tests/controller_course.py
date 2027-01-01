@@ -220,7 +220,7 @@ class Meter:
         self.count=0
         self.failed=[]
         p.on("request", self.request)
-        p.on("requestfailed", lambda req:self.failed.append(req.failure))
+        p.on("requestfailed", lambda req:self.failed.append([req.url.split("?",1)[0],req.failure]))
         self.cdp.send("Performance.enable")
 
     def request(self,_):
@@ -270,6 +270,10 @@ def soak(p,server,args,errors):
         p.keyboard.press("Escape")
         scene.wait_for(state="detached")
         if count%10==0:
+            # The Controller polls every 10s. Synchronise the deliberate reload
+            # with completion, so navigation does not abort an in-flight poll.
+            p.wait_for_event("requestfinished", predicate=lambda r:r.url==server[0]+"api/overview",
+                             timeout=16000)
             p.reload()
             course.phase(p,"predict")
             assert p.locator("[data-predict]").input_value()==str(count)
