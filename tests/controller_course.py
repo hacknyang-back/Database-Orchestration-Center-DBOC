@@ -313,6 +313,17 @@ def progress_check(p):
     assert not p.locator("[data-predict]").input_value()
     assert "learner" not in p.locator("body").inner_text()
     p.locator("[data-mode]").click()
+    # A failed mode write used to bring the account bar back on the next
+    # route, despite the unit still saying that the demo was active.
+    p.evaluate("""() => {
+        const set=Storage.prototype.setItem;
+        Storage.prototype.setItem=function(k,v){
+            if(k==='dboc.basics.demo') throw new DOMException('full','QuotaExceededError');
+            return set.call(this,k,v);
+        }
+    }""")
+    p.locator("[data-mode]").click()
+    assert "시연 전환 보류" in p.locator("[data-mode]").inner_text()
     print("selective erase & fresh demo OK",flush=True)
 
 

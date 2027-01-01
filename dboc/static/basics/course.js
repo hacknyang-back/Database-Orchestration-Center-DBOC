@@ -4,7 +4,8 @@ const personal = notebook(() => localStorage);
 const demo = { teaching: true, records: {}, issues: {}, async save(id, data) { this.records[id] = data; } };
 const modeKey = "dboc.basics.demo";
 let teaching = false;
-try { teaching = sessionStorage.getItem(modeKey) === "yes"; } catch { /* tab memory only */ }
+try { teaching = sessionStorage.getItem(modeKey) === "yes"; } catch { /* cannot enter demo */ }
+document.documentElement.dataset.courseDemo=teaching?"yes":"no";
 export const current = () => teaching ? demo : personal;
 export const status = s => !s ? "시작 전" : s.phase === "review" ? (s.done ? "완료 · 복습" : "복습") :
   s.done ? "완료" : s.phase === "explain" ? "설명 대기" : "진행 중";
@@ -44,11 +45,20 @@ export function connect(v, refresh, id, onChange) {
         .catch(()=>{ if(sheet.isConnected) sheet.textContent="자료 로딩 실패 · 다시 받기"; });
       return;
     }
-    if (!event.target.closest("[data-mode]")) return;
+    const toggle=event.target.closest("[data-mode]");
+    if (!toggle) return;
+    const next=teaching?"no":"yes";
+    try {
+      sessionStorage.setItem(modeKey,next);
+      if(sessionStorage.getItem(modeKey)!==next) throw Error();
+    } catch {
+      toggle.textContent="시연 전환 보류 · 탭 저장 권한과 공간 확인 후 재시도";
+      return;
+    }
     teaching = !teaching;
     demo.records={};
+    document.documentElement.dataset.courseDemo=next;
     document.documentElement.toggleAttribute("data-lecture",teaching);
-    try { sessionStorage.setItem(modeKey,teaching ? "yes" : "no"); } catch { /* memory */ }
     refresh();
   };
   const erase = v.querySelector("[data-erase]");

@@ -386,8 +386,11 @@ async function basics(v, arg) {
   return (await BASICS).viewBasics(v, arg, { esc, page, toast });
 }
 function route() {
-  let lecture = false;
-  try { lecture=sessionStorage.getItem("dboc.basics.demo")==="yes"; } catch { /* storage denied */ }
+  let demo=document.documentElement.dataset.courseDemo;
+  if (demo===undefined) {
+    try { demo=sessionStorage.getItem("dboc.basics.demo"); } catch { /* storage denied */ }
+  }
+  const lecture=demo==="yes";
   document.documentElement.toggleAttribute("data-lecture",lecture && /^#\/(basics|explore|compare|design|academy)(\/|$)/.test(location.hash));
   clearTimers();
   closeFrame();
