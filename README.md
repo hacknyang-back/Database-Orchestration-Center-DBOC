@@ -232,7 +232,8 @@ sudo apt-get update
 sudo apt-get install -y git ca-certificates python3 python3-venv curl
 git clone https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC.git dboc-maestro
 cd dboc-maestro
-git switch --detach v1.5.0-maestro        # 이전 정식판으로 고정할 때만
+# 공개 태그로 고정할 때만 다음 줄을 실행합니다.
+# git switch --detach v1.6.0-maestro
 ```
 
 ### 2-A. 소스 체크아웃에서 실행 (개발·실습)
@@ -241,7 +242,8 @@ git switch --detach v1.5.0-maestro        # 이전 정식판으로 고정할 때
 python3 -m venv .venv
 .venv/bin/python -m pip install "$(grep -m1 '^pip==' requirements.txt)"   # Ubuntu 기본 pip 22.0.2를 먼저 교체
 .venv/bin/python -m pip install -r requirements.txt
-./scripts/run-dboc.sh config <Controller-IPv4>   # ~/.config/dboc/run.env (0600)에 저장
+read -rp 'DB 노드에서 보이는 Controller IPv4: ' CONTROLLER_IP
+./scripts/run-dboc.sh config "$CONTROLLER_IP"   # ~/.config/dboc/run.env (0600)에 저장
 ./scripts/run-dboc.sh check                      # 가상환경·경로·키·포트 점검 (아무것도 시작하지 않음)
 ./scripts/run-dboc.sh start                      # 백그라운드 실행. 포그라운드는 인자 없이 ./scripts/run-dboc.sh
 ```
