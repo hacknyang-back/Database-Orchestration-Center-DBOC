@@ -39,6 +39,7 @@ class Wrong(Exception):
 class Server:
     def __init__(self, unpacked: Path, *, node=None):
         self.node = node
+        self.practice = BASICS / "sql"
         self.usr, self.proc = unpacked.resolve() / "usr", None
         if not (self.usr / "sbin/mariadbd").is_file():
             sys.exit(f"no usr/sbin/mariadbd in {unpacked}")
@@ -105,7 +106,7 @@ class Server:
 
     def file(self, name, interactive=False):
         """One of the downloaded files through the client: `mariadb < file`, or `source file` typed inside the client (which goes on after an error)."""
-        path = BASICS / "sql" / name
+        path = self.practice / name
         return self.sh("mariadb --force" if interactive else f"mariadb < '{path}'", f"source {path}\n" if interactive else None)
 
     def fresh(self, needs):
@@ -328,6 +329,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("do", choices=["make", "check"])
     ap.add_argument("--mariadb", required=True, type=Path)
+    ap.add_argument("--downloads", type=Path, help="use the five browser downloads after byte comparison")
     ap.add_argument("--only", help="one unit, for example S04: quicker while a lesson is being written")
     a = ap.parse_args()
     ids = [e["id"] for e in EXAMPLES]
@@ -336,6 +338,16 @@ def main():
     units, bad = {}, 0
     count = {"rows": 0, "changed": 0, "done": 0, "error": 0, "sh": 0}
     with Server(a.mariadb) as srv:
+        if a.downloads:
+            srv.practice = srv.dir / "downloads"
+            srv.practice.mkdir()
+            for source in (BASICS / "sql").glob("*.sql"):
+                expected = source.read_bytes()
+                with (a.downloads / source.name).open("rb") as f:
+                    blob = f.read(len(expected) + 1)
+                if blob != expected:
+                    raise Wrong(f"download differs: {source.name}")
+                (srv.practice / source.name).write_bytes(blob)
         c = srv.connect()
         with c.cursor() as k:
             k.execute("SELECT VERSION()")

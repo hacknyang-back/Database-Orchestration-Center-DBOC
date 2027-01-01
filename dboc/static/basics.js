@@ -11,7 +11,21 @@ const e = (v) => X.esc(v);
 const fmt = (s) => e(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
 const paras = (a) => (a || []).map((p) => `<p>${fmt(p)}</p>`).join("");
 
-async function load(path) {
+// Bound decoded, immutable lesson files to three recent unit pairs. Share
+// in-flight work during rapid navigation, but never cache a failed request.
+const recent = new Map();
+function load(path) {
+  const hit=recent.get(path);
+  if(hit) recent.delete(path);
+  const pending=hit || readStatic(path).catch(error=>{
+    if(recent.get(path)===pending) recent.delete(path);
+    throw error;
+  });
+  recent.set(path,pending);
+  if(recent.size>6) recent.delete(recent.keys().next().value);
+  return pending;
+}
+async function readStatic(path) {
   const r = await fetch(BASE + path, { credentials: "omit" });
   if (!r.ok) throw new Error(`학습 자료를 받지 못했습니다. 새로고침하세요. (${path}, HTTP ${r.status})`);
   return r.json();
@@ -47,8 +61,9 @@ export async function viewBasics(v, arg, helpers) {
     v.innerHTML = `${X.page("DB 기초", "")}<div class="empty"><b>${unit ? `${e(part.no)} ${e(unit.no)} ${e(unit.title)}: 준비 중입니다` : "없는 단원입니다"}</b><p><a href="#/basics">목차로</a></p></div>`;
     return;
   }
-  const [doc, lesson] = await Promise.all([load(`units/${id}.json`), import("./basics/lesson.js")]);
-  const res = doc.db ? await load(`results/${id}.json`) : null;
+  const [doc, lesson, res] = await Promise.all([load(`units/${id}.json`), import("./basics/lesson.js"),
+    unit.modelOnly ? null : load(`results/${id}.json`)]);
+  if (!!doc.db !== !!res) throw Error("단원과 실측 파일 구성이 맞지 않습니다.");
   if (!v.isConnected) return;
   viewUnit(v, part, unit, doc, res, at);
   mount(v, id, lesson, doc, res);
@@ -59,11 +74,12 @@ function mount(v, id, lesson, doc, res) {
   root.insertAdjacentHTML("beforebegin", '<div class="m-tools m-entry"><button type="button" data-scene>한 장면 실습 · '+(id==="S10" || id==="final"?"주문 완료 뒤 조회가 비었다":"예상과 근거 비교")+'</button><span role="alert"></span></div>');
   const open=v.querySelector("[data-scene]");
   open.onclick=async()=>{
+    const mode=current();
     open.disabled=true;
     open.nextElementSibling.textContent="";
     try {
       const [scene,data]=await Promise.all([import("./basics/scenes.js"),load("order.json")]);
-      if(v.isConnected) scene.openScene(v,id,data,current().teaching);
+      if(v.isConnected && current()===mode) scene.openScene(v,id,data,mode.teaching);
     } catch { open.nextElementSibling.textContent="장면을 열지 못했습니다. 자료와 버전을 확인하세요."; }
     finally { open.disabled=false; }
   };
@@ -156,9 +172,10 @@ const cell = (x) => (x === null ? `<span class="b-null">NULL</span>` : x === "" 
 const label = (c) => INDEX.labels[c];
 function rowsHTML(st, o = {}) {
   const vary = new Set(st.vary || []);
+  const limit=100;
   if (!st.rows.length) return `<p class="b-out"><b>결과 0줄</b> <span class="muted">남은 줄이 없습니다.</span></p>`;
   return `<div class="tablewrap b-res${st.rows.length > 12 ? " tall" : ""}" tabindex="0" role="group" aria-label="결과 표"><table class="x-tbl"><thead><tr>${st.columns.map((c) => `<th scope="col">${e(c)}${vary.has(c) ? `<span class="b-lab">달라질 수 있음</span>` : o.labels && label(c) ? `<span class="b-lab">${e(label(c))}</span>` : ""}</th>`).join("")}</tr></thead>
-    <tbody>${st.rows.map((r) => `<tr${r.includes(null) ? ` class="hasnull"` : ""}>${r.map((x) => `<td>${cell(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div><p class="b-n">결과 ${st.rows.length}줄${st.loose ? ". <b>순서는 달라질 수 있음</b>" : ""}</p>`;
+    <tbody>${st.rows.slice(0,limit).map((r) => `<tr${r.includes(null) ? ` class="hasnull"` : ""}>${r.map((x) => `<td>${cell(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div><p class="b-n">결과 ${st.rows.length}줄${st.rows.length>limit?" · 앞 100줄만 표시 · 나머지 생략":""}${st.loose ? ". <b>순서는 달라질 수 있음</b>" : ""}</p>`;
 }
 /* how long it took, each time it was run again: never one number alone */
 const timeHTML = (st) => { if (!st.ms) return ""; const mid = [...st.ms].sort((a, b) => a - b)[st.ms.length >> 1];

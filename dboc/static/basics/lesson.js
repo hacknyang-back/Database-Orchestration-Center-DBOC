@@ -14,7 +14,7 @@ const rubric = `<ol><li>근거 · 표의 구체적인 값이나 오류를 직접
 export function learn(root, id, doc, res, draw, esc, fmt) {
   const book = current(), project = id === "final", examples = res?.examples;
   const task = observation(id, examples, doc);
-  const source = res ? `저장된 실측 · ${esc(res.server)} · ${esc(res.made)}` : "교육용 예시";
+  const source = res ? `저장된 실측 · ${esc(res.server)} · ${esc(res.made)} · 시각·경과 미기록` : "교육 모형 · 교육용 예시";
   const speech = project ? "3분 발표 · 1분씩 수강표의 중복과 키 설계, 주문 연결과 집계 근거, 잘못된 변경과 백업 복구 순서를 설명하세요." :
     "30초 설명 · "+explain[id];
   const answers = root.parentElement.querySelectorAll(".b-ans");

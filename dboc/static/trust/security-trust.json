@@ -1,16 +1,16 @@
 {
   "schema": "hn-security-assurance/1",
   "product": "HackNyang DBOC Maestro",
-  "version": "1.5.0-maestro",
+  "version": "1.6.0-maestro",
   "record": {
     "date": "2026-12-27",
     "basis_commit": "710f28b4c139e558072a2452a900b954a36ea503",
     "basis_commit_date": "2026-12-27T08:23:39+09:00",
-    "note": "1.5.0은 학습 화면(DB 기초)만 더한 버전이고 서버를 다루는 코드는 1.4.0과 같습니다. 아래 결과는 1.4.0의 기준 커밋 710f28b의 것입니다. 1.5.0에서는 정적 분석, 의존성, 비밀정보 검사와 전체 시험만 다시 돌렸고 고칠 것이 없었습니다(docs/VERIFICATION.md). 1.4.0에서 바뀐 코드로 10개 분야 가운데 여섯(SAST, SCA, Secret Scanning, Integrity, Input Validation, Access Control)을 다시 실행했습니다. DAST, Malware, Network, Behavior는 1.4.0에서 실행하지 않았고, 적힌 결과는 1.3.1의 기준 커밋 625b453의 것입니다. 실제 DB 노드 검증과 systemd 설치는 하지 않았습니다."
+    "note": "1.6.0은 수업과 기존 수집값의 비교 화면을 확장했습니다. 이전 보안 결과의 적용 범위를 넓히지 않습니다. 1.5.0은 학습 화면(DB 기초)만 더한 버전이고 서버를 다루는 코드는 1.4.0과 같습니다. 아래 결과는 1.4.0의 기준 커밋 710f28b의 것입니다. 1.5.0에서는 정적 분석, 의존성, 비밀정보 검사와 전체 시험만 다시 돌렸고 고칠 것이 없었습니다(docs/VERIFICATION.md). 1.4.0에서 바뀐 코드로 10개 분야 가운데 여섯(SAST, SCA, Secret Scanning, Integrity, Input Validation, Access Control)을 다시 실행했습니다. DAST, Malware, Network, Behavior는 1.4.0에서 실행하지 않았고, 적힌 결과는 1.3.1의 기준 커밋 625b453의 것입니다. 실제 DB 노드 검증과 systemd 설치는 하지 않았습니다."
   },
   "stage": {
     "status": "RETEST REQUIRED",
-    "text": "1.5.0은 학습 화면만 더했고, 아래 판정은 1.4.0의 것입니다. 1.4.0은 역할 전환, 수집, 승인의 코드를 바꿨습니다. 10개 분야 가운데 여섯을 다시 실행해 정의한 범위에서 PASS이고, 실행 중 검사(DAST), 악성코드, 네트워크, 행위 분석은 아직 다시 하지 않아 RETEST REQUIRED입니다(통과가 아님). 검사는 한 VM 안에서 합성 데이터로 했고, 실제 DB 노드를 대상으로 한 보안 검사와 수동 침투 테스트는 하지 않았습니다."
+    "text": "1.6.0도 서버 운영 코드는 그대로이며, 아래 판정은 1.4.0의 것입니다. 1.4.0은 역할 전환, 수집, 승인의 코드를 바꿨습니다. 10개 분야 가운데 여섯을 다시 실행해 정의한 범위에서 PASS이고, 실행 중 검사(DAST), 악성코드, 네트워크, 행위 분석은 아직 다시 하지 않아 RETEST REQUIRED입니다(통과가 아님). 검사는 한 VM 안에서 합성 데이터로 했고, 실제 DB 노드를 대상으로 한 보안 검사와 수동 침투 테스트는 하지 않았습니다."
   },
   "valid_days": 90,
   "repository": {

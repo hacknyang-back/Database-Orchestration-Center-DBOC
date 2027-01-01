@@ -161,8 +161,8 @@ export function openScene(v,id,raw,teaching) {
     el('[data-sc="next"]').disabled=!n || (shown && step===n-1);
     el('[data-sc="next"]').textContent=shown?"조건 바꿔 관찰 →":"한 단계 관찰 →";
     el('[role="status"]').textContent=!n?"확인 불가 · 이 회차에 복제 실측이 없습니다.":`${shown?step+1:0} / ${n} · `+
-      (f?`저장된 실측 · ${data===bundled?"교재":"로컬 파일"} · MariaDB ${data.engine} · 실습 ${data.run.slice(0,8)} · ${topic==="replica"?"101 → 102":topic==="restore"?"원본 / 복원본":"DB 103"}`+
-        (shown?` · ${new Date(f.at).toISOString()} · 시작 +${f.ms} ms`:""):model);
+      (f?`저장된 실측 · ${data===bundled?"교재":"로컬 파일 · 진위 미확인"} · MariaDB ${data.engine} · 실습 ${data.run} · ${topic==="replica"?"101 → 102":topic==="restore"?"원본 / 복원본":"DB 103"}`+
+        (shown?` · ${new Date(f.at).toLocaleString("ko-KR",{timeZone:"Asia/Seoul"})+" KST"} · 시작 +${f.ms} ms`:""):model);
     const [body,why]=shown?detail(topic,list,step,k,choice):["<p>먼저 결과를 예상하세요. 방향키로 앞뒤를 보고 R로 해설을 여닫습니다.</p>",""];
     el("article").innerHTML=body+(revealed?`<aside><b>근거 해설</b> · ${why}</aside>`:"");
     if(dlg.open && (!dlg.contains(document.activeElement) || document.activeElement.disabled)) el('[data-nav] button:enabled').focus({preventScroll:true});
@@ -185,7 +185,7 @@ export function openScene(v,id,raw,teaching) {
     if(action==="reveal") { revealed=observed && !revealed; return draw(); }
     choice=null; revealed=false; draw();
   }
-  select.onchange=()=>{ ++seq; topic=select.value; reset(); };
+  select.onchange=()=>{ ++seq; file.value=""; topic=select.value; reset(); };
   file.onchange=async()=>{
     const ticket=++seq;
     try {
@@ -211,7 +211,7 @@ export function openScene(v,id,raw,teaching) {
     const action={ArrowRight:"next",ArrowLeft:"prev",r:"reveal",R:"reveal"}[ev.key];
     if(action) { ev.preventDefault(); move(action); }
   };
-  dlg.onclose=()=>{ ++seq; dlg.remove(); };
+  dlg.onclose=()=>{ ++seq; dlg.remove(); v.querySelector("[data-scene]")?.focus({preventScroll:true}); };
   v.append(dlg);
   draw();
   dlg.showModal();

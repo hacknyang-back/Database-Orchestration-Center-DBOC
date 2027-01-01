@@ -246,3 +246,6 @@
 .scene label { font-size:inherit; }
 .scene h3 { margin:0 0 10px; }
 .scene [data-nav] { position:sticky; top:0; z-index:1; background:var(--deck); padding-block:6px; }
+/* Keep keyboard navigation and find-in-page, skip offscreen layout and paint. */
+.b-block { content-visibility:auto; contain-intrinsic-block-size:auto 300px; }
+@media print { .b-block { content-visibility:visible; } }

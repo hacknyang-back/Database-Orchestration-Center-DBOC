@@ -666,7 +666,7 @@ async function viewHost(v, id) {
     if(!observe.open || observe.onclick) return;
     try {
       const {attachComparison}=await import("/static/observation.js");
-      if(observe.isConnected && !observe.onclick) attachComparison(observe,h.id,()=>api(`/hosts/${h.id}`),esc);
+      if(observe.isConnected && observe.open && !observe.onclick) attachComparison(observe,h.id,()=>api(`/hosts/${h.id}`),esc);
     } catch { $("output",observe).textContent="비교 도구를 열지 못했습니다. 다시 펼쳐 주세요."; }
   };
   $$("[data-tab]", v).forEach((b) => b.addEventListener("click", () => {

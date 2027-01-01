@@ -267,6 +267,8 @@ def replicate(primary, root, emit):
             with closing(replica.connect()) as reader:
                 node, count = query(reader, lookup)[0]
                 beat = one(reader, "SELECT MAX(seq) FROM lesson.beat")
+            require(s["Slave_IO_Running"] == "Yes" and s["Slave_SQL_Running"] == ("Yes" if applied else "No"),
+                    "unexpected thread state")
             require((node, count, beat) == ('102', str(applied), str(applied+1)), "app target and rows")
             emit("replica", pos, s["Gtid_IO_Pos"], one(r, "SELECT @@gtid_slave_pos"), s["Slave_IO_Running"],
                  s["Slave_SQL_Running"], s["Seconds_Behind_Master"], beat, node, count)

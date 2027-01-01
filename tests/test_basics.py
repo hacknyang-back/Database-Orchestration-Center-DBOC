@@ -57,6 +57,7 @@ def table(i, ex, step=0):
 
 # ---------- contents ----------
 def test_the_contents_has_seventeen_units_in_order():
+    assert [u["id"] for u in UNITS if not u.get("modelOnly")] == WITH_SQL
     assert [p["id"] for p in INDEX["parts"]] == ["T", "S"]
     assert [[u["no"] for u in p["units"]] for p in INDEX["parts"]] == [[f"{n:02d}" for n in range(1, k + 1)] for k in (7, 10)]
     for p in INDEX["parts"]:

@@ -23,6 +23,9 @@ export function attachComparison(root,host,read,esc) {
   let before=null, newest=0, ticket=0, round=0;
   const output=root.querySelector("output");
   const label=x=>`DB #${esc(x.server)} · ${new Date(x.at*1000).toISOString()} · 조회 당시 ${x.age}초 전`;
+  root.ontoggle=()=>{
+    if(!root.open) { ticket++; before=null; output.textContent=""; }
+  };
   root.onclick=async e=>{
     const cmd=e.target.closest("button")?.dataset.compare;
     if(!cmd) return;

@@ -58,11 +58,23 @@ export function verify(data) {
     check(v[0]===size && v[1]===city && v[2]===index);
     if (index) check([3,4].every(k=>v[k]===data.frames[i-3].values[k]));
   }
-  for (const step of "dump commit hash load compare app pitr controls".split(" ")) check(take("restore")[0]===step);
+  let elapsed=0;
+  for (const step of "dump commit hash load compare app pitr controls".split(" ")) {
+    const [name,rows,total,ms]=take("restore");
+    const count={dump:12,commit:13,hash:null,load:null,compare:12,app:12,pitr:13,controls:13}[step];
+    check(name===step && (rows===null?null:Number(rows))===count);
+    check(total===(!count || step==="controls"?null:count===12?"13740000":"13740042"));
+    if(["load","compare","app","pitr"].includes(step)) {
+      check(ms!==null && ms>=elapsed);
+      elapsed=ms;
+    } else check(ms===null);
+  }
   if (i<data.frames.length) {
     const before=take("replica"), after=take("replica");
     check(before[0]===after[0] && before[0]===before[1] && after[0]===after[1] && after[1]===after[2] &&
-      +before[2].split("-")[2]<+before[0].split("-")[2] && before[4]==="No" && after[4]==="Yes");
+      +before[2].split("-")[2]<+before[0].split("-")[2] && before[4]==="No" && after[4]==="Yes" &&
+      before[3]==="Yes" && after[3]==="Yes" && before[6]==="1" && after[6]==="2" &&
+      before[8]==="0" && after[8]==="1");
   }
   check(i===data.frames.length);
   return data;
