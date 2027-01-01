@@ -1,6 +1,8 @@
 /* HackNyang DBOC — "DB 기초": the course for people who have never seen a database. Loaded on first use, like explorer.js.
    It only shows files: the lessons (basics/units), what every SQL statement gave when scripts/basics_sql.py ran it (basics/results) and the practice files.
-   It never calls the API, reads nothing of the registered servers and runs no SQL. Every number on these pages comes from the result files. */
+   It never calls the API, reads nothing of the registered servers and runs no SQL. The separate assessment labels synthetic exercises. */
+
+import { dashboard, current, status, connect } from "./basics/course.js";
 
 const BASE = "/static/basics/";
 let X = null, INDEX = null;
@@ -9,7 +11,21 @@ const e = (v) => X.esc(v);
 const fmt = (s) => e(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
 const paras = (a) => (a || []).map((p) => `<p>${fmt(p)}</p>`).join("");
 
-async function load(path) {
+// Bound decoded, immutable lesson files to three recent unit pairs. Share
+// in-flight work during rapid navigation, but never cache a failed request.
+const recent = new Map();
+function load(path) {
+  const hit=recent.get(path);
+  if(hit) recent.delete(path);
+  const pending=hit || readStatic(path).catch(error=>{
+    if(recent.get(path)===pending) recent.delete(path);
+    throw error;
+  });
+  recent.set(path,pending);
+  if(recent.size>6) recent.delete(recent.keys().next().value);
+  return pending;
+}
+async function readStatic(path) {
   const r = await fetch(BASE + path, { credentials: "omit" });
   if (!r.ok) throw new Error(`학습 자료를 받지 못했습니다. 새로고침하세요. (${path}, HTTP ${r.status})`);
   return r.json();
@@ -28,17 +44,64 @@ function style() {
 export async function viewBasics(v, arg, helpers) {
   X = helpers;
   const [index] = await Promise.all([INDEX || load("index.json"), style()]);
+  if (!v.isConnected) return;
   INDEX = index;
   const [id, at] = (arg || "").split(":");
   if (!id) return viewContents(v);
   if (id === "lab") return viewLab(v);
+  if (id === "final") {
+    const [academy, company, lesson] = await Promise.all([load("results/T06.json"), load("results/T05.json"), import("./basics/lesson.js")]);
+    if (!v.isConnected) return;
+    v.innerHTML = `${X.page("종합 프로젝트", "교육기관 수강표를 정리하고 회사 주문 보고서와 사고 대응안을 발표하세요.", '<a class="btn ghost" href="#/basics">목차</a>')}<section class="panel m-course"></section>`;
+    mount(v, id, lesson, null, { ...academy, examples: { ...academy.examples, ...company.examples } });
+    return;
+  }
   const part = INDEX.parts.find((p) => p.units.some((u) => u.id === id)), unit = part && part.units.find((u) => u.id === id);
   if (!unit || !unit.ready) {
     v.innerHTML = `${X.page("DB 기초", "")}<div class="empty"><b>${unit ? `${e(part.no)} ${e(unit.no)} ${e(unit.title)}: 준비 중입니다` : "없는 단원입니다"}</b><p><a href="#/basics">목차로</a></p></div>`;
     return;
   }
-  const doc = await load(`units/${id}.json`);
-  viewUnit(v, part, unit, doc, doc.db ? await load(`results/${id}.json`) : null, at);
+  const [doc, lesson, res] = await Promise.all([load(`units/${id}.json`), import("./basics/lesson.js"),
+    unit.modelOnly ? null : load(`results/${id}.json`)]);
+  if (!!doc.db !== !!res) throw Error("단원과 실측 파일 구성이 맞지 않습니다.");
+  if (!v.isConnected) return;
+  viewUnit(v, part, unit, doc, res, at);
+  mount(v, id, lesson, doc, res);
+}
+
+function mount(v, id, lesson, doc, res) {
+  const root = v.querySelector(".m-course");
+  root.insertAdjacentHTML("beforebegin", '<div class="m-tools m-entry"><button type="button" data-scene>한 장면 실습 · '+(id==="S10" || id==="final"?"주문 완료 뒤 조회가 비었다":"예상과 근거 비교")+'</button><span role="alert"></span></div>');
+  const open=v.querySelector("[data-scene]");
+  open.onclick=async()=>{
+    const mode=current();
+    open.disabled=true;
+    open.nextElementSibling.textContent="";
+    try {
+      const [scene,data]=await Promise.all([import("./basics/scenes.js"),load("order.json")]);
+      if(v.isConnected && current()===mode) scene.openScene(v,id,data,mode.teaching);
+    } catch { open.nextElementSibling.textContent="장면을 열지 못했습니다. 자료와 버전을 확인하세요."; }
+    finally { open.disabled=false; }
+  };
+  const draw = ({ figure, st, key }) => {
+    if (figure) return figure.boxes ? netSVG(figure) : gridHTML(figure);
+    const output = st.waited ? "<p>잠금 대기 → A 확정 후 변경 완료</p>" : didHTML(st) + outHTML(st);
+    const sql = ["S07-04","S07-05"].includes(key) ? res.examples[key].map(x=>x.sql).join("\n") : st.sql;
+    return `<pre tabindex="0">${e(sql)}</pre>${output}`;
+  };
+  const back = v.querySelector("[data-practice]");
+  if (back) back.onclick = () => {
+    root.querySelector("h2").focus();
+    root.scrollIntoView({block:"start"});
+  };
+  const attach = () => {
+    const changed = lesson.learn(root, id, doc, res, draw, e, fmt);
+    connect(v, () => {
+      v.querySelectorAll(".b-ans").forEach(a=>a.open=false);
+      attach();
+    }, id, changed);
+  };
+  attach();
 }
 
 /* ---------- contents ---------- */
@@ -46,16 +109,18 @@ const ready = () => INDEX.parts.flatMap((p) => p.units).filter((u) => u.ready);
 const named = (u) => `${u.id[0] === "T" ? "이론" : "SQL"} ${u.no} ${u.title}`;
 function viewContents(v) {
   const item = (u) => {
-    const body = `<span class="b-no">${e(u.no)}</span><span class="b-t"><b>${e(u.title)}</b><span>${e(u.line)}</span></span>`;
+    const body = `<span class="b-no">${e(u.no)}</span><span class="b-t"><b>${e(u.title)}</b><span>${e(u.line)}</span></span><span class="small muted">${status(current().records[u.id])}</span>`;
     return u.ready ? `<li><a href="#/basics/${u.id}">${body}<span class="b-go" aria-hidden="true">→</span></a></li>` : `<li class="wait"><div>${body}<span class="tag">준비 중</span></div></li>`;
   };
   const first = ready()[0], o = INDEX.ops;
   v.innerHTML = `${X.page("DB 기초", "\"데이터베이스가 뭔가\"에서 시작해 \"이 DB가 죽으면 어떻게 하나\"까지 갑니다. 리눅스, 클라우드, 보안을 배우는 사람을 위한 과정입니다.", `<a class="btn ghost" href="#/basics/lab">실습 준비</a>`)}
+    <div data-dashboard>${dashboard(ready(),e)}</div>
     <div class="cols even b-parts">${INDEX.parts.map((p) => `<section class="panel flush"><div class="section-head x-pad"><h2><span class="b-part">${e(p.no)}</span> ${e(p.title)}</h2></div>
       <p class="muted small b-line">${e(p.line)}</p><ol class="b-units">${p.units.map(item).join("")}</ol></section>`).join("")}</div>
     <section class="panel b-ops"><div class="section-head"><h2><span class="b-part">${e(o.no)}</span> ${e(o.title)}</h2></div><p class="muted small">${e(o.line)}</p>
       <ol class="b-path">${o.steps.map((s) => `<li><a href="${e(s.href)}"><b>${e(s.title)}</b><span>${e(s.line)}</span><span class="b-from"><b>앞에서 배운 것</b> ${e(s.from)}</span><span class="b-to">→ ${e(s.to)}</span></a></li>`).join("")}</ol></section>
     ${nextBox({ href: `#/basics/${first.id}`, title: named(first), line: "처음이면 여기서 시작합니다." })}`;
+  connect(v, () => viewContents(v));
 }
 const nextBox = (n) => `<nav class="b-next" aria-label="다음 할 일"><span>다음 할 일</span><a class="btn primary" href="${e(n.href)}">${e(n.title)} →</a>${n.also ? `<a class="btn" href="${e(n.also.href)}">${e(n.also.title)} →</a>` : ""}<span class="muted">${e(n.line)}</span></nav>`;
 
@@ -83,7 +148,10 @@ function viewUnit(v, part, unit, doc, res, at) {
   const kind = part.id === "T" ? "이론" : "SQL", all = ready(), before = all[all.indexOf(unit) - 1];
   v.innerHTML = `${X.page(`<span class="b-part">${kind} ${e(unit.no)}</span> ${e(unit.title)}`, `<b>마치면</b> ${fmt(doc.goal)}`, `${before ? `<a class="btn ghost" href="#/basics/${before.id}" title="${e(named(before))}">← 이전 단원</a>` : ""}<a class="btn ghost" href="#/basics">목차</a><a class="btn ghost" href="#/basics/lab">실습 준비</a>`)}
     ${res ? `<p class="b-ran" role="note"><b>미리 돌린 결과</b><span>이 화면의 SQL 결과와 오류는 ${e(res.made)}에 ${e(res.server)} 기본 설정에서 돌려 저장한 것입니다. 지금 실행한 것이 아니고, 등록된 서버와도 관계없습니다.</span><span><b>따라 칠 때</b> ${Object.keys(res.use).length > 1 ? "예제 위에 적힌 데이터베이스를 먼저 고릅니다." : `<code>USE ${e(Object.keys(res.use)[0])};</code> 뒤에 칩니다.`} 예제는 저마다 <b>처음 자료에서</b> 돌렸습니다. 앞에서 자료나 표를 바꿨으면 먼저 <a href="#/basics/lab">처음부터 다시 하기</a>로 돌립니다.</span><span class="b-hint">화면보다 넓은 표와 그림은 옆으로 밀어서 봅니다.</span></p>` : ""}
-    <div class="b-unit">${doc.blocks.map((b, i) => `<div class="b-block${b.half ? " half" : ""}" data-block="${i}"${b.page ? ` data-page="${e(b.page)}"` : ""}>${BLOCK[b.type](b)}</div>${doc.pages && !i ? `<div class="b-pages">${seg("이 단원의 두 부분", doc.pages, 0)}</div>` : ""}`).join("")}</div>${doc.pages ? `<nav class="b-next" aria-label="다음 할 일" data-part><span>다음 할 일</span><button type="button" class="btn primary">${e(doc.pages[1].label)} →</button><span class="muted">이 단원의 나머지 반입니다.</span></nav>` : ""}${nextBox(doc.next)}`;
+    <section class="panel m-course"></section>
+    <div class="b-unit">${doc.blocks.map((b, i) => `<div class="b-block${b.half ? " half" : ""}" data-block="${i}"${b.page ? ` data-page="${e(b.page)}"` : ""}>${BLOCK[b.type](b)}</div>${doc.pages && !i ? `<div class="b-pages">${seg("이 단원의 두 부분", doc.pages, 0)}</div>` : ""}`).join("")}</div>${doc.pages ? `<nav class="b-next" aria-label="다음 할 일" data-part><span>다음 할 일</span><button type="button" class="btn primary">${e(doc.pages[1].label)} →</button><span class="muted">이 단원의 나머지 반입니다.</span></nav>` : ""}
+    <div class="m-tools m-return"><button type="button" data-practice>↑ 이 단원 실습과 평가로</button>
+    ${unit.id==="S10" ? '<a class="btn primary" href="#/basics/final">종합 프로젝트 →</a>' : ""}</div>${nextBox(doc.next)}`;
   doc.blocks.forEach((b, i) => { const el = v.querySelector(`[data-block="${i}"]`); if (LIVE[b.type]) LIVE[b.type](el, b, at); });
   if (doc.pages) {       // a long unit in two parts: one is shown at a time. An address that names a step opens the part the step is in
     const holds = (b) => b.page && [b.steps, b.kinds].some((l) => l?.some((x) => x.id === at));
@@ -100,13 +168,14 @@ function viewUnit(v, part, unit, doc, res, at) {
 }
 
 /* ---------- SQL and what it gave ---------- */
-const cell = (x) => (x === null ? `<span class="b-null">NULL</span>` : x.includes("\n") ? `<pre class="b-cell">${e(x)}</pre>` : e(x));
+const cell = (x) => (x === null ? `<span class="b-null">NULL</span>` : x === "" ? '<span class="b-null">빈 문자열</span>' : x.includes("\n") ? `<pre class="b-cell">${e(x)}</pre>` : e(x));
 const label = (c) => INDEX.labels[c];
 function rowsHTML(st, o = {}) {
   const vary = new Set(st.vary || []);
+  const limit=100;
   if (!st.rows.length) return `<p class="b-out"><b>결과 0줄</b> <span class="muted">남은 줄이 없습니다.</span></p>`;
   return `<div class="tablewrap b-res${st.rows.length > 12 ? " tall" : ""}" tabindex="0" role="group" aria-label="결과 표"><table class="x-tbl"><thead><tr>${st.columns.map((c) => `<th scope="col">${e(c)}${vary.has(c) ? `<span class="b-lab">달라질 수 있음</span>` : o.labels && label(c) ? `<span class="b-lab">${e(label(c))}</span>` : ""}</th>`).join("")}</tr></thead>
-    <tbody>${st.rows.map((r) => `<tr${r.includes(null) ? ` class="hasnull"` : ""}>${r.map((x) => `<td>${cell(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div><p class="b-n">결과 ${st.rows.length}줄${st.loose ? ". <b>순서는 달라질 수 있음</b>" : ""}</p>`;
+    <tbody>${st.rows.slice(0,limit).map((r) => `<tr${r.includes(null) ? ` class="hasnull"` : ""}>${r.map((x) => `<td>${cell(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div><p class="b-n">결과 ${st.rows.length}줄${st.rows.length>limit?" · 앞 100줄만 표시 · 나머지 생략":""}${st.loose ? ". <b>순서는 달라질 수 있음</b>" : ""}</p>`;
 }
 /* how long it took, each time it was run again: never one number alone */
 const timeHTML = (st) => { if (!st.ms) return ""; const mid = [...st.ms].sort((a, b) => a - b)[st.ms.length >> 1];
@@ -236,14 +305,21 @@ const LIVE = {
   tree: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), (k) => treeHTML(b, k)),
   duo: (el, b, at = "") => {
     const [id, n] = at.split("-"); let scene, on;
-    live(el, b.title, b.scenes, startAt(b.scenes, id), (s) => { on = scene ? 1 : Math.min(+n || 1, RES.examples[s.ex].length); scene = s; return duoHTML(s, on); });
+    live(el, b.title, b.scenes, startAt(b.scenes, id), (s) => { on = scene ? 1 : Math.min(/^\d+$/.test(n) ? +n || 1 : 1, RES.examples[s.ex].length); scene = s; return duoHTML(s, on); });
     el.addEventListener("click", (ev) => {
       const x = ev.target.closest("[data-go]"); if (!x) return;
       on += +x.dataset.go; el.querySelector(".b-live").innerHTML = duoHTML(scene, on);
       const same = el.querySelector(`[data-go="${x.dataset.go}"]`); (same.disabled ? el.querySelector("[data-go]:not(:disabled)") : same).focus();      // the focus stays on the button that was pressed
     });
   },
-  join: (el, b, at) => live(el, b.title, b.kinds, startAt(b.kinds, at), (k) => joinHTML(b, k)),
+  join: (el, b, at) => {
+    live(el, b.title, b.kinds, startAt(b.kinds, at), k => joinHTML(b,k));
+    el.addEventListener("input", ev => {
+      if (!ev.target.matches("[data-pair]")) return;
+      const field = ev.target, trace = field.closest(".m-trace");
+      trace.querySelector("output").innerHTML = pairTrace(b, b.kinds.find(k=>k.ex===field.dataset.pair), +field.value-1);
+    });
+  },
 };
 
 /* ---------- normal forms: the tables of one step ---------- */
@@ -420,6 +496,13 @@ export function pairs(res, left, right) {
   for (const r of res.rows) (r[L] !== null && r[R] !== null ? out.both : r[R] === null ? out.onlyL : out.onlyR).push([r[L], r[R]]);
   return out;
 }
+function pairTrace(b,k,i) {
+  const rows = RES.examples[k.ex][0].rows, [emp, name, dept, title] = rows[i];
+  const left = RES.examples[b.left.ex][0].rows.find(r=>r[0]===emp);
+  const join = !emp ? "직원이 없어 왼쪽을 NULL로 채움" : !dept ? "부서가 없어 오른쪽을 NULL로 채움" :
+    k.id==="cross" ? "번호 비교 없이 조합" : `부서번호 ${e(left[2])} = ${e(dept)}`;
+  return `<b>${i+1} / ${rows.length}줄</b> · ${join}<br>${[emp,name,dept,title].map(cell).join(" · ")}`;
+}
 function joinHTML(b, k) {
   const A = RES.examples[b.left.ex][0], B = RES.examples[b.right.ex][0], res = RES.examples[k.ex][0], p = pairs(res, b.left.key, b.right.key);
   const inL = new Set([...p.both, ...p.onlyL].map((x) => x[0])), inR = new Set([...p.both, ...p.onlyR].map((x) => x[1]));
@@ -427,6 +510,9 @@ function joinHTML(b, k) {
   const gone = [goneL ? `${b.left.what} ${goneL}줄` : "", goneR ? `${b.right.what} ${goneR}줄` : ""].filter(Boolean).join(", ") || "없음", filled = p.onlyL.length + p.onlyR.length;
   return `<p>${fmt(k.says)}</p>
     <div class="b-sum"><div><b>이어진 짝</b> ${p.both.length}</div><div><b>NULL로 채운 줄</b> ${filled}</div><div><b>빠진 줄</b> ${gone}</div><div class="eq"><b>결과</b> ${p.both.length} + ${filled} = ${res.rows.length}줄</div></div>
+    <label class="m-trace">결과를 한 줄씩 따라가기
+      <input type="range" min="1" max="${res.rows.length}" value="1" data-pair="${e(k.ex)}" aria-label="JOIN 결과 줄 번호">
+      <output>${pairTrace(b,k,0)}</output></label>
     <div class="b-join"><div class="tablewrap" tabindex="0" role="group" aria-label="두 표의 이어지는 줄">${joinSVG(b, A, B, p, inL, inR, WIDE)}${joinSVG(b, A, B, p, inL, inR, NARROW)}</div><div>${exHTML(k.ex)}</div>${readsHTML(b.reads, res.sql)}</div>`;
 }
 /* the same drawing in two sizes; the stylesheet shows one of them. xl, xr: where each column starts */

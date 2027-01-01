@@ -162,3 +162,24 @@ def test_an_old_primary_that_starts_again_by_itself_is_no_second_writer(tmp_path
     two = [f"{op[1]} / {op[2]} / {op[3][:70]!r}: {first or later} ({summary})"
            for op, first, later, summary in sweep(tmp_path_factory, mode) if "쓰기 노드 2개" in first + later]
     assert not two, "\n" + "\n".join(two)
+
+
+def test_simulated_death_serializes_sqlite_close_with_inflight_reads(tmp_path, monkeypatch):
+    """Avoid crashing the interpreter by closing SQLite inside a concurrent db.one()."""
+    from contextlib import contextmanager
+
+    lab = Lab(tmp_path, monkeypatch, light=True)
+    lock = lab.svc.db._lock
+    acquired = []
+
+    @contextmanager
+    def tracked():
+        with lock:
+            acquired.append(True)
+            yield
+
+    monkeypatch.setattr(lab.svc.db, "_lock", tracked())
+    lab.w.dead = True
+    lab.w.on_death()
+    lab.close()
+    assert acquired

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Role changes on real MariaDB servers that are thrown away afterwards. No root, nothing of this machine is changed.
 
-    python scripts/real_nodes.py --mariadb DIR --out result.json [--code PATH] [--only cut-off,returns] [--keep]
+    python scripts/real_nodes.py --mariadb DIR --out result.json [--code PATH] [--only switchover,returns] [--keep]
 
 DIR: where the packages of MariaDB 11.8 were unpacked (dpkg -x each .deb DIR), so that DIR/usr/sbin/mariadbd exists.
 

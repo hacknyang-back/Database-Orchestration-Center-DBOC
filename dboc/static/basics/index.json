@@ -3,12 +3,12 @@
   "parts": [
     {"id": "T", "no": "PART 01", "title": "데이터베이스 이론", "line": "데이터베이스가 무엇이고, 왜 표를 나누고, 키가 왜 필요한지 배웁니다.", "units": [
       {"id": "T01", "no": "01", "title": "데이터베이스와 DBMS", "line": "데이터, DB, DBMS, SQL의 차이", "ready": true},
-      {"id": "T02", "no": "02", "title": "데이터베이스의 발전", "line": "파일에서 관계형을 지나 NoSQL까지", "ready": true},
+      {"id": "T02", "modelOnly": true, "no": "02", "title": "데이터베이스의 발전", "line": "파일에서 관계형을 지나 NoSQL까지", "ready": true},
       {"id": "T03", "no": "03", "title": "관계형 데이터베이스의 구조", "line": "표, 줄, 열과 릴레이션", "ready": true},
       {"id": "T04", "no": "04", "title": "키와 무결성", "line": "기본 키, 외래 키, 제약", "ready": true},
       {"id": "T05", "no": "05", "title": "표의 관계와 ERD", "line": "1:1, 1:N, N:M과 관계 그림", "ready": true},
       {"id": "T06", "no": "06", "title": "정규화와 이상 현상", "line": "왜 표를 나누는가", "ready": true},
-      {"id": "T07", "no": "07", "title": "여러 가지 데이터베이스", "line": "문서형, 키-값, 그래프 등", "ready": true}
+      {"id": "T07", "modelOnly": true, "no": "07", "title": "여러 가지 데이터베이스", "line": "문서형, 키-값, 그래프 등", "ready": true}
     ]},
     {"id": "S", "no": "PART 02", "title": "SQL 기초와 실습", "line": "연습 자료에 SQL을 쳐 보며 찾고, 잇고, 고치고, 지키는 법을 배웁니다.", "units": [
       {"id": "S01", "no": "01", "title": "DB와 표 확인", "line": "무엇이 들어 있는지 보기", "ready": true},
