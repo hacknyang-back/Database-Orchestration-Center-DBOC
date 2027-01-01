@@ -94,10 +94,11 @@ export function notebook(storage) {
       issues[id] = "저장 실패 · 이 탭에만 남습니다. 브라우저 저장 권한과 여유 공간을 확인한 뒤 다시 저장하세요.";
     }
   }
-  async function erase() {
+  async function erase(unit) {
+    if (unit!==undefined && !ids.includes(unit)) throw Error("unknown unit");
     await locked(() => {
       const store = storage();
-      for (const id of ids) {
+      for (const id of unit?[unit]:ids) {
         store.removeItem(prefix+id);
         dirty.delete(id);
         read(id);

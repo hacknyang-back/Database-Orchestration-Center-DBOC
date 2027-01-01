@@ -386,6 +386,9 @@ async function basics(v, arg) {
   return (await BASICS).viewBasics(v, arg, { esc, page, toast });
 }
 function route() {
+  let lecture = false;
+  try { lecture=sessionStorage.getItem("dboc.basics.demo")==="yes"; } catch { /* storage denied */ }
+  document.documentElement.toggleAttribute("data-lecture",lecture && /^#\/(basics|explore|compare|design|academy)(\/|$)/.test(location.hash));
   clearTimers();
   closeFrame();
   const [name, arg] = (location.hash.replace(/^#\//, "") || "overview").split("/");
@@ -643,6 +646,10 @@ async function viewHost(v, id) {
         <div class="actions"><button id="pf" ${h.hostkey_fingerprint ? "" : "disabled"}>Preflight 실행</button>${!svc && pf && pf.summary.deploy_allowed ? `<a class="btn primary" href="#/deploy">MariaDB 배포</a>` : ""}</div></li>
     </ol>
     ${svc ? serviceSection(svc, o, h) : ""}
+    ${svc ? `<details class="panel section" data-observe><summary>실습 전후 관측 비교 · 읽기 전용</summary>
+      <p>이 서버에서 같은 실습을 하는 동안만 사용하세요. 페이지를 떠나면 고정한 값은 사라집니다.</p>
+      <div class="row"><button data-compare="pin">실습 전 고정</button><button data-compare="again">다시 관찰</button><button data-compare="clear">비교 종료</button></div>
+      <output aria-live="polite"></output></details>` : ""}
     ${certSection(h.db_certs || [])}
     ${(h.proxies || []).length ? `<section class="panel section"><div class="section-head"><h2>이 서버의 ProxySQL</h2></div><ul class="small plain">${h.proxies.map((x) => `<li><a href="#/proxy/${x.layer_id}">${esc(x.layer_name)}</a> — :${x.port} (관리 ${x.admin_port}) ${esc(x.version || "")} ${status({ good: ["good", "정상"], warn: ["warn", "주의"], bad: ["bad", "장애"], none: ["none", "미측정"] }, x.observed?.level || "none")} <span class="muted">${esc(x.observed?.text || "")}</span></li>`).join("")}</ul></section>` : ""}
     <div class="tabs" role="tablist">${tabs.map(([k, l, n]) => `<button role="tab" data-tab="${k}" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}">${l}<span class="n">${n}</span></button>`).join("")}</div>
@@ -654,6 +661,14 @@ async function viewHost(v, id) {
     <div data-pane="jobs" class="${tab === "jobs" ? "" : "hidden"}"><section class="panel"><ul class="feed">${h.jobs.map((j) => `<li><a href="#/jobs/${j.id}">#${j.id} ${esc(j.title)}</a>${status(JOB_STATE, j.status)}<span class="when">${fmtTs(j.created_at)}</span></li>`).join("") || '<li class="muted">없음</li>'}</ul></section></div>
     ${ME.role === "admin" ? `<div class="actions section"><button class="danger" id="delhost">서버 등록 해제 (DBOC 메타데이터만)</button><span class="small muted">영향 범위를 먼저 보여 줍니다. 원격 서버는 바뀌지 않습니다.</span></div><div id="unreg-slot"></div>` : ""}`;
 
+  const observe = $("[data-observe]",v);
+  if(observe) observe.ontoggle=async()=>{
+    if(!observe.open || observe.onclick) return;
+    try {
+      const {attachComparison}=await import("/static/observation.js");
+      if(observe.isConnected && !observe.onclick) attachComparison(observe,h.id,()=>api(`/hosts/${h.id}`),esc);
+    } catch { $("output",observe).textContent="비교 도구를 열지 못했습니다. 다시 펼쳐 주세요."; }
+  };
   $$("[data-tab]", v).forEach((b) => b.addEventListener("click", () => {
     sessionStorage.setItem("dboc_hosttab", b.dataset.tab);
     $$("[data-tab]", v).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", x === b); });

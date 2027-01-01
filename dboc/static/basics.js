@@ -56,6 +56,17 @@ export async function viewBasics(v, arg, helpers) {
 
 function mount(v, id, lesson, doc, res) {
   const root = v.querySelector(".m-course");
+  root.insertAdjacentHTML("beforebegin", '<div class="m-tools m-entry"><button type="button" data-scene>한 장면 실습 · '+(id==="S10" || id==="final"?"주문 완료 뒤 조회가 비었다":"예상과 근거 비교")+'</button><span role="alert"></span></div>');
+  const open=v.querySelector("[data-scene]");
+  open.onclick=async()=>{
+    open.disabled=true;
+    open.nextElementSibling.textContent="";
+    try {
+      const [scene,data]=await Promise.all([import("./basics/scenes.js"),load("order.json")]);
+      if(v.isConnected) scene.openScene(v,id,data,current().teaching);
+    } catch { open.nextElementSibling.textContent="장면을 열지 못했습니다. 자료와 버전을 확인하세요."; }
+    finally { open.disabled=false; }
+  };
   const draw = ({ figure, st, key }) => {
     if (figure) return figure.boxes ? netSVG(figure) : gridHTML(figure);
     const output = st.waited ? "<p>잠금 대기 → A 확정 후 변경 완료</p>" : didHTML(st) + outHTML(st);

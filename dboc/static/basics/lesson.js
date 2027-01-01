@@ -49,7 +49,7 @@ export function learn(root, id, doc, res, draw, esc, fmt) {
     return `<p>${esc(task.prompt)}</p>
       <div class="m-tools">${s.step ? button("back","← 앞 단계") : ""}<b>관찰 ${s.step+1} / ${task.steps.length}</b>
       ${s.step+1 < task.steps.length ? button("next","다음 관찰 →",true) : button("start","독립 평가 시작",true)}</div>
-      ${evidence(step)}<p><b>원리</b> · ${fmt(step.why)}</p>
+      ${evidence(step)}<details><summary>원리와 근거 보기</summary><p>${fmt(step.why)}</p></details>
       ${s.step ? `<details><summary>앞 단계와 비교</summary>${evidence(task.steps[s.step-1])}</details>` : ""}
       ${s.step===task.steps.length-1 ? `<p class="m-note">내 예상 ${esc(s.prediction)} · 결과 ${task.expected} · ${Number(s.prediction)===task.expected ? "예상과 같습니다." : "예상과 다릅니다. 어떤 조건에서 차이가 생겼는지 앞 단계와 견주어 보세요."} 예상은 점수에 들어가지 않습니다.</p>` : ""}`;
   }
@@ -86,6 +86,7 @@ export function learn(root, id, doc, res, draw, esc, fmt) {
         const p = progress(book.records);
         return `<h3>${p.rank} · ${p.next?"현재 단계":"수료 휘장 취득"}</h3>
         <p>${project && p.next ? "종합을 통과했습니다. 남은 단원도 완료하면 수료합니다." : "독립 평가와 설명을 마쳤습니다."}</p>
+        ${project?'<details><summary>선택 구두 평가 · 주문 R13</summary><p>내 결론 / 직접 확인한 두 가지 / 배제한 가설 / 아직 모르는 점 / 다음 조치</p><p>근거의 정확성과 설명은 강사가 평가합니다. 수료 점수에는 반영하지 않습니다.</p>'+rubric+'</details>':""}
         <details><summary>채점 근거 보기</summary>${feedback()}</details>
         <details><summary>내 설명 다시 보기</summary><p>${esc(s.speech)}</p></details>
         <div class="m-tools">${p.next?`<a class="btn primary" href="#/basics/${p.next}">다음 목표 · ${p.next==="final"?"종합 프로젝트":p.next} →</a>`:'<a class="btn primary" href="#/basics">휘장 보기 →</a>'}

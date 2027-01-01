@@ -889,3 +889,8 @@ body.tp { min-height: 100vh; background: var(--ink); }
 [data-design="ember"]:not([data-skin]) .vital b { font-size: 32px; font-weight: 400; line-height: 1.2; }
 [data-design="ember"]:not([data-skin]) .chartcard header .v { font-size: 28px; font-weight: 400; }
 @media (max-width: 860px) { [data-design="ember"]:not([data-skin]) .hero h1 { font-size: 22px; } [data-design="ember"]:not([data-skin]) .fact b { font-size: 34px; } }
+
+/* Project only the course, including after a refresh. */
+html[data-lecture] :is(.hn-side,.hn-topbar,.hn-statusbar,#toast) { display:none !important; }
+html[data-lecture] .hn-shell, html[data-lecture] .hn-frame { display:block; }
+html[data-lecture] #page { height:100dvh; overflow:auto; }
