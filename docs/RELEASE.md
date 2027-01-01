@@ -2,6 +2,14 @@
 
 [README](../README.md) · [검증 이력](VERIFICATION.md) · [보안 검증 보고서](SECURITY_AND_TRUST.md)
 
+## 1.6.0-maestro · 교육 확장
+
+[사용 방법](evidence/20270102/CLASS.md) · [변경 이력](../CHANGELOG.md) · [화면](GALLERY.md) · [측정 근거](VERIFICATION.md) · [업데이트와 복귀](INSTALL.md)
+
+기존 17단원에서 주문 한 건을 따라가며 비교하고 개인 진도와 강의 시연을 분리합니다. 서버 코드와 스키마는 1.5.0과 같습니다. 학생용 HTML과 강사용 HTML은 목차에서 따로 받습니다. 수업 화면은 실제 SQL을 전송하지 않습니다. 전용 터미널의 새 실측을 열 때는 같은 회차만 비교합니다.
+
+버전 파일은 후보 식별자입니다. 정식 발행 여부는 [공개 릴리스 목록](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/releases)에서 확인하세요. 여러 VM의 장애 격리·실제 systemd·실물 투사·학생 효과는 이번 검증에 포함하지 않습니다. [이전 보안 검사의 재시험 범위](SECURITY_AND_TRUST.md)를 유지합니다.
+
 ## 1.5.0-maestro (2026-12-31)
 
 처음 배우는 사람을 위한 **DB 기초**(이론 7단원, SQL 10단원)를 더했습니다. 서버를 다루는 코드는 1.4.0과 같습니다. 그래서 1.4.0의 "쓰기 노드가 둘이 될 수 있는 남은 경우"도 그대로입니다([아래 1.4.0 절](#140-maestro-2026-12-27)).

@@ -18,7 +18,13 @@ git clone https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC.g
 cd dboc-maestro
 ```
 
-`git switch --detach v1.5.0-maestro`로 이 릴리스를 고정할 수 있습니다. 이전 릴리스 `v1.4.0-maestro`, `v1.3.2-maestro`, `v1.3.1-maestro`, `v1.3.0-maestro`, `v1.2.3-maestro`, `v1.2.2-maestro`, `v1.2.1-maestro`, `v1.2.0-maestro`, `v1.1.0-maestro`, `v1.0.1-maestro` 태그도 그대로 있습니다.
+`git switch --detach v1.5.0-maestro`로 이전 정식판을 고정할 수 있습니다. 1.6.0은 공개 태그의 존재와 [릴리스 기록](RELEASE.md)을 확인한 뒤 해당 버전으로 고정하세요. 이전 릴리스 `v1.4.0-maestro`, `v1.3.2-maestro`, `v1.3.1-maestro`, `v1.3.0-maestro`, `v1.2.3-maestro`, `v1.2.2-maestro`, `v1.2.1-maestro`, `v1.2.0-maestro`, `v1.1.0-maestro`, `v1.0.1-maestro` 태그도 그대로 있습니다.
+
+### 1.6.0 수업과 업데이트
+
+[수업 안내](evidence/20270102/CLASS.md)의 기본 경로는 별도 DB 설치가 필요 없습니다. 노드가 없는 강의 전용 실습도 운영 Controller와 데이터·마스터 키·포트를 공유하지 않습니다. 최초 관리자 설정 뒤 DB 기초에서 시작합니다. 실측을 새로 만들 때만 별도 실습기와 MariaDB 바이너리가 필요합니다.
+
+운영 작업을 끝내고 아래 4절에 따라 상태와 키를 백업한 뒤 이전 소스 경로를 보존하세요. 서비스 종료 후 새 소스와 전용 가상환경으로 같은 설정을 읽고 TLS 지문·로그인·수집 대상·진도를 확인합니다. 문제가 있으면 중지하고 이전 소스로 복귀합니다. 이 버전은 DB 스키마를 바꾸지 않습니다. 브라우저 진도는 Controller 백업에 포함되지 않습니다. 프로필과 접속 원점(프로토콜·호스트·포트)을 유지하세요. 1.5.0에서는 새 진도가 보이지 않으므로 저장소를 지우지 말고 1.6.0으로 돌아와 확인하세요.
 
 ## 2. Controller 실행
 
