@@ -31,8 +31,8 @@ INCLUDE = [
     "docs/screenshots/*.webp", "docs/screenshots/v1.1/*.webp", "docs/screenshots/v1.3/*.webp",
     "scripts/install-controller.sh", "scripts/run-dboc.sh", "scripts/controller_backup.py", "scripts/build_trust_report.py",
     "scripts/make_release.py", "scripts/brand_crop.py", "docs/brand/*",
-    "scripts/bench.py", "scripts/real_nodes.py", "scripts/basics_sql.py", "scripts/basics_examples.py", "docs/RULES.md", "docs/DB_BASICS.md",
-    "tests/*.py", "tests/basics_facts.json", "tests/stories/*.json",
+    "scripts/bench.py", "scripts/real_nodes.py", "scripts/basics_sql.py", "scripts/basics_examples.py", "scripts/order_lab.py", "docs/RULES.md", "docs/DB_BASICS.md",
+    "tests/*.py", "tests/*.mjs", "tests/basics_facts.json", "tests/stories/*.json",
     "CLAUDE.md", "memory/*",        # the memory set of the HackNyang Dev Kit; memory/private/ is not in Git
 ]
 UNSUMMED = ("memory/LOG.md",)       # the publishing gate writes the test and review lines after everything else is final
