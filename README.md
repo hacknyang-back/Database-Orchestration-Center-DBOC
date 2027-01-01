@@ -22,7 +22,7 @@ Maestro는 별도로 준비한 Ubuntu 서버를 SSH로 등록하고, **Preflight
 
 **학습·설계 → DB 기초 → 강의 시연으로 → 첫 5분 · 주문 R13 → 한 장면 실습**에서 시작합니다. →로 한 단계를 관찰하고 R로 해설을 연 뒤 Esc로 돌아오세요. 학생용 A4 실습지와 강사 시연표는 목차에서 각각 받습니다. DB 노드 없이 저장한 실험을 볼 수 있습니다. 실습용 SQL은 별도 터미널에서만 실행합니다.
 
-[5·50·90분 수업안과 터미널 실험](docs/evidence/20270102/CLASS.md) · [단원별 근거와 수료](docs/DB_BASICS.md) · [설치](docs/INSTALL.md) · [검증과 한계](docs/VERIFICATION.md) · [화면 예시](docs/GALLERY.md)
+[5·50·90분 수업안과 터미널 실험](docs/evidence/20270102/CLASS.md) · [단원별 근거와 수료](docs/DB_BASICS.md) · [설치](docs/INSTALL.md) · [실측과 재현](docs/evidence/20270102/RESULTS.md) · [검증과 한계](docs/VERIFICATION.md) · [화면 예시](docs/GALLERY.md)
 
 ![주문 R13 수신과 적용의 차이를 확인하는 실측 재생](docs/evidence/20270102/replica.png)
 
