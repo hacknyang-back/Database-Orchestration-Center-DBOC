@@ -1,3 +1,42 @@
+# HackNyang DBOC · Maestro · 마에스트로
+
+**MariaDB 주문이 보이지 않을 때 조회 조건과 복제 지연을 구분합니다.**
+
+[다운로드 v1.6.0-maestro](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/releases/tag/v1.6.0-maestro)　·　Ubuntu 22.04　·　[English](README.en.md)
+
+**빠른 시작**　설치 안내에 따라 컨트롤러를 준비하고 scripts/run-dboc.sh check로 확인한 뒤 start로 실행합니다.
+
+17단원의 첫 시연에서 주문 R13을 따라가세요. 트랜잭션과 복제 적용 시점을 비교한 뒤 재주문 여부를 설명합니다.
+
+<p align="center"><img src="docs/evidence/20270102/replica.png" width="620" alt="HackNyang DBOC · Maestro · 마에스트로 — MariaDB 주문이 보이지 않을 때 조회 조건과 복제 지연을 구분합니다."></p>
+
+<details>
+<summary><strong>설치 파일과 SHA-256</strong></summary>
+
+#### [v1.6.0-maestro](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/releases/tag/v1.6.0-maestro) · 2027-01-01 UTC
+
+- [HackNyang-DBOC-1.6.0-maestro.tar.gz](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/releases/download/v1.6.0-maestro/HackNyang-DBOC-1.6.0-maestro.tar.gz)  
+  SHA-256 `8acf49abef09a6f3fac7f6a933d60308ea2560c47e8e24c4240171b135db0b80`
+
+[HackNyang-DBOC-1.6.0-maestro.tar.gz.sha256](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/releases/download/v1.6.0-maestro/HackNyang-DBOC-1.6.0-maestro.tar.gz.sha256)
+
+실행 전 받은 파일의 SHA-256을 위 값과 대조하세요.
+
+</details>
+
+<details>
+<summary><strong>검증 결과와 한계 · 개발 기록</strong></summary>
+
+공개본의 진도 보존과 과정 수료를 재확인했습니다. 예열 후 S05 p95가 117.7→78.4ms로 줄었지만 새 프로필의 첫 단원은 느려졌습니다.
+
+[설치·사용](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/blob/731727298fc38c6d85b31a11b0ffff322a05baa8/docs/INSTALL.md) · [검증](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/blob/731727298fc38c6d85b31a11b0ffff322a05baa8/docs/VERIFICATION.md) · [개발 기록](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/blob/731727298fc38c6d85b31a11b0ffff322a05baa8/CHANGELOG.md) · [계획·남은 검증](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/blob/731727298fc38c6d85b31a11b0ffff322a05baa8/docs/ROADMAP.md)
+
+</details>
+
+---
+
+> **상세 사용법과 개발 기록**
+
 # HackNyang DBOC — Maestro (마에스트로)
 
 <div align="center">
