@@ -1,3 +1,42 @@
+# HackNyang DBOC · Maestro · 마에스트로
+
+**MariaDB 주문이 보이지 않을 때 조회 조건과 복제 지연을 구분합니다.**
+
+[다운로드 v1.6.0-maestro](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/releases/tag/v1.6.0-maestro)　·　Ubuntu 22.04　·　[English](README.en.md)
+
+**빠른 시작**　설치 안내에 따라 컨트롤러를 준비하고 scripts/run-dboc.sh check로 확인한 뒤 start로 실행합니다.
+
+17단원의 첫 시연에서 주문 R13을 따라가세요. 트랜잭션과 복제 적용 시점을 비교한 뒤 재주문 여부를 설명합니다.
+
+<p align="center"><img src="docs/evidence/20270102/replica.png" width="620" alt="HackNyang DBOC · Maestro · 마에스트로 — MariaDB 주문이 보이지 않을 때 조회 조건과 복제 지연을 구분합니다."></p>
+
+<details>
+<summary><strong>설치 파일과 SHA-256</strong></summary>
+
+#### [v1.6.0-maestro](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/releases/tag/v1.6.0-maestro) · 2027-01-01 UTC
+
+- [HackNyang-DBOC-1.6.0-maestro.tar.gz](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/releases/download/v1.6.0-maestro/HackNyang-DBOC-1.6.0-maestro.tar.gz)  
+  SHA-256 `8acf49abef09a6f3fac7f6a933d60308ea2560c47e8e24c4240171b135db0b80`
+
+[HackNyang-DBOC-1.6.0-maestro.tar.gz.sha256](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/releases/download/v1.6.0-maestro/HackNyang-DBOC-1.6.0-maestro.tar.gz.sha256)
+
+실행 전 받은 파일의 SHA-256을 위 값과 대조하세요.
+
+</details>
+
+<details>
+<summary><strong>검증 결과와 한계 · 개발 기록</strong></summary>
+
+공개본의 진도 보존과 과정 수료를 재확인했습니다. 예열 후 S05 p95가 117.7→78.4ms로 줄었지만 새 프로필의 첫 단원은 느려졌습니다.
+
+[설치·사용](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/blob/731727298fc38c6d85b31a11b0ffff322a05baa8/docs/INSTALL.md) · [검증](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/blob/731727298fc38c6d85b31a11b0ffff322a05baa8/docs/VERIFICATION.md) · [개발 기록](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/blob/731727298fc38c6d85b31a11b0ffff322a05baa8/CHANGELOG.md) · [계획·남은 검증](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/blob/731727298fc38c6d85b31a11b0ffff322a05baa8/docs/ROADMAP.md)
+
+</details>
+
+---
+
+> **상세 사용법과 개발 기록**
+
 # HackNyang DBOC — Maestro (마에스트로)
 
 <div align="center">
@@ -13,44 +52,6 @@
   </p>
   <p><a href="#빠른-시작"><strong>빠른 시작</strong></a> · <a href="docs/INSTALL.md"><strong>설치</strong></a> · <a href="docs/QUICKSTART.md"><strong>3노드 구축</strong></a> · <a href="docs/GALLERY.md"><strong>화면 갤러리</strong></a> · <a href="docs/SECURITY_AND_TRUST.md"><strong>보안 검증</strong></a> · <a href="docs/VERIFICATION.md"><strong>검증 이력</strong></a> · <a href="docs/LESSONS.md"><strong>고친 약점에서 배우기</strong></a> · <a href="docs/RULES.md"><strong>지키는 규칙</strong></a> · <a href="docs/DB_BASICS.md"><strong>DB 기초</strong></a> · <a href="docs/ROADMAP.md"><strong>로드맵</strong></a> · <a href="docs/DEVLOG.md"><strong>개발 일지</strong></a></p>
 </div>
-
-[English](README.en.md)　/　**HackNyang**　/　정식판
-
-## DBOC · Maestro · Ubuntu 22.04
-
-**MariaDB 주문이 보이지 않을 때 조회 조건과 복제 지연을 구분합니다.**
-
-17단원의 첫 시연에서 주문 R13을 따라가세요. 트랜잭션과 복제 적용 시점을 비교한 뒤 재주문 여부를 설명합니다.
-
-[설치·사용](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/blob/731727298fc38c6d85b31a11b0ffff322a05baa8/docs/INSTALL.md) · [검증](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/blob/731727298fc38c6d85b31a11b0ffff322a05baa8/docs/VERIFICATION.md) · [개발 기록](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/blob/731727298fc38c6d85b31a11b0ffff322a05baa8/CHANGELOG.md) · [계획·남은 검증](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/blob/731727298fc38c6d85b31a11b0ffff322a05baa8/docs/ROADMAP.md)
-
-<details>
-<summary>화면 보기 · DBOC · Maestro · v1.6.0-maestro</summary>
-
-![DBOC · Maestro — MariaDB 주문이 보이지 않을 때 조회 조건과 복제 지연을 구분합니다.](docs/evidence/20270102/replica.png)
-
-</details>
-
-### 설치와 다운로드
-
-설치 안내에 따라 컨트롤러를 준비하고 scripts/run-dboc.sh check로 확인한 뒤 start로 실행합니다.
-
-#### [v1.6.0-maestro](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/releases/tag/v1.6.0-maestro) · 2027-01-01 UTC
-
-- [HackNyang-DBOC-1.6.0-maestro.tar.gz](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/releases/download/v1.6.0-maestro/HackNyang-DBOC-1.6.0-maestro.tar.gz)  
-  SHA-256 `8acf49abef09a6f3fac7f6a933d60308ea2560c47e8e24c4240171b135db0b80`
-
-[HackNyang-DBOC-1.6.0-maestro.tar.gz.sha256](https://github.com/hacknyang-back/Database-Orchestration-Center-DBOC/releases/download/v1.6.0-maestro/HackNyang-DBOC-1.6.0-maestro.tar.gz.sha256)
-
-실행 전 파일별 SHA-256을 위 GitHub 릴리스 값과 대조하세요.
-
-### 확인한 범위와 한계
-
-공개본의 진도 보존과 과정 수료를 재확인했습니다. 예열 후 S05 p95가 117.7→78.4ms로 줄었지만 새 프로필의 첫 단원은 느려졌습니다.
-
-위 근거는 링크한 발행판 기준입니다. 아래에는 기본 브랜치의 상세 사용법과 이전 판의 기록이 포함될 수 있습니다.
-
----
 
 Maestro는 별도로 준비한 Ubuntu 서버를 SSH로 등록하고, **Preflight → 변경 계획 → 승인 → 실행 → 검증** 순서로 MariaDB Standalone, GTID Replication, Galera Cluster, ProxySQL 접속 계층을 구성합니다. 노드에는 에이전트를 설치하지 않습니다. Architecture Explorer에서는 실제 DB를 건드리기 전에 11개 아키텍처의 구성과 장애 대응을 브라우저 시뮬레이션으로 비교할 수 있습니다.
 
